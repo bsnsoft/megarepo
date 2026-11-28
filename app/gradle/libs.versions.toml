@@ -4,17 +4,17 @@
 # below) them. `./gradlew :<module>:dependencyInsight --dependency <group>:<name>` shows
 # what actually resolves.
 [versions]
-spring-boot = "4.1.2"
+spring-boot = "4.2.0"
 spring-dependency-management = "1.1.7"
-postgresql = "42.7.14" # = spring-boot 4.1.2 BOM
+postgresql = "42.7.15" # = spring-boot 4.1.2 BOM
 flyway = "12.4.0" # = spring-boot 4.1.2 BOM
 jjwt = "0.13.0"
-springdoc = "3.2.0" # 3.x is the line for Spring Boot 4
+springdoc = "3.2.1" # 3.x is the line for Spring Boot 4
 testcontainers = "2.0.5" # = spring-boot 4.1.2 BOM
 guava = "33.8.0-jre"
-aws-sdk = "2.59.2"
-spotless = "8.11.0"
-maven-artifact = "3.10.1"
+aws-sdk = "2.59.9"
+spotless = "8.12.0"
+maven-artifact = "3.10.2"
 packageurl = "1.5.0"
 
 [libraries]
