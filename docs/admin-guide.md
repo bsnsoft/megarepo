@@ -126,9 +126,10 @@ Requirements: Java 21+, PostgreSQL 16+.
    ./gradlew :megarepo-app:bootJar
    ```
 
-3. Run:
+3. Run (JDK 21.0.13.1 or newer; on an older JDK add `-XX:-UseBASE64Intrinsics`
+   to mitigate CVE-2026-114938):
    ```bash
-   java --enable-preview -XX:-UseBASE64Intrinsics -jar megarepo-app.jar \
+   java --enable-preview -jar megarepo-app.jar \
      --spring.datasource.url=jdbc:postgresql://localhost:5432/megarepo?stringtype=unspecified \
      --spring.datasource.username=megarepo \
      --spring.datasource.password=<password> \
