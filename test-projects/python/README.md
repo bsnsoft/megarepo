@@ -13,7 +13,7 @@ Tests MegaRepo as a PyPI repository manager (proxy + hosted).
 
 - MegaRepo running at http://localhost:8080
 - Repositories created via `../setup.sh`
-- Python 3.9+ with pip installed
+- Python 3.10+ with pip installed
 - twine installed (for upload test): `pip install twine build`
 
 ## Usage
