@@ -35,11 +35,11 @@ subprojects {
             }
             dependencies {
                 // Fix CVE-2025-48924 (uncontrolled recursion in ClassUtils);
-                // kept explicit and newer than the BOM (spring-boot 4.1.2 manages 3.20.0).
+                // kept explicit and newer than the BOM (spring-boot 4.2.0 manages 3.21.0).
                 // NOTE: an explicit version here WINS over the Spring Boot BOM, so it must
                 // never fall behind the BOM's commons-lang3.version.
                 dependency("org.apache.commons:commons-lang3:3.22.0")
-                // Ahead of the BOM (spring-boot 4.1.2 manages 1.21.0). Without this, the
+                // Ahead of the BOM (spring-boot 4.2.0 manages 1.22.1). Without this, the
                 // app module would resolve the BOM version even though the modules that
                 // declare commons-codec ask for the newer one.
                 dependency("commons-codec:commons-codec:1.23.0")

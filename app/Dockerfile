@@ -24,9 +24,6 @@ EXPOSE 8081
 HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 \
     CMD wget --no-verbose --tries=1 --spider http://localhost:8081/api/v1/status || exit 1
 
-# -XX:-UseBASE64Intrinsics: mitigation for CVE-2026-114938 ("Java2Shell"), a heap
-# overflow in the JIT's java.util.Base64 decoder on x86-64 CPUs with AVX-512 VBMI.
-# MegaRepo decodes untrusted Base64 before authentication (HTTP Basic), and the
-# Temurin 21 base image has no fixed build yet. Remove once eclipse-temurin:21
-# ships a fixed JDK (> 21.0.13+9). The flag exists on all platforms, ARM64 included.
-ENTRYPOINT ["java", "-XX:-UseBASE64Intrinsics", "-jar", "app.jar"]
+# The base image ships Temurin 21.0.13.1 or newer, which fixes CVE-2026-114938
+# ("Java2Shell"), so the -XX:-UseBASE64Intrinsics mitigation is no longer needed.
+ENTRYPOINT ["java", "-jar", "app.jar"]

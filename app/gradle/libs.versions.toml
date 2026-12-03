@@ -4,17 +4,17 @@
 # below) them. `./gradlew :<module>:dependencyInsight --dependency <group>:<name>` shows
 # what actually resolves.
 [versions]
-spring-boot = "4.1.2"
+spring-boot = "4.2.0"
 spring-dependency-management = "1.1.7"
-postgresql = "42.7.14" # = spring-boot 4.1.2 BOM
-flyway = "12.4.0" # = spring-boot 4.1.2 BOM
+postgresql = "42.7.15" # newer than the spring-boot 4.2.0 BOM (42.7.14): security release (CVE-2026-134841 to -134848)
+flyway = "12.11.0" # = spring-boot 4.2.0 BOM
 jjwt = "0.13.0"
-springdoc = "3.2.0" # 3.x is the line for Spring Boot 4
-testcontainers = "2.0.5" # = spring-boot 4.1.2 BOM
+springdoc = "3.2.1" # 3.x is the line for Spring Boot 4
+testcontainers = "2.0.5" # = spring-boot 4.2.0 BOM
 guava = "33.8.0-jre"
-aws-sdk = "2.59.2"
-spotless = "8.11.0"
-maven-artifact = "3.10.1"
+aws-sdk = "2.59.9"
+spotless = "8.12.0"
+maven-artifact = "3.10.2"
 packageurl = "1.5.0"
 
 [libraries]
@@ -52,7 +52,7 @@ testcontainers-junit-jupiter = { module = "org.testcontainers:testcontainers-jun
 guava = { module = "com.google.guava:guava", version.ref = "guava" }
 maven-artifact = { module = "org.apache.maven:maven-artifact", version.ref = "maven-artifact" }
 packageurl-java = { module = "com.github.package-url:packageurl-java", version.ref = "packageurl" }
-commons-codec = { module = "commons-codec:commons-codec", version = "1.23.0" } # newer than the spring-boot 4.1.2 BOM (1.21.0)
+commons-codec = { module = "commons-codec:commons-codec", version = "1.23.0" } # newer than the spring-boot 4.2.0 BOM (1.22.1)
 jackson-dataformat-xml = { module = "com.fasterxml.jackson.dataformat:jackson-dataformat-xml" }
 
 aws-sdk-bom = { module = "software.amazon.awssdk:bom", version.ref = "aws-sdk" }

@@ -3,13 +3,24 @@
 ## Unreleased
 
 ### Security
-- **Mitigation for CVE-2026-114938 ("Java2Shell")** — the Docker image now
-  starts the JVM with `-XX:-UseBASE64Intrinsics`. The flaw is a heap overflow in
-  the JIT-compiled `java.util.Base64` decoder on x86-64 CPUs with AVX-512 VBMI
-  (Intel Ice Lake and newer, AMD Zen 4 and newer); MegaRepo decodes untrusted
-  Base64 before authentication (HTTP Basic). ARM64 hosts are not affected. If you
-  run the jar outside the image, add the same flag until your JDK has the fix
+- **Fix for CVE-2026-114938 ("Java2Shell")** — the Docker image runs on Temurin
+  21.0.13.1, which fixes the flaw together with the other CVEs of the OpenJDK
+  advisory of 2026-11-17 (CVE-2026-114939 to CVE-2026-114947). The flaw is a heap
+  overflow in the JIT-compiled `java.util.Base64` decoder on x86-64 CPUs with
+  AVX-512 VBMI (Intel Ice Lake and newer, AMD Zen 4 and newer); MegaRepo decodes
+  untrusted Base64 before authentication (HTTP Basic). ARM64 hosts are not
+  affected. The interim image from 2026-11-18 started the JVM with
+  `-XX:-UseBASE64Intrinsics` instead; that flag is gone again. If you run the jar
+  outside the image on an older JDK, add the flag until your JDK has the fix
   (OpenJDK 21.0.13.1 / 17.0.21.1 / 25.0.5.1 or newer).
+- **Dependency update (December 2026)** — pgjdbc 42.7.15 (security release,
+  CVE-2026-134841 to CVE-2026-134848, among them SQL injection through JDBC
+  escapes), Spring Boot 4.2.0 (Spring Framework 7.1.0, Spring Security 7.2.0,
+  Hibernate 7.4.15, Jackson 2.21.8, Logback 1.6.6), Flyway 12.11.0, springdoc
+  3.2.1, AWS SDK 2.59.9, Gradle 9.9.2. Web UI: react-router 7.18.7, Vitest 5.1.2.
+  The rebuilt image also carries current Alpine packages (OpenSSL, BusyBox,
+  GnuTLS, expat). The sample projects under `test-projects/` use current
+  versions of their dependencies (Guava, commons-lang3, requests, Flask).
 - **Dependency and platform update for open advisories (November 2026)** —
   Spring Boot 3.5.16 → 4.1.2 (Spring Framework 7.0.10, Spring Security 7.1.2,
   Tomcat 11.0.27, Hibernate 7.4, Flyway 12.4, Testcontainers 2.0.5, springdoc 3.2.0),

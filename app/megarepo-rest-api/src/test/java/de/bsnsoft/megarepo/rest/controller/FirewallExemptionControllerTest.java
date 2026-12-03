@@ -26,6 +26,7 @@ import org.springframework.test.web.servlet.MockMvc;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -159,13 +160,15 @@ class FirewallExemptionControllerTest {
     @Test
     @DisplayName("approve passes the expiry through verbatim, including 'never'")
     void approvePassesTheExpiry() throws Exception {
-        Instant expiry = Instant.parse("2026-12-01T00:00:00Z");
+        // Relative to now: "$.expired" is computed against the clock, so a fixed date
+        // turns this test red the day it passes.
+        Instant expiry = Instant.now().plus(Duration.ofDays(30)).truncatedTo(ChronoUnit.SECONDS);
         when(exemptions.approve(eq(ID), eq("dev"), any(), any()))
                 .thenReturn(exemption(FirewallExemptionState.APPROVED, expiry));
 
         mockMvc.perform(post(BASE + "/" + ID + "/approve")
                         .contentType("application/json")
-                        .content("{\"expiresAt\":\"2026-12-01T00:00:00Z\",\"note\":\"audited\"}"))
+                        .content("{\"expiresAt\":\"" + expiry + "\",\"note\":\"audited\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.state").value("APPROVED"))
                 .andExpect(jsonPath("$.expired").value(false));

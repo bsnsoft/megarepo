@@ -6,9 +6,9 @@ build-backend = "setuptools.backends._legacy:_Backend"
 name = "megarepo-test-package"
 version = "1.0.0"
 description = "Test package for validating MegaRepo PyPI hosting"
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 dependencies = [
-    "requests>=2.31.0",
+    "requests>=2.34.2",
 ]
 
 [project.optional-dependencies]
