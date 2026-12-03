@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Fixed
+- **Docker health check** — the image checked port 8081, but MegaRepo listens on
+  8080, so Docker reported every container as `unhealthy`. The check now asks
+  `/actuator/health` on port 8080, which also turns the container unhealthy when
+  the database is unreachable. `docker-compose.prod.yml` overrode the check with
+  `curl`, which the image does not contain; it uses BusyBox `wget` now.
+- **`JAVA_OPTS` reaches the JVM** — the image started Java directly, so the
+  `JAVA_OPTS` set in `docker-compose.prod.yml`, the Helm chart (`env.JAVA_OPTS`)
+  and the admin guide had no effect, and the JVM ran with its default heap of a
+  quarter of the container memory. The entrypoint now passes `JAVA_OPTS` on; the
+  JVM stays PID 1 and still shuts down gracefully on `docker stop`.
+
 ### Security
 - **Fix for CVE-2026-114938 ("Java2Shell")** — the Docker image runs on Temurin
   21.0.13.1, which fixes the flaw together with the other CVEs of the OpenJDK
