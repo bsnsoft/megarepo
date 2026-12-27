@@ -78,7 +78,7 @@ Note each repository's format, type (hosted/proxy/group), remote URL (for proxie
 
 ### 2.2 Create Matching Repositories in MegaRepo
 
-MegaRepo creates 18 default repositories on first run (see the Admin Guide, Section 3). If your Nexus setup uses standard names, many will already exist. For additional repositories:
+MegaRepo creates 17 default repositories on first run (see the Admin Guide, Section 3). If your Nexus setup uses standard names, many will already exist. For additional repositories:
 
 ```bash
 # Authenticate
@@ -419,7 +419,15 @@ docker login megarepo.example.com:8080
 docker tag myimage:latest megarepo.example.com:8080/myimage:latest
 docker push megarepo.example.com:8080/myimage:latest
 
-# For pulling through the group:
+```
+
+Docker has one address per server, and MegaRepo passes it to one repository: `docker-hosted` by
+default, where your own images are. An image of Docker Hub such as `library/alpine` is not found
+there. To pull those through the same address, as with a Nexus connector for a group, set up the
+group `docker-public` for it first, see
+[One address for all images](admin-guide.md#one-address-for-all-images). Then:
+
+```bash
 docker pull megarepo.example.com:8080/library/alpine:latest
 ```
 
@@ -456,8 +464,11 @@ twine upload --repository megarepo dist/*
 ### Docker
 
 ```bash
-docker pull megarepo.example.com:8080/library/alpine:latest
 docker push megarepo.example.com:8080/myimage:latest
+docker pull megarepo.example.com:8080/myimage:latest
+
+# If the address leads to docker-public (section 5.5)
+docker pull megarepo.example.com:8080/library/alpine:latest
 ```
 
 ### Checklist

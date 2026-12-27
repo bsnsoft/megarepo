@@ -551,7 +551,7 @@ On first run (empty database), MegaRepo automatically creates:
 
 **Blob stores:** `default`, and one per repository with the same name (file-based, in the [data directory](#data-directory-and-blob-stores))
 
-**Repositories (18 total):**
+**Repositories (17 total):**
 
 | Name | Format | Type | Remote URL |
 |---|---|---|---|
