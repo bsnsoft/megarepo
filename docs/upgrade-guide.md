@@ -236,6 +236,10 @@ WHERE action IN ('UPLOAD', 'DELETE') AND user_id IN ('anonymous', 'anonymousUser
 ORDER BY timestamp;
 ```
 
+**Run it before the upgrade, or within 24 hours after it.** From then on, audit log
+entries older than 180 days are deleted, and with them the traces this query looks for;
+see [above](#audit-log-entries-are-deleted-after-180-days).
+
 ### Helm: Artifacts Were Not Stored on the Volume
 
 *Since 0.11.0.* The chart mounted its volume at `/data`, but MegaRepo writes to
