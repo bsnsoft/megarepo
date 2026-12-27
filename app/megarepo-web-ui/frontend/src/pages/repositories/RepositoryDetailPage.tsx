@@ -177,10 +177,9 @@ export default function RepositoryDetailPage() {
   const navigate = useNavigate();
   const { showToast } = useToast();
   /**
-   * Only Delete is administrator-only here — `DELETE /api/v1/repositories/*`.
-   * Reading the repository, editing it and rewriting a group's members are
-   * `authenticated()` and stay where they are. As everywhere on this side of
-   * the wire the hiding is cosmetic; the server enforces the rule itself.
+   * Who may edit or delete the repository depends on their roles, and on whether
+   * those are enforced; the server says so with the repository. As everywhere on
+   * this side of the wire the hiding is cosmetic; the server enforces the rule itself.
    */
   const { isAdmin } = useAuth();
 
@@ -239,13 +238,15 @@ export default function RepositoryDetailPage() {
           >
             Back
           </button>
-          <button
-            className="inline-flex items-center px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium rounded-md transition-colors"
-            onClick={() => navigate(`/admin/repositories/${repo.name}/edit`)}
-          >
-            Edit
-          </button>
-          {isAdmin && (
+          {repo.permissions?.changeSettings !== false && (
+            <button
+              className="inline-flex items-center px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium rounded-md transition-colors"
+              onClick={() => navigate(`/admin/repositories/${repo.name}/edit`)}
+            >
+              Edit
+            </button>
+          )}
+          {(isAdmin || repo.permissions?.deleteRepository) && (
             <button
               className="inline-flex items-center px-4 py-2 bg-white border border-gray-200 hover:bg-red-50 text-red-600 text-sm font-medium rounded-md transition-colors"
               onClick={() => setShowDelete(true)}
