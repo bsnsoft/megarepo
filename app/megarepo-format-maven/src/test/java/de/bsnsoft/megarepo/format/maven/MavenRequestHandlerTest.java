@@ -39,6 +39,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -54,6 +55,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -411,6 +413,17 @@ class MavenRequestHandlerTest {
 
         assertSame(upstreamError, handler.handleProxyGet(PROXY_REPO, JAR, request),
                 "a 404 here would be remembered by the client");
+    }
+
+    @Test
+    void mergeMetadata_closesTheMemberStreams() throws Exception {
+        InputStream member = spy(new ByteArrayInputStream("<metadata/>".getBytes()));
+        when(metadataGenerator.serializeToXml(any())).thenReturn("<metadata/>");
+
+        handler.mergeMetadata(HOSTED_REPO, "com/example/app/maven-metadata.xml",
+                List.of(new ContentResponse(member, "application/xml", 11, Map.of(), Map.of())));
+
+        verify(member).close();
     }
 
     private void givenCachedJar(Instant lastModified, Optional<Blob> blob) {

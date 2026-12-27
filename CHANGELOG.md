@@ -33,6 +33,8 @@
 - **Cached artifacts whose blob is gone** are fetched again from the upstream instead of
   being reported as not found, and expired PyPI files are served while the upstream is
   down, as in the other formats.
+- **Open files** — HEAD requests and merged group metadata left the files (with S3, the
+  connections) of the artifacts open. Broken uploads no longer leave `.bytes.tmp` files.
 - **Docker health check** — the image checked port 8081, but MegaRepo listens on
   8080, so Docker reported every container as `unhealthy`. The check now asks
   `/actuator/health` on port 8080, which also turns the container unhealthy when

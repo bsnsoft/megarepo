@@ -40,6 +40,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.Optional;
@@ -49,6 +50,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -414,6 +416,45 @@ class RepositoryRouterTest {
         verify(response).setContentType("application/java-archive");
         // Should NOT call getOutputStream for HEAD
         verify(response, never()).getOutputStream();
+    }
+
+    /**
+     * Gradle asks with HEAD whether an artifact changed. The handler has opened the blob by
+     * then, and nobody reads it: without closing it, every such request leaked a file
+     * descriptor, or a connection to S3.
+     */
+    @Test
+    void handleHead_closesTheContentItDoesNotWrite() throws IOException {
+        InputStream content = givenArtifactInHostedRepository();
+        when(request.getMethod()).thenReturn("HEAD");
+
+        router.handleGet("my-repo", request, response);
+
+        verify(content).close();
+    }
+
+    @Test
+    void handleGet_closesTheContent_whenItFailsBeforeWriting() throws IOException {
+        InputStream content = givenArtifactInHostedRepository();
+        when(nvdFirewallService.checkDownload(any(), anyString(), anyString(), anyString()))
+                .thenThrow(new IllegalStateException("database is gone"));
+
+        assertThrows(IllegalStateException.class, () -> router.handleGet("my-repo", request, response));
+
+        verify(content).close();
+    }
+
+    private InputStream givenArtifactInHostedRepository() {
+        var repo = new RepositoryConfig(
+                UUID.randomUUID(), "my-repo", "maven2", RepositoryType.HOSTED, true, "default", Map.of());
+        InputStream content = Mockito.mock(InputStream.class);
+        when(request.getRequestURI()).thenReturn("/repository/my-repo/artifact.jar");
+        when(repositoryConfigService.getRepository("my-repo")).thenReturn(Optional.of(repo));
+        when(formatRegistry.getPlugin("maven2")).thenReturn(formatPlugin);
+        when(formatPlugin.getRequestHandler()).thenReturn(formatRequestHandler);
+        when(formatRequestHandler.handleHostedGet(eq(repo), eq("artifact.jar"), eq(request)))
+                .thenReturn(new FormatResponse.ContentResponse(content, "application/java-archive", 5000, Map.of(), Map.of()));
+        return content;
     }
 
     @Test

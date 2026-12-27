@@ -36,6 +36,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -337,6 +338,42 @@ class S3BlobStoreTest {
 
         verify(s3Client, never()).putObject(any(PutObjectRequest.class), any(RequestBody.class));
         assertEquals(List.of(), spoolFiles());
+    }
+
+    @Test
+    void closingBeforeTheEnd_dropsTheConnection_insteadOfReadingTheRest() throws IOException {
+        var aborted = new AtomicBoolean();
+        InputStream blob = openBlob(aborted);
+        assertEquals('H', blob.read());
+
+        blob.close();
+
+        assertTrue(aborted.get());
+    }
+
+    @Test
+    void closingAtTheEnd_keepsTheConnection() throws IOException {
+        var aborted = new AtomicBoolean();
+        InputStream blob = openBlob(aborted);
+        blob.readAllBytes();
+
+        blob.close();
+
+        assertFalse(aborted.get());
+    }
+
+    private InputStream openBlob(AtomicBoolean aborted) {
+        String properties = """
+                {"size": 9, "contentType": "text/plain", "checksums": {}, "createdAt": "2026-01-01T00:00:00Z",
+                 "headers": {}}
+                """;
+        when(s3Client.getObject(any(GetObjectRequest.class)))
+                .thenReturn(new ResponseInputStream<>(GetObjectResponse.builder().build(), AbortableInputStream.create(
+                        new ByteArrayInputStream(properties.getBytes(StandardCharsets.UTF_8)))))
+                .thenReturn(new ResponseInputStream<>(GetObjectResponse.builder().build(), AbortableInputStream.create(
+                        new ByteArrayInputStream("Hello S3!".getBytes(StandardCharsets.UTF_8)),
+                        () -> aborted.set(true))));
+        return store.get(new BlobRef("s3-test", "blob")).orElseThrow().inputStream();
     }
 
     private static List<Path> spoolFiles() throws IOException {

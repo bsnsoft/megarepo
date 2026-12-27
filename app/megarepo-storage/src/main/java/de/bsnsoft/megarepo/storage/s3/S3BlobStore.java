@@ -16,18 +16,21 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
+import software.amazon.awssdk.core.ResponseInputStream;
 import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.S3ClientBuilder;
 import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectRequest;
+import software.amazon.awssdk.services.s3.model.GetObjectResponse;
 import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
 import software.amazon.awssdk.services.s3.model.ListObjectsV2Request;
 import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 import software.amazon.awssdk.services.s3.model.S3Object;
 
+import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -196,7 +199,7 @@ public class S3BlobStore implements BlobStore {
                     .bucket(config.bucket())
                     .key(bytesKey)
                     .build();
-            InputStream blobStream = s3Client.getObject(bytesRequest);
+            InputStream blobStream = new ObjectStream(s3Client.getObject(bytesRequest));
 
             return Optional.of(new Blob(ref, blobStream, properties));
 
@@ -308,5 +311,46 @@ public class S3BlobStore implements BlobStore {
     @Override
     public void compact() {
         // No-op: S3 has no soft-delete mechanism
+    }
+
+    /**
+     * An object being read. Closing it before the end drops the connection.
+     *
+     * <p>By default the HTTP client reads the rest of the object on close, to be able
+     * to reuse the connection. For a HEAD request on a 1 GB artifact, where the stream
+     * is opened and closed without reading, that would download the whole gigabyte.
+     */
+    private static final class ObjectStream extends FilterInputStream {
+
+        private final ResponseInputStream<GetObjectResponse> object;
+        private boolean atEnd;
+
+        ObjectStream(ResponseInputStream<GetObjectResponse> object) {
+            super(object);
+            this.object = object;
+        }
+
+        @Override
+        public int read() throws IOException {
+            int value = super.read();
+            atEnd = value < 0;
+            return value;
+        }
+
+        @Override
+        public int read(byte[] buffer, int offset, int length) throws IOException {
+            int count = super.read(buffer, offset, length);
+            atEnd = count < 0;
+            return count;
+        }
+
+        @Override
+        public void close() throws IOException {
+            if (atEnd) {
+                super.close();
+            } else {
+                object.abort();
+            }
+        }
     }
 }

@@ -269,8 +269,8 @@ public class MavenRequestHandler implements FormatRequestHandler {
         List<MavenMetadataModel> metadataModels = new ArrayList<>();
         for (FormatResponse response : memberResponses) {
             if (response instanceof ContentResponse content) {
-                try {
-                    byte[] bytes = content.content().readAllBytes();
+                try (InputStream member = content.content()) {
+                    byte[] bytes = member.readAllBytes();
                     String xml = new String(bytes, StandardCharsets.UTF_8);
                     MavenMetadataModel model = metadataGenerator.parseFromXml(xml);
                     metadataModels.add(model);
