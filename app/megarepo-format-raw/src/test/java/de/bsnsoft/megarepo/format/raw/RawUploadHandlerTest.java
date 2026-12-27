@@ -6,26 +6,28 @@ import de.bsnsoft.megarepo.core.format.FormatResponse.CreatedResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.ErrorResponse;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.core.repository.RepositoryType;
+import de.bsnsoft.megarepo.repository.assets.AssetStore;
+import de.bsnsoft.megarepo.repository.assets.AssetUpload;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Captor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.io.ByteArrayInputStream;
-import java.io.InputStream;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyLong;
-import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
-import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class RawUploadHandlerTest {
@@ -34,17 +36,21 @@ class RawUploadHandlerTest {
             UUID.randomUUID(), "raw-hosted", "raw", RepositoryType.HOSTED, true, "default", Map.of());
 
     @Mock
-    private RawRequestHandler requestHandler;
+    private AssetStore assetStore;
+
+    @Captor
+    private ArgumentCaptor<List<AssetUpload>> uploads;
 
     private RawUploadHandler handler;
 
     @BeforeEach
     void setUp() {
-        handler = new RawUploadHandler(requestHandler);
-        lenient()
-                .when(requestHandler.putContent(
-                        eq(REPO), anyString(), any(InputStream.class), anyLong(), anyString(), any(), any()))
-                .thenAnswer(invocation -> new CreatedResponse(invocation.getArgument(1), Map.of()));
+        handler = new RawUploadHandler(assetStore, new RawCoordinateExtractor());
+        lenient().when(assetStore.store(uploads.capture(), any())).thenReturn(new CreatedResponse("first", Map.of()));
+    }
+
+    private List<String> storedPaths() {
+        return uploads.getValue().stream().map(AssetUpload::path).toList();
     }
 
     private static UploadFile file(String filename) {
@@ -58,8 +64,8 @@ class RawUploadHandlerTest {
                 REPO, new ComponentUpload(Map.of("directory", "releases/v1"), List.of(file("app.zip")), "admin", "ip"));
 
         assertInstanceOf(CreatedResponse.class, result);
-        verify(requestHandler)
-                .putContent(eq(REPO), eq("releases/v1/app.zip"), any(InputStream.class), anyLong(), anyString(), any(), any());
+        assertEquals(List.of("releases/v1/app.zip"), storedPaths());
+        assertEquals("releases/v1/app.zip", ((CreatedResponse) result).path());
     }
 
     @Test
@@ -68,8 +74,8 @@ class RawUploadHandlerTest {
                 REPO, new ComponentUpload(Map.of("path", "/some/dir/renamed.zip"), List.of(file("app.zip")), "admin", "ip"));
 
         assertInstanceOf(CreatedResponse.class, result);
-        verify(requestHandler)
-                .putContent(eq(REPO), eq("some/dir/renamed.zip"), any(InputStream.class), anyLong(), anyString(), any(), any());
+        assertEquals(List.of("some/dir/renamed.zip"), storedPaths());
+        assertEquals("some/dir/renamed.zip", ((CreatedResponse) result).path());
     }
 
     @Test
@@ -79,7 +85,7 @@ class RawUploadHandlerTest {
                 new ComponentUpload(Map.of("path", "x.zip"), List.of(file("a.zip"), file("b.zip")), "admin", "ip"));
 
         assertInstanceOf(ErrorResponse.class, result);
-        verifyNoInteractions(requestHandler);
+        verifyNoInteractions(assetStore);
     }
 
     @Test
@@ -88,7 +94,25 @@ class RawUploadHandlerTest {
                 REPO, new ComponentUpload(Map.of(), List.of(file("standalone.bin")), "admin", "ip"));
 
         assertInstanceOf(CreatedResponse.class, result);
-        verify(requestHandler)
-                .putContent(eq(REPO), eq("standalone.bin"), any(InputStream.class), anyLong(), anyString(), any(), any());
+        assertEquals(List.of("standalone.bin"), storedPaths());
+        assertEquals("standalone.bin", ((CreatedResponse) result).path());
+    }
+
+    @Test
+    void upload_severalFiles_areStoredTogether() {
+        var result = handler.handleUpload(
+                REPO, new ComponentUpload(Map.of(), List.of(file("a.zip"), file("b.zip")), "admin", "ip"));
+
+        assertEquals(List.of("a.zip", "b.zip"), storedPaths());
+        assertEquals("b.zip", ((CreatedResponse) result).path());
+    }
+
+    @Test
+    void upload_refused_returnsTheRefusal() {
+        var refusal = new ErrorResponse(400, "read only");
+        when(assetStore.store(any(), any())).thenReturn(refusal);
+
+        assertSame(refusal, handler.handleUpload(
+                REPO, new ComponentUpload(Map.of(), List.of(file("a.zip")), "admin", "ip")));
     }
 }
