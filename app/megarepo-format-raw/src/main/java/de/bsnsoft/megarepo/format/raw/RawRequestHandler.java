@@ -15,6 +15,7 @@ import de.bsnsoft.megarepo.database.entity.AssetEntity;
 import de.bsnsoft.megarepo.database.entity.ComponentEntity;
 import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
+import de.bsnsoft.megarepo.repository.hosted.WritePolicyGuard;
 import de.bsnsoft.megarepo.repository.proxy.ProxyCacheChecker;
 import de.bsnsoft.megarepo.repository.proxy.ProxyFetchService;
 import de.bsnsoft.megarepo.storage.BlobStoreManager;
@@ -70,6 +71,11 @@ public class RawRequestHandler implements FormatRequestHandler {
     @Override
     public FormatResponse handleHostedPut(RepositoryConfig repo, String path, HttpServletRequest request) {
         try {
+            Optional<FormatResponse> refusal = refuseStore(repo, path);
+            if (refusal.isPresent()) {
+                WritePolicyGuard.drain(request.getInputStream());
+                return refusal.get();
+            }
             return putContent(
                     repo,
                     path,
@@ -81,6 +87,11 @@ public class RawRequestHandler implements FormatRequestHandler {
         } catch (IOException e) {
             return new ErrorResponse(500, "Failed to read upload: " + e.getMessage());
         }
+    }
+
+    /** The refusal if the write policy does not let this path be stored now. */
+    Optional<FormatResponse> refuseStore(RepositoryConfig repo, String path) {
+        return WritePolicyGuard.refuseStore(repo, assetRepository.findByRepositoryIdAndPath(repo.id(), path));
     }
 
     /**
@@ -96,6 +107,11 @@ public class RawRequestHandler implements FormatRequestHandler {
             String username,
             String clientIp) {
         try {
+            Optional<FormatResponse> refusal = refuseStore(repo, path);
+            if (refusal.isPresent()) {
+                return refusal.get();
+            }
+
             Optional<ComponentCoordinates> coordinates = coordinateExtractor.extractFromPath(path);
             if (coordinates.isEmpty()) {
                 return new ErrorResponse(400, "Invalid path: " + path);
@@ -117,6 +133,14 @@ public class RawRequestHandler implements FormatRequestHandler {
             Optional<Blob> storedBlob = blobStore.get(blobRef);
             if (storedBlob.isEmpty()) {
                 return new ErrorResponse(500, "Failed to store blob");
+            }
+
+            // Another upload of the same file may have finished while this one was transferred.
+            refusal = refuseStore(repo, path);
+            if (refusal.isPresent()) {
+                storedBlob.get().close();
+                blobStore.delete(blobRef);
+                return refusal.get();
             }
 
             Instant now = Instant.now();

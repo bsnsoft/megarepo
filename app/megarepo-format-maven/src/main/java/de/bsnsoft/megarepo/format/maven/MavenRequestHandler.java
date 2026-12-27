@@ -22,6 +22,7 @@ import de.bsnsoft.megarepo.format.maven.metadata.MavenMetadataMerger;
 import de.bsnsoft.megarepo.format.maven.policy.LayoutValidator;
 import de.bsnsoft.megarepo.format.maven.policy.ValidationException;
 import de.bsnsoft.megarepo.format.maven.policy.VersionPolicyEnforcer;
+import de.bsnsoft.megarepo.repository.hosted.WritePolicyGuard;
 import de.bsnsoft.megarepo.repository.proxy.ProxyCacheChecker;
 import de.bsnsoft.megarepo.repository.proxy.ProxyFetchService;
 import de.bsnsoft.megarepo.storage.BlobStoreManager;
@@ -101,6 +102,11 @@ public class MavenRequestHandler implements FormatRequestHandler {
     @Override
     public FormatResponse handleHostedPut(RepositoryConfig repo, String path, HttpServletRequest request) {
         try {
+            Optional<FormatResponse> refusal = refuseStore(repo, path);
+            if (refusal.isPresent()) {
+                WritePolicyGuard.drain(request.getInputStream());
+                return refusal.get();
+            }
             return putContent(
                     repo,
                     path,
@@ -112,6 +118,23 @@ public class MavenRequestHandler implements FormatRequestHandler {
         } catch (IOException e) {
             return new ErrorResponse(500, "Failed to read upload: " + e.getMessage());
         }
+    }
+
+    /**
+     * The refusal if the write policy does not let this path be stored now.
+     *
+     * <p>Metadata and snapshots are written again with every deployment. Checksums are computed
+     * here and an uploaded one is never stored, so there is nothing it could replace.
+     */
+    Optional<FormatResponse> refuseStore(RepositoryConfig repo, String path) {
+        boolean replaceable = isMetadataPath(path)
+                || checksumFileHandler.isChecksumPath(path)
+                || coordinateExtractor.extractFromPath(path)
+                        .filter(coords -> versionPolicyEnforcer.isSnapshotVersion(coords.version()))
+                        .isPresent();
+        return replaceable
+                ? WritePolicyGuard.refuseWrite(repo)
+                : WritePolicyGuard.refuseStore(repo, assetRepository.findByRepositoryIdAndPath(repo.id(), path));
     }
 
     /**
@@ -128,6 +151,11 @@ public class MavenRequestHandler implements FormatRequestHandler {
             String contentType,
             String username,
             String clientIp) {
+        Optional<FormatResponse> refusal = refuseStore(repo, path);
+        if (refusal.isPresent()) {
+            return refusal.get();
+        }
+
         // Ignore checksum uploads - we compute checksums, don't store them
         if (checksumFileHandler.isChecksumPath(path)) {
             return new CreatedResponse(path, Map.of());
@@ -334,6 +362,14 @@ public class MavenRequestHandler implements FormatRequestHandler {
             Optional<Blob> storedBlob = blobStore.get(blobRef);
             if (storedBlob.isEmpty()) {
                 return new ErrorResponse(500, "Failed to store blob");
+            }
+
+            // Another upload of the same file may have finished while this one was transferred.
+            Optional<FormatResponse> refusal = refuseStore(repo, path);
+            if (refusal.isPresent()) {
+                storedBlob.get().close();
+                blobStore.delete(blobRef);
+                return refusal.get();
             }
 
             Instant now = Instant.now();

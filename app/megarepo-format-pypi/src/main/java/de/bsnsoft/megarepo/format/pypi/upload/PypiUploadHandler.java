@@ -12,6 +12,7 @@ import de.bsnsoft.megarepo.database.entity.ComponentEntity;
 import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
 import de.bsnsoft.megarepo.format.pypi.naming.PythonNameNormalizer;
+import de.bsnsoft.megarepo.repository.hosted.WritePolicyGuard;
 import de.bsnsoft.megarepo.storage.BlobStoreManager;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -112,6 +113,10 @@ public class PypiUploadHandler {
         }
 
         String assetPath = "packages/" + filename;
+        Optional<FormatResponse> refusal = refuseStore(repo, assetPath);
+        if (refusal.isPresent()) {
+            return refusal.get();
+        }
 
         // Store blob
         BlobStore blobStore = blobStoreManager.get(repo.blobStoreName());
@@ -128,6 +133,13 @@ public class PypiUploadHandler {
         Optional<Blob> storedBlob = blobStore.get(blobRef);
         if (storedBlob.isEmpty()) {
             return new ErrorResponse(500, "Failed to store blob");
+        }
+
+        // Another upload of the same file may have finished while this one was stored.
+        refusal = refuseStore(repo, assetPath);
+        if (refusal.isPresent()) {
+            blobStore.delete(blobRef);
+            return refusal.get();
         }
 
         // Create component
@@ -171,6 +183,11 @@ public class PypiUploadHandler {
 
         log.debug("Uploaded PyPI package: {}=={} to {}", normalizedName, version, assetPath);
         return new CreatedResponse(assetPath, Map.of());
+    }
+
+    private Optional<FormatResponse> refuseStore(RepositoryConfig repo, String assetPath) {
+        return WritePolicyGuard.refuseStore(
+                repo, assetRepository.findByRepositoryIdAndPath(repo.id(), assetPath));
     }
 
     private String getPartValue(HttpServletRequest request, String name)

@@ -17,6 +17,7 @@ import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
 import de.bsnsoft.megarepo.format.nuget.meta.NupkgReader;
 import de.bsnsoft.megarepo.format.nuget.meta.NuspecMetadata;
 import de.bsnsoft.megarepo.format.nuget.naming.NugetNames;
+import de.bsnsoft.megarepo.repository.hosted.WritePolicyGuard;
 import de.bsnsoft.megarepo.storage.BlobStoreManager;
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
@@ -118,8 +119,16 @@ public class NugetPushHandler {
      * and manual uploads (Web-UI / REST). Service index, flat-container
      * version list, registrations and search are generated dynamically from
      * components/assets, so no metadata regeneration is needed.
+     *
+     * <p>A version that exists is never replaced, whatever the write policy: NuGet clients
+     * expect the conflict ({@code dotnet nuget push --skip-duplicate}).
      */
     public FormatResponse storePackage(RepositoryConfig repo, byte[] nupkgData, String username, String clientIp) {
+        Optional<FormatResponse> refusal = WritePolicyGuard.refuseWrite(repo);
+        if (refusal.isPresent()) {
+            return refusal.get();
+        }
+
         NupkgReader.NupkgContent content;
         try {
             content = nupkgReader.read(nupkgData);

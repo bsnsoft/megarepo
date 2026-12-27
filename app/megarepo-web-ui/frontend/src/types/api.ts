@@ -396,4 +396,5 @@ export interface FirewallViolation {
 export type RepositoryFormat = 'maven2' | 'pypi' | 'npm' | 'nuget' | 'raw' | 'docker';
 
 /** Supported repository types */
+export type WritePolicy = 'ALLOW' | 'ALLOW_ONCE' | 'DENY';
 export type RepositoryType = 'hosted' | 'proxy' | 'group';

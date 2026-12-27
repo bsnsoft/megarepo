@@ -34,6 +34,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.io.IOException;
 import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Map;
 import java.util.Optional;
@@ -647,9 +648,13 @@ public class RepositoryRouter {
         error.headers().forEach(response::setHeader);
         if (error.body() != null) {
             response.setStatus(error.statusCode());
-            response.setContentType("application/json");
-            response.getWriter().write(error.body());
-            response.getWriter().flush();
+            response.setContentType(error.headers().getOrDefault("Content-Type", "application/json"));
+            // Not through getWriter(), which would add a charset to the content type: Maven
+            // recognizes an RFC 9457 problem only by the bare "application/problem+json".
+            byte[] body = error.body().getBytes(StandardCharsets.UTF_8);
+            response.setContentLength(body.length);
+            response.getOutputStream().write(body);
+            response.getOutputStream().flush();
         } else {
             response.sendError(error.statusCode(), error.message());
         }

@@ -1,5 +1,9 @@
 # MegaRepo Default Repository Setup
 # Standard configuration for most teams
+#
+# writePolicy of a hosted repository: ALLOW (uploads replace what is stored),
+# ALLOW_ONCE (a stored artifact is never replaced) or DENY (no uploads).
+# Without it, Maven, npm, PyPI and NuGet get ALLOW_ONCE, raw and Docker ALLOW.
 repositories:
   # Maven
   - name: maven-central
@@ -12,6 +16,7 @@ repositories:
   - name: maven-snapshots
     format: maven2
     type: HOSTED
+    writePolicy: ALLOW
   - name: maven-public
     format: maven2
     type: GROUP

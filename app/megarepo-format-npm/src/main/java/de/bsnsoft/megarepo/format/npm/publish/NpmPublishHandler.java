@@ -22,6 +22,7 @@ import de.bsnsoft.megarepo.format.npm.registry.NpmPackageMaintenance;
 import de.bsnsoft.megarepo.format.npm.scope.ScopedPackageResolver;
 import de.bsnsoft.megarepo.format.npm.upload.NpmTarball;
 import de.bsnsoft.megarepo.format.npm.upload.NpmTarballReader;
+import de.bsnsoft.megarepo.repository.hosted.WritePolicyGuard;
 import de.bsnsoft.megarepo.storage.BlobStoreManager;
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
@@ -101,6 +102,12 @@ public class NpmPublishHandler {
             for (String tag : requestedTags.keySet()) {
                 if (!NpmDistTags.isValidName(tag)) {
                     return new ErrorResponse(400, "Invalid dist-tag: " + tag);
+                }
+            }
+            for (var names = versionsNode.fieldNames(); names.hasNext(); ) {
+                Optional<FormatResponse> refusal = refuseStore(repo, packageName, names.next());
+                if (refusal.isPresent()) {
+                    return refusal.get();
                 }
             }
             List<Version> before = packages.versions(repo, packageName);
@@ -208,6 +215,10 @@ public class NpmPublishHandler {
             byte[] tarballData,
             String username,
             String clientIp) {
+        Optional<FormatResponse> refusal = refuseStore(repo, packageName, version);
+        if (refusal.isPresent()) {
+            return refusal.get();
+        }
         List<Version> before = packages.versions(repo, packageName);
         Map<String, UUID> published = new LinkedHashMap<>();
         FormatResponse result = storeVersion(
@@ -250,6 +261,13 @@ public class NpmPublishHandler {
         Optional<Blob> storedBlob = blobStore.get(blobRef);
         if (storedBlob.isEmpty()) {
             return new ErrorResponse(500, "Failed to store tarball blob");
+        }
+
+        // Another publish of the same version may have finished in the meantime.
+        Optional<FormatResponse> refusal = refuseStore(repo, packageName, version);
+        if (refusal.isPresent()) {
+            blobStore.delete(blobRef);
+            return refusal.get();
         }
 
         // Create or update component
@@ -320,6 +338,14 @@ public class NpmPublishHandler {
         published.put(version, component.getId());
         log.info("Published npm package {}@{} to repository {}", packageName, version, repo.name());
         return new CreatedResponse(assetPath, Map.of());
+    }
+
+    private Optional<FormatResponse> refuseStore(RepositoryConfig repo, String packageName, String version) {
+        String path = NpmHostedPackages.tarballPath(
+                scopeResolver.isScoped(packageName) ? scopeResolver.getScope(packageName) : null,
+                scopeResolver.getPackageName(packageName),
+                version);
+        return WritePolicyGuard.refuseStore(repo, assetRepository.findByRepositoryIdAndPath(repo.id(), path));
     }
 
     private ComponentEntity findOrCreateComponent(

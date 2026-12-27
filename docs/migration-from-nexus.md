@@ -94,6 +94,13 @@ curl -X POST http://megarepo:8080/api/v1/repositories \
   }'
 ```
 
+New Maven, npm, PyPI and NuGet repositories do not let an upload replace a stored artifact
+([write policy](admin-guide.md#write-policy) `ALLOW_ONCE`, "Disable redeploy" in Nexus). The
+repository list the Nexus import reads does not include the deployment policy, so imported
+repositories get the same default. If a repository allowed redeployment in Nexus, set it to
+"Allow redeploy" after the import, or create it with
+`"attributes": {"storage": {"writePolicy": "ALLOW"}}`.
+
 ### 2.3 Proxy Repositories
 
 Proxy repositories do not need artifact migration. Once created with the same remote URL, MegaRepo will cache artifacts on first request. Just recreate the proxy with the same remote URL and clients will transparently populate the cache.

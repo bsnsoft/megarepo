@@ -5,7 +5,8 @@ import { useToast } from '../../components/Toast';
 import LoadingSpinner from '../../components/LoadingSpinner';
 import FormatBadge from '../../components/FormatBadge';
 import TypeBadge from '../../components/TypeBadge';
-import type { Repository } from '../../types/api';
+import WritePolicyField from '../../components/WritePolicyField';
+import type { Repository, WritePolicy } from '../../types/api';
 
 export default function RepositoryEditPage() {
   const { name } = useParams<{ name: string }>();
@@ -26,6 +27,9 @@ export default function RepositoryEditPage() {
   const [metadataCacheTtlMinutes, setMetadataCacheTtlMinutes] = useState('5');
   const [proxyUsername, setProxyUsername] = useState('');
   const [proxyPassword, setProxyPassword] = useState('');
+
+  // Hosted config field
+  const [writePolicy, setWritePolicy] = useState<WritePolicy>('ALLOW');
 
   // Group member picker state
   const [availableRepos, setAvailableRepos] = useState<Repository[]>([]);
@@ -62,6 +66,11 @@ export default function RepositoryEditPage() {
           if (proxy?.password) {
             setProxyPassword(proxy.password as string);
           }
+        }
+
+        if (r.type.toLowerCase() === 'hosted') {
+          const storage = r.attributes?.storage as { writePolicy?: WritePolicy } | undefined;
+          setWritePolicy(storage?.writePolicy ?? 'ALLOW');
         }
 
         // Extract group members
@@ -119,6 +128,13 @@ export default function RepositoryEditPage() {
         delete proxyAttrs.password;
       }
       updatedAttributes['proxy'] = proxyAttrs;
+    }
+
+    if (repo.type.toLowerCase() === 'hosted') {
+      updatedAttributes['storage'] = {
+        ...((updatedAttributes['storage'] as Record<string, unknown>) || {}),
+        writePolicy,
+      };
     }
 
     if (repo.type.toLowerCase() === 'group') {
@@ -204,6 +220,10 @@ export default function RepositoryEditPage() {
                 </span>
               </label>
             </div>
+
+            {repo.type.toLowerCase() === 'hosted' && (
+              <WritePolicyField value={writePolicy} onChange={setWritePolicy} />
+            )}
 
             {/* Proxy: Remote URL + Cache TTL + Auth */}
             {repo.type.toLowerCase() === 'proxy' && (

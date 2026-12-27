@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Changed
+- **The write policy of hosted repositories is applied** — `ALLOW`, `ALLOW_ONCE` and
+  `DENY` could be stored but were never checked, so a second `mvn deploy` or
+  `npm publish` replaced a release. The policy now covers the uploads of all formats,
+  Docker tags and `POST /api/v1/components/upload`. A refused upload gets `400` with
+  the wording of Nexus; npm and Maven 3.9 print the reason and `twine --skip-existing`
+  recognizes it. SNAPSHOT versions, `maven-metadata.xml`, checksums, npm dist-tags and
+  deprecations can still change under `ALLOW_ONCE`. New Maven, npm, PyPI and NuGet
+  repositories start with `ALLOW_ONCE`. **Existing repositories keep accepting
+  redeployments** unless a policy was set through the API; the upgrade guide says how
+  to check that and how to protect your releases. The web UI has a field for it.
+
 ### Fixed
 - **npm packages from hosted repositories bring their dependencies** — the package
   document contained only name, version and checksums, so `npm install` left out

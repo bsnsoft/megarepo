@@ -5,7 +5,8 @@ import { useToast } from '../../components/Toast';
 import { useAuth } from '../../auth/AuthContext';
 import FormatBadge from '../../components/FormatBadge';
 import TypeBadge from '../../components/TypeBadge';
-import type { CreateRepositoryRequest, Repository, RepositoryFormat, RepositoryType, BlobStore } from '../../types/api';
+import WritePolicyField, { defaultWritePolicy } from '../../components/WritePolicyField';
+import type { CreateRepositoryRequest, Repository, RepositoryFormat, RepositoryType, BlobStore, WritePolicy } from '../../types/api';
 import { useEffect } from 'react';
 
 const FORMATS: { value: RepositoryFormat; label: string; description: string }[] = [
@@ -59,6 +60,7 @@ export default function RepositoryCreatePage() {
   // Group member picker state
   const [availableRepos, setAvailableRepos] = useState<Repository[]>([]);
   const [selectedMembers, setSelectedMembers] = useState<string[]>([]);
+  const [writePolicy, setWritePolicy] = useState<WritePolicy>('ALLOW_ONCE');
 
   useEffect(() => {
     if (!isAdmin) {
@@ -85,6 +87,7 @@ export default function RepositoryCreatePage() {
     setSelectedFormat(format);
     setSelectedType(type);
     setSelectedMembers([]);
+    setWritePolicy(defaultWritePolicy(format));
     setStep('form');
     if (type === 'proxy') {
       const defaults: Record<string, string> = {
@@ -115,6 +118,9 @@ export default function RepositoryCreatePage() {
         proxyAttrs.password = proxyPassword;
       }
       attributes['proxy'] = proxyAttrs;
+    }
+    if (selectedType === 'hosted') {
+      attributes['storage'] = { writePolicy };
     }
     if (selectedType === 'group') {
       attributes['group'] = { memberNames: selectedMembers };
@@ -262,6 +268,10 @@ export default function RepositoryCreatePage() {
                 </>
               )}
             </div>
+
+            {selectedType === 'hosted' && (
+              <WritePolicyField value={writePolicy} onChange={setWritePolicy} />
+            )}
 
             {selectedType === 'proxy' && (
               <>

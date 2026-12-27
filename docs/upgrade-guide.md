@@ -139,6 +139,36 @@ No breaking changes have been introduced so far. All migrations are additive.
 If a future release introduces breaking changes, they will be documented here
 and flagged in the release notes.
 
+### Write Policy Is Applied
+
+*Since 0.11.0.* A hosted repository could be given a write policy (`ALLOW`, `ALLOW_ONCE`,
+`DENY`), but nothing ever checked it: a second `mvn deploy` of a release silently replaced the
+first. The policy is applied now. **Existing repositories keep accepting everything they accept
+today**, so no build starts to fail:
+
+| Your hosted repository | After the upgrade |
+|---|---|
+| No write policy stored. This is every repository created by MegaRepo itself, the web UI, a preset or the Nexus import. | Set to `ALLOW`: uploads keep replacing. |
+| A policy was set through the API | **It takes effect now.** |
+| Created after the upgrade | Maven, npm, PyPI and NuGet: `ALLOW_ONCE`. Raw and Docker: `ALLOW`. |
+
+If you provision repositories with scripts, check before the upgrade whether one of them asked
+for a policy that now takes effect:
+
+```bash
+docker compose exec db psql -U megarepo -c \
+  "SELECT name, attributes FROM repositories WHERE type = 'HOSTED' AND attributes::text ILIKE '%writePolicy%';"
+```
+
+**Protecting your releases.** We recommend switching release repositories to `ALLOW_ONCE`. Make
+sure first that no build publishes the same version twice. Then choose **Repositories → your
+repository → Edit → Write Policy → Disable redeploy**; it applies at once, without a restart, and
+can be switched back the same way. The admin guide describes the
+[policies and how to set them through the API](admin-guide.md#write-policy).
+
+Scripts that create a repository and then upload the same file twice need `ALLOW` in the request:
+`"attributes": {"storage": {"writePolicy": "ALLOW"}}`.
+
 ### npm Packages Are Served With Their Dependencies
 
 *Since 0.11.0.* Packages in hosted npm repositories were served without `dependencies`, `bin`,

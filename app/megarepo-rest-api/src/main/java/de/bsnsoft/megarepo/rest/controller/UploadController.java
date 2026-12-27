@@ -118,6 +118,10 @@ public class UploadController {
                 }
                 throw new IllegalStateException("Upload failed: " + error.message());
             }
+            // The write policy of the repository refused the upload
+            case FormatResponse.ErrorResponseWithHeaders refusal
+                    when refusal.statusCode() >= 400 && refusal.statusCode() < 500 ->
+                throw new ValidationException(refusal.message());
             default -> throw new IllegalStateException("Unexpected upload result: " + result.getClass().getSimpleName());
         };
     }

@@ -502,6 +502,51 @@ A tarball uploaded through the web UI or REST carries no tag; it moves `latest` 
 release version. When the version tagged `latest` is deleted, the highest remaining release
 takes its place.
 
+### Write Policy
+
+The write policy of a hosted repository decides what an upload may do. It applies to every way
+in: the native upload of the format, the Upload page and `POST /api/v1/components/upload`. Set
+it when you create the repository or later under **Repositories → Edit**.
+
+| Web UI | API value | Effect |
+|---|---|---|
+| Disable redeploy | `ALLOW_ONCE` | A stored artifact is never replaced. |
+| Allow redeploy | `ALLOW` | An upload replaces what is stored. |
+| Read-only | `DENY` | Uploads are refused. |
+
+New Maven, npm, PyPI and NuGet repositories start with `ALLOW_ONCE`, raw and Docker
+repositories and Maven repositories with `versionPolicy: SNAPSHOT` with `ALLOW`.
+
+What `ALLOW_ONCE` means in detail:
+
+- **Maven**: SNAPSHOT versions, `maven-metadata.xml` and checksums can always be written again.
+  A file that a release does not have yet, such as a signature or a sources JAR, can be added.
+- **npm**: dist-tags and deprecations can change, a published version cannot.
+- **PyPI**: per file, so another wheel of the same version can be added.
+- **Docker**: a tag cannot be moved to another image. Pushing the same image again is fine.
+- **NuGet**: a version is never replaced, whatever the policy (`409`, which
+  `dotnet nuget push --skip-duplicate` handles).
+
+A refused upload gets `400` with the reason in the body, worded as in Nexus: `Repository does not
+allow updating assets: <name>` or `Repository is read only: <name>`. npm and Maven 3.9 print it,
+and `twine upload --skip-existing` recognizes it.
+
+**Repeating an interrupted deployment.** A file whose transfer broke off is not stored and can
+simply be sent again. If some files of a release had already arrived, the next `mvn deploy` stops
+at the first of them, as it does with Nexus: delete the version (**Browse**, or
+`DELETE /api/v1/components/{id}`) and deploy again. Deleting is not subject to the write policy.
+
+```bash
+# Change the policy of an existing repository. The request replaces all attributes,
+# so read them first and send them back with the change.
+curl -s http://localhost:8080/api/v1/repositories/maven-releases -H "Authorization: Bearer $TOKEN" \
+  | jq '{online, attributes: (.attributes * {storage: {writePolicy: "ALLOW_ONCE"}})}' \
+  | curl -X PUT http://localhost:8080/api/v1/repositories/maven-releases \
+      -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d @-
+```
+
+An update that does not mention the write policy leaves it as it is.
+
 ### Creating a Repository via API
 
 ```bash

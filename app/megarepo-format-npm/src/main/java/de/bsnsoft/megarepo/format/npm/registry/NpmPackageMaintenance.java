@@ -15,6 +15,7 @@ import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
 import de.bsnsoft.megarepo.format.npm.registry.NpmHostedPackages.Version;
 import de.bsnsoft.megarepo.repository.AssetService;
 import de.bsnsoft.megarepo.repository.ComponentService;
+import de.bsnsoft.megarepo.repository.hosted.WritePolicyGuard;
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -31,6 +32,9 @@ import java.util.Optional;
 /**
  * Changes to a hosted package that publish nothing: {@code npm dist-tag}, {@code npm deprecate}
  * and {@code npm unpublish}.
+ *
+ * <p>Tags and deprecations can be changed in a repository that never replaces a published version,
+ * but not in a read-only one. Deleting is no matter of the write policy, here as in every format.
  */
 @Component
 public class NpmPackageMaintenance {
@@ -71,6 +75,10 @@ public class NpmPackageMaintenance {
     /** {@code PUT -/package/{name}/dist-tags/{tag}} with the version as a JSON string. */
     public FormatResponse setDistTag(
             RepositoryConfig repo, String packageName, String tag, HttpServletRequest request) {
+        Optional<FormatResponse> refusal = WritePolicyGuard.refuseWrite(repo);
+        if (refusal.isPresent()) {
+            return refusal.get();
+        }
         String number;
         try {
             number = objectMapper.readTree(request.getInputStream()).asText("");
@@ -93,6 +101,10 @@ public class NpmPackageMaintenance {
 
     /** {@code DELETE -/package/{name}/dist-tags/{tag}} */
     public FormatResponse removeDistTag(RepositoryConfig repo, String packageName, String tag) {
+        Optional<FormatResponse> refusal = WritePolicyGuard.refuseWrite(repo);
+        if (refusal.isPresent()) {
+            return refusal.get();
+        }
         if (NpmDistTags.LATEST.equals(tag)) {
             return error(400, "The dist-tag latest cannot be removed, only moved to another version");
         }
@@ -138,6 +150,10 @@ public class NpmPackageMaintenance {
             JsonNode node = sent.get(version.number());
             String message = node == null ? null : NpmManifest.storable(node.path("deprecated").asText(""));
             if (message != null && !message.equals(Objects.requireNonNullElse(version.deprecated(), ""))) {
+                Optional<FormatResponse> refusal = WritePolicyGuard.refuseWrite(repo);
+                if (refusal.isPresent()) {
+                    return refusal.get();
+                }
                 componentRepository.mergeAttributes(
                         version.component().getId(),
                         write(Map.of(NpmManifest.DEPRECATED_ATTRIBUTE, message)));

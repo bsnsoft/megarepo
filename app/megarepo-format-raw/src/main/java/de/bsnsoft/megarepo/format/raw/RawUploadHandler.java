@@ -4,12 +4,16 @@ import de.bsnsoft.megarepo.core.format.ComponentUpload;
 import de.bsnsoft.megarepo.core.format.ComponentUpload.UploadFile;
 import de.bsnsoft.megarepo.core.format.ComponentUploadHandler;
 import de.bsnsoft.megarepo.core.format.FormatResponse;
+import de.bsnsoft.megarepo.core.format.FormatResponse.CreatedResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.ErrorResponse;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Optional;
 
 /**
  * Manual upload (Web-UI / REST) for raw hosted repositories — equivalent to a
@@ -40,17 +44,27 @@ public class RawUploadHandler implements ComponentUploadHandler {
 
         String directory = normalizeDirectory(upload.field("directory"));
 
-        FormatResponse last = null;
+        // Refuse the upload as a whole rather than halfway through
+        Map<String, UploadFile> targets = new LinkedHashMap<>();
         for (UploadFile file : upload.files()) {
             String target = explicitPath != null ? stripLeadingSlashes(explicitPath) : directory + file.filename();
             if (target.isBlank()) {
                 return new ErrorResponse(400, "Cannot determine target path for upload");
             }
+            Optional<FormatResponse> refusal = requestHandler.refuseStore(repo, target);
+            if (refusal.isPresent()) {
+                return refusal.get();
+            }
+            targets.put(target, file);
+        }
 
+        FormatResponse last = null;
+        for (Map.Entry<String, UploadFile> entry : targets.entrySet()) {
+            UploadFile file = entry.getValue();
             try (InputStream in = file.content().open()) {
                 last = requestHandler.putContent(
                         repo,
-                        target,
+                        entry.getKey(),
                         in,
                         file.size(),
                         file.contentType() != null ? file.contentType() : "application/octet-stream",
@@ -59,7 +73,7 @@ public class RawUploadHandler implements ComponentUploadHandler {
             } catch (IOException e) {
                 return new ErrorResponse(400, "Failed to read uploaded file '" + file.filename() + "': " + e.getMessage());
             }
-            if (last instanceof ErrorResponse) {
+            if (!(last instanceof CreatedResponse)) {
                 return last;
             }
         }

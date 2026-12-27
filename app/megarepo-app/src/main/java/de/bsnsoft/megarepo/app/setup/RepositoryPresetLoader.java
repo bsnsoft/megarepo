@@ -1,5 +1,6 @@
 package de.bsnsoft.megarepo.app.setup;
 
+import de.bsnsoft.megarepo.core.repository.WritePolicy;
 import de.bsnsoft.megarepo.core.storage.BlobStoreType;
 import de.bsnsoft.megarepo.database.entity.BlobStoreEntity;
 import de.bsnsoft.megarepo.database.entity.GroupMemberEntity;
@@ -180,7 +181,16 @@ public class RepositoryPresetLoader {
                 }
                 yield Map.of("group", Map.of("memberNames", members));
             }
-            default -> Map.of();
+            default -> {
+                Object writePolicy = def.get("writePolicy");
+                if (writePolicy != null && WritePolicy.parse(writePolicy).isEmpty()) {
+                    throw new PresetLoadException("Repository '" + name + "' has an unknown writePolicy '"
+                            + writePolicy + "': use ALLOW, ALLOW_ONCE or DENY");
+                }
+                yield WritePolicy.parse(writePolicy)
+                        .orElse(WritePolicy.defaultFor(format, Map.of()))
+                        .storeIn(Map.of());
+            }
         };
 
         if (attributes == null) {
