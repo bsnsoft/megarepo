@@ -1,11 +1,15 @@
 package de.bsnsoft.megarepo.repository.proxy;
 
+import de.bsnsoft.megarepo.core.exception.MegaRepoException;
 import de.bsnsoft.megarepo.core.format.ComponentCoordinateExtractor;
-import de.bsnsoft.megarepo.core.format.ComponentCoordinates;
 import de.bsnsoft.megarepo.core.format.FormatResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.ContentResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.ErrorResponse;
+import de.bsnsoft.megarepo.core.format.FormatResponse.ErrorResponseWithHeaders;
+import de.bsnsoft.megarepo.core.format.FormatResponse.NotFoundResponse;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
+import de.bsnsoft.megarepo.core.storage.Blob;
+import de.bsnsoft.megarepo.core.storage.BlobProperties;
 import de.bsnsoft.megarepo.core.storage.BlobRef;
 import de.bsnsoft.megarepo.core.storage.BlobStore;
 import de.bsnsoft.megarepo.database.entity.AssetEntity;
@@ -15,21 +19,21 @@ import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
 import de.bsnsoft.megarepo.repository.AuditService;
 import de.bsnsoft.megarepo.repository.RepositoryRouter;
 import de.bsnsoft.megarepo.storage.BlobStoreManager;
-import de.bsnsoft.megarepo.storage.MultiDigestInputStream;
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
 import java.io.ByteArrayInputStream;
+import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.security.NoSuchAlgorithmException;
+import java.time.Duration;
 import java.time.Instant;
-import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
@@ -38,10 +42,25 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
+/**
+ * Fetches artifacts from the upstream of a proxy repository and caches them.
+ *
+ * <p>The body is streamed from the upstream straight into the blob store, which
+ * computes the checksums on the way and makes the blob visible only once it is
+ * complete. The client is then served from the stored blob. Artifacts are never
+ * held in memory, so their size is limited by the blob store and not by the heap.
+ *
+ * <p>What comes back distinguishes three cases, and a group relies on it:
+ * the content, "the upstream does not have it" ({@link FormatResponse#isNotFound()}),
+ * and "the upstream could not be asked" ({@link FormatResponse#isServerError()}).
+ */
 @Service
 public class ProxyFetchService {
 
     private static final Logger log = LoggerFactory.getLogger(ProxyFetchService.class);
+
+    /** What a waiting client is told to pause before it asks again. */
+    private static final String RETRY_AFTER_SECONDS = "30";
 
     private final RemoteHttpClient remoteHttpClient;
     private final AssetJpaRepository assetRepository;
@@ -50,15 +69,15 @@ public class ProxyFetchService {
     private final NegativeCacheService negativeCacheService;
     private final BlacklistService blacklistService;
     private final AuditService auditService;
+    private final Duration coalescedWaitTimeout;
 
     /**
-     * In-flight request coalescing map. When multiple threads request the same artifact
-     * simultaneously, only the first thread fetches from upstream. Other threads wait
-     * for the result. The future completes with a {@link CachedFetchResult} that holds
-     * the raw byte array, allowing each waiting thread to create its own independent
-     * {@link ByteArrayInputStream} (avoiding shared-stream corruption).
+     * Fetches currently in progress. When several requests want the same artifact,
+     * the first one fetches it and the others wait for its {@link Outcome}. That
+     * outcome names the stored blob but carries no content: each waiting request
+     * opens the blob itself, so they neither share a stream nor hold a copy.
      */
-    private final ConcurrentHashMap<String, CompletableFuture<CachedFetchResult>> inFlightRequests =
+    private final ConcurrentHashMap<String, CompletableFuture<Outcome>> inFlightRequests =
             new ConcurrentHashMap<>();
 
     public ProxyFetchService(
@@ -68,7 +87,8 @@ public class ProxyFetchService {
             BlobStoreManager blobStoreManager,
             NegativeCacheService negativeCacheService,
             BlacklistService blacklistService,
-            AuditService auditService) {
+            AuditService auditService,
+            @Value("${megarepo.proxy.coalesced-wait-timeout:5m}") Duration coalescedWaitTimeout) {
         this.remoteHttpClient = remoteHttpClient;
         this.assetRepository = assetRepository;
         this.componentRepository = componentRepository;
@@ -76,7 +96,23 @@ public class ProxyFetchService {
         this.negativeCacheService = negativeCacheService;
         this.blacklistService = blacklistService;
         this.auditService = auditService;
+        this.coalescedWaitTimeout = coalescedWaitTimeout;
     }
+
+    /**
+     * Rewrites a document once, before it is cached. Meant for metadata whose links
+     * have to point at MegaRepo: the whole body is held in memory, so this is not
+     * for artifacts.
+     *
+     * <p>Runs in the one request that fetches, never in those waiting for it. If it
+     * throws, the upstream document is cached and served unchanged.
+     */
+    @FunctionalInterface
+    public interface DocumentRewriter {
+        RewrittenDocument rewrite(byte[] upstreamDocument) throws IOException;
+    }
+
+    public record RewrittenDocument(byte[] content, String contentType) {}
 
     /**
      * Per-request tuning for an upstream fetch.
@@ -88,13 +124,23 @@ public class ProxyFetchService {
      * @param cachePath      the asset path the result is cached under. Defaults to the request
      *                       path; formats override it when the same upstream path can yield
      *                       different representations that must not overwrite each other.
+     * @param rewriter       applied to the document before it is cached; {@code null} caches the
+     *                       upstream bytes as they are.
      */
-    public record FetchOptions(Map<String, String> requestHeaders, String cachePath) {
+    public record FetchOptions(Map<String, String> requestHeaders, String cachePath, DocumentRewriter rewriter) {
 
         private static final FetchOptions DEFAULTS = new FetchOptions(Map.of(), null);
 
         public static FetchOptions defaults() {
             return DEFAULTS;
+        }
+
+        public static FetchOptions rewriting(DocumentRewriter rewriter) {
+            return new FetchOptions(Map.of(), null, rewriter);
+        }
+
+        public FetchOptions(Map<String, String> requestHeaders, String cachePath) {
+            this(requestHeaders, cachePath, null);
         }
 
         public FetchOptions {
@@ -106,6 +152,47 @@ public class ProxyFetchService {
         }
     }
 
+    /** One artifact to fetch: where it comes from and where it is cached. */
+    private record Fetch(
+            RepositoryConfig repo,
+            String path,
+            String url,
+            String cachePath,
+            FetchOptions options,
+            ComponentCoordinateExtractor extractor) {
+
+        String key() {
+            return repo.id() + ":" + cachePath;
+        }
+    }
+
+    /** How a fetch ended, in a form that any number of waiting requests can use. */
+    private sealed interface Outcome {
+
+        /** The artifact is in the blob store. */
+        record Stored(BlobRef blobRef, String contentType, BlobProperties properties) implements Outcome {}
+
+        /** There is no artifact, and this is what to answer: a 404, a block, an upstream error. */
+        record Refused(FormatResponse response) implements Outcome {}
+
+        /** The negative cache says the upstream does not have it. */
+        record KnownMissing() implements Outcome {}
+    }
+
+    /** An outcome together with the blob the fetching request already has open, if there is one. */
+    private record Fetched(Outcome outcome, Blob blob) {
+
+        static Fetched refused(FormatResponse response) {
+            return new Fetched(new Outcome.Refused(response), null);
+        }
+    }
+
+    /**
+     * Fetches the path from the repository's upstream and caches it.
+     *
+     * @return the response, or empty if the negative cache already knows that the
+     *     upstream does not have it
+     */
     public Optional<FormatResponse> fetchAndCache(
             RepositoryConfig repo, String path, ComponentCoordinateExtractor extractor) {
         return fetchAndCache(repo, path, extractor, FetchOptions.defaults());
@@ -114,218 +201,343 @@ public class ProxyFetchService {
     public Optional<FormatResponse> fetchAndCache(
             RepositoryConfig repo, String path, ComponentCoordinateExtractor extractor, FetchOptions options) {
         FetchOptions effective = options == null ? FetchOptions.defaults() : options;
-        String cachePath = effective.cachePathOr(path);
-        String key = repo.id() + ":" + cachePath;
-
-        CompletableFuture<CachedFetchResult> newFuture = new CompletableFuture<>();
-        CompletableFuture<CachedFetchResult> existing = inFlightRequests.putIfAbsent(key, newFuture);
-
-        if (existing != null) {
-            // Another thread is already fetching this artifact — wait and build a fresh response
-            log.debug("Coalescing proxy request for repo={} path={}", repo.name(), path);
-            return awaitAndBuildResponse(existing, repo, path);
-        }
-
-        // We are the fetching thread
-        try {
-            Optional<FormatResponse> result = doFetchAndCache(repo, path, extractor, effective);
-            CachedFetchResult cached = CachedFetchResult.from(result);
-            newFuture.complete(cached);
-            // Return a fresh response for this thread too (the original stream was consumed by from())
-            return cached.toFreshResponse();
-        } catch (Exception e) {
-            newFuture.completeExceptionally(e);
-            if (e instanceof RuntimeException re) {
-                throw re;
-            }
-            throw new RuntimeException("Fetch failed for repo=%s path=%s".formatted(repo.name(), path), e);
-        } finally {
-            inFlightRequests.remove(key, newFuture);
-        }
+        String url = getRemoteUrl(repo) + "/" + path;
+        return fetchCoalesced(new Fetch(repo, path, url, effective.cachePathOr(path), effective, extractor));
     }
 
     /**
-     * Waits for an in-flight fetch to complete and builds a fresh response from the cached data.
-     * Each waiting thread gets its own {@link ByteArrayInputStream}, avoiding the bug where
-     * multiple threads share a single stream (only the first reader gets data).
+     * Fetches content from an explicit upstream URL (instead of constructing it from the repo's
+     * remote URL + path). Used for PyPI proxy where download URLs point to a different host
+     * (e.g., files.pythonhosted.org) than the index (pypi.org).
+     *
+     * @param repo       the proxy repository configuration
+     * @param path       the local asset path to cache under
+     * @param upstreamUrl the full upstream URL to fetch from
+     * @param extractor  coordinate extractor for component creation
+     * @return the format response with the fetched content
      */
-    private Optional<FormatResponse> awaitAndBuildResponse(
-            CompletableFuture<CachedFetchResult> future, RepositoryConfig repo, String path) {
-        try {
-            CachedFetchResult cached = future.get(60, TimeUnit.SECONDS);
-            return cached.toFreshResponse();
-        } catch (TimeoutException e) {
-            log.error("Timeout waiting for in-flight fetch for repo={} path={}", repo.name(), path);
-            return Optional.empty();
-        } catch (ExecutionException e) {
-            Throwable cause = e.getCause();
-            if (cause instanceof RuntimeException re) {
-                throw re;
-            }
-            throw new RuntimeException("Fetch failed for repo=%s path=%s".formatted(repo.name(), path), cause);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            return Optional.empty();
-        }
+    public FormatResponse fetchFromUrl(
+            RepositoryConfig repo, String path, String upstreamUrl, ComponentCoordinateExtractor extractor) {
+        return fetchFromUrl(repo, path, upstreamUrl, extractor, FetchOptions.defaults());
+    }
+
+    public FormatResponse fetchFromUrl(
+            RepositoryConfig repo,
+            String path,
+            String upstreamUrl,
+            ComponentCoordinateExtractor extractor,
+            FetchOptions options) {
+        return fetchCoalesced(new Fetch(repo, path, upstreamUrl, options.cachePathOr(path), options, extractor))
+                .orElseGet(() -> new NotFoundResponse("Asset not found on remote: " + path));
     }
 
     /**
-     * Immutable snapshot of a fetch result that can safely produce independent responses
-     * for multiple waiting threads. Holds raw byte arrays instead of streams.
+     * Makes sure that at most one request at a time fetches a given artifact.
+     *
+     * <p>A request that waited may find the blob gone again, when the cache was
+     * invalidated or the entry replaced in the meantime. It then starts over; the
+     * bound only keeps a permanently broken blob store from looping.
      */
-    sealed interface CachedFetchResult {
-
-        Optional<FormatResponse> toFreshResponse();
-
-        static CachedFetchResult from(Optional<FormatResponse> response) {
-            if (response.isEmpty()) {
-                return new EmptyResult();
+    private Optional<FormatResponse> fetchCoalesced(Fetch fetch) {
+        for (int attempt = 0; attempt < 3; attempt++) {
+            CompletableFuture<Outcome> own = new CompletableFuture<>();
+            CompletableFuture<Outcome> running = inFlightRequests.putIfAbsent(fetch.key(), own);
+            if (running == null) {
+                return fetchForAll(fetch, own);
             }
-            FormatResponse r = response.get();
-            if (r instanceof ContentResponse content) {
-                try {
-                    byte[] data = content.content().readAllBytes();
-                    return new ContentResult(
-                            data, content.contentType(), content.contentLength(), content.headers(), content.checksums());
-                } catch (IOException e) {
-                    log.warn("Failed to read content for coalescing cache: {}", e.getMessage());
-                    return new ErrorResult(502, "Failed to read upstream content");
+            log.debug("Coalescing proxy request for repo={} path={}", fetch.repo().name(), fetch.path());
+            switch (awaitOutcome(running, fetch)) {
+                case Outcome.Refused refused -> {
+                    return Optional.of(refused.response());
+                }
+                case Outcome.KnownMissing ignored -> {
+                    return Optional.empty();
+                }
+                case Outcome.Stored stored -> {
+                    Optional<Blob> blob = open(stored.blobRef());
+                    if (blob.isPresent()) {
+                        return Optional.of(contentOf(stored, blob.get()));
+                    }
+                    log.debug("Blob {} was replaced before a waiting request could open it", stored.blobRef());
                 }
             }
-            if (r instanceof ErrorResponse error) {
-                return new ErrorResult(error.statusCode(), error.message());
-            }
-            if (r instanceof FormatResponse.NotFoundResponse notFound) {
-                return new NotFoundResult(notFound.message());
-            }
-            // Fallback for other response types — wrap as empty
-            return new EmptyResult();
+        }
+        return Optional.of(new ErrorResponse(
+                502, "The cached content disappeared repeatedly while serving: " + fetch.path()));
+    }
+
+    /** Runs the fetch in this request and hands its outcome to everyone waiting for it. */
+    private Optional<FormatResponse> fetchForAll(Fetch fetch, CompletableFuture<Outcome> own) {
+        try {
+            Fetched fetched = fetch(fetch);
+            own.complete(fetched.outcome());
+            return switch (fetched.outcome()) {
+                case Outcome.Refused refused -> Optional.of(refused.response());
+                case Outcome.KnownMissing ignored -> Optional.empty();
+                case Outcome.Stored stored -> Optional.of(contentOf(stored, fetched.blob()));
+            };
+        } catch (RuntimeException | Error e) {
+            own.completeExceptionally(e);
+            throw e;
+        } finally {
+            inFlightRequests.remove(fetch.key(), own);
         }
     }
 
-    record ContentResult(byte[] data, String contentType, long contentLength,
-                         Map<String, String> headers, Map<String, String> checksums) implements CachedFetchResult {
-        @Override
-        public Optional<FormatResponse> toFreshResponse() {
-            return Optional.of(new ContentResponse(
-                    new ByteArrayInputStream(data), contentType, contentLength, headers, checksums));
+    /**
+     * Waits for the request that is fetching the artifact.
+     *
+     * <p>The wait is generous because the fetch itself cannot hang (every read has
+     * a timeout) and because waiting is what the client wants: a large artifact on a
+     * slow line simply takes longer. If the limit is reached anyway, the answer is
+     * "not now, ask again". It must not be a 404 — Maven, among others, remembers
+     * that and does not ask again for a day.
+     */
+    private Outcome awaitOutcome(CompletableFuture<Outcome> running, Fetch fetch) {
+        try {
+            return running.get(coalescedWaitTimeout.toMillis(), TimeUnit.MILLISECONDS);
+        } catch (TimeoutException e) {
+            log.warn("Gave up waiting after {} for the running fetch of repo={} path={}",
+                    coalescedWaitTimeout, fetch.repo().name(), fetch.path());
+            return new Outcome.Refused(stillFetching(fetch));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return new Outcome.Refused(stillFetching(fetch));
+        } catch (ExecutionException e) {
+            throw new MegaRepoException(
+                    "Fetch failed for repo=%s path=%s".formatted(fetch.repo().name(), fetch.path()), e.getCause());
         }
     }
 
-    record ErrorResult(int statusCode, String message) implements CachedFetchResult {
-        @Override
-        public Optional<FormatResponse> toFreshResponse() {
-            return Optional.of(new ErrorResponse(statusCode, message));
-        }
+    private static FormatResponse stillFetching(Fetch fetch) {
+        return new ErrorResponseWithHeaders(
+                503,
+                "Still being fetched from upstream, try again: " + fetch.path(),
+                Map.of("Retry-After", RETRY_AFTER_SECONDS),
+                null);
     }
 
-    record NotFoundResult(String message) implements CachedFetchResult {
-        @Override
-        public Optional<FormatResponse> toFreshResponse() {
-            return Optional.of(new FormatResponse.NotFoundResponse(message));
-        }
-    }
+    private Fetched fetch(Fetch fetch) {
+        RepositoryConfig repo = fetch.repo();
+        String path = fetch.path();
 
-    record EmptyResult() implements CachedFetchResult {
-        @Override
-        public Optional<FormatResponse> toFreshResponse() {
-            return Optional.empty();
-        }
-    }
-
-    @Transactional
-    protected Optional<FormatResponse> doFetchAndCache(
-            RepositoryConfig repo, String path, ComponentCoordinateExtractor extractor, FetchOptions options) {
-        String cachePath = options.cachePathOr(path);
         // Check blacklist before any remote fetch
         if (blacklistService.isBlacklisted(repo, path)) {
             log.info("Blacklisted artifact blocked for repo={} path={}", repo.name(), path);
-            return Optional.of(new ErrorResponse(403, "Artifact is blacklisted: " + path));
+            return Fetched.refused(new ErrorResponse(403, "Artifact is blacklisted: " + path));
         }
 
-        // Check negative cache first
         if (negativeCacheService.isEnabled(repo)
                 && negativeCacheService.isNegativelyCached(repo.id(), path)) {
             log.debug("Negative cache hit for repo={} path={}", repo.name(), path);
-            return Optional.empty();
+            return new Fetched(new Outcome.KnownMissing(), null);
         }
-
-        String remoteUrl = getRemoteUrl(repo);
-        String fullUrl = remoteUrl.endsWith("/") ? remoteUrl + path : remoteUrl + "/" + path;
 
         try {
             RemoteHttpClient.RemoteResponse response =
-                    fetchFromRemote(repo, fullUrl, options.requestHeaders());
+                    fetchFromRemote(repo, fetch.url(), fetch.options().requestHeaders());
+            int status = response.statusCode();
 
-            if (response.statusCode() == 404) {
-                closeQuietly(response.body());
-                if (negativeCacheService.isEnabled(repo)) {
-                    int ttl = negativeCacheService.getNegativeCacheTtl(repo);
-                    negativeCacheService.cacheNegativeResult(repo.id(), path, ttl);
-                }
-                log.debug("Remote 404 for repo={} path={}", repo.name(), path);
-                return Optional.of(new ErrorResponse(404, "Not found on upstream: " + path));
+            if (status == 200 && response.body() != null) {
+                return store(fetch, response);
             }
+            closeQuietly(response.body());
 
-            if (response.statusCode() >= 500) {
-                closeQuietly(response.body());
-                log.warn(
-                        "Upstream server error {} for repo={} path={}",
-                        response.statusCode(),
-                        repo.name(),
-                        path);
-                return Optional.of(new ErrorResponse(
-                        502,
-                        "Upstream server error (HTTP %d) for path: %s".formatted(response.statusCode(), path)));
+            if (status == 404 || status == 410) {
+                log.debug("Remote {} for repo={} url={}", status, repo.name(), fetch.url());
+                rememberMissing(repo, path);
+                return Fetched.refused(new NotFoundResponse("Not found on upstream: " + path));
             }
-
-            if (response.statusCode() != 200) {
-                closeQuietly(response.body());
-                log.warn(
-                        "Remote returned status {} for repo={} path={}",
-                        response.statusCode(),
-                        repo.name(),
-                        path);
-                return Optional.of(new ErrorResponse(
-                        502,
-                        "Remote returned status %d for path: %s".formatted(response.statusCode(), path)));
-            }
-
-            // Defensive: a 200 with a null body (can occur through some forward-proxy setups)
-            // must not crash the digest pipeline with an NPE — treat it as "nothing to cache".
-            if (response.body() == null) {
-                log.warn("Remote returned 200 with null body for repo={} path={}", repo.name(), path);
-                return Optional.of(new ErrorResponse(502, "Upstream returned an empty response for path: " + path));
-            }
-
-            // Successful fetch - stream through digest, store blob, create asset
-            long fetchStart = System.currentTimeMillis();
-            FormatResponse cached = cacheRemoteContent(repo, cachePath, response, extractor);
-            long fetchDuration = System.currentTimeMillis() - fetchStart;
-
-            if (cached instanceof ContentResponse content) {
-                HttpServletRequest currentRequest = resolveCurrentRequest();
-                String ip = currentRequest != null ? RepositoryRouter.clientIp(currentRequest) : null;
-                String user = currentRequest != null ? RepositoryRouter.currentUser(currentRequest) : "anonymous";
-                auditService.logProxyFetch(
-                        user,
-                        repo.name(),
-                        path,
-                        fullUrl,
-                        repo.format(),
-                        content.contentLength(),
-                        ip,
-                        fetchDuration);
-            }
-
-            return Optional.of(cached);
+            log.warn("Upstream returned status {}{} for repo={} url={}",
+                    status, status == 200 ? " without a body" : "", repo.name(), fetch.url());
+            return Fetched.refused(new ErrorResponse(502, describe(status, path)));
         } catch (UpstreamTimeoutException e) {
             log.warn("Upstream timeout for repo={} path={}: {}", repo.name(), path, e.getMessage());
-            return Optional.of(new ErrorResponse(502, "Upstream timeout for path: " + path));
+            return Fetched.refused(new ErrorResponse(502, "Upstream timeout for path: " + path));
         } catch (IOException e) {
             log.error("Failed to fetch from remote for repo={} path={}: {}", repo.name(), path, e.getMessage());
-            return Optional.of(new ErrorResponse(502, "Failed to fetch from remote: " + e.getMessage()));
+            return Fetched.refused(new ErrorResponse(502, "Failed to fetch from remote: " + e.getMessage()));
         }
+    }
+
+    private static String describe(int status, String path) {
+        if (status == 200) {
+            return "Upstream returned an empty response for path: " + path;
+        }
+        return status >= 500
+                ? "Upstream server error (HTTP %d) for path: %s".formatted(status, path)
+                : "Remote returned status %d for path: %s".formatted(status, path);
+    }
+
+    /** Best effort: without the entry the next request just asks the upstream again. */
+    private void rememberMissing(RepositoryConfig repo, String path) {
+        if (!negativeCacheService.isEnabled(repo)) {
+            return;
+        }
+        try {
+            negativeCacheService.cacheNegativeResult(
+                    repo.id(), path, negativeCacheService.getNegativeCacheTtl(repo));
+        } catch (RuntimeException e) {
+            log.warn("Could not record the negative cache entry for repo={} path={}: {}",
+                    repo.name(), path, e.getMessage());
+        }
+    }
+
+    /**
+     * Streams the upstream body into the blob store and records the asset.
+     *
+     * <p>Either both exist afterwards or neither does: a transfer that breaks off
+     * never becomes a blob, and a blob whose asset could not be recorded is deleted
+     * again.
+     */
+    private Fetched store(Fetch fetch, RemoteHttpClient.RemoteResponse response) throws IOException {
+        RepositoryConfig repo = fetch.repo();
+        long start = System.currentTimeMillis();
+        BlobStore blobStore;
+        BlobRef blobRef;
+        String contentType = response.contentType();
+
+        try (var upstream = new FailureRecordingStream(response.body())) {
+            blobStore = blobStoreManager.get(repo.blobStoreName());
+            try {
+                if (fetch.options().rewriter() != null) {
+                    RewrittenDocument document = rewrite(fetch, upstream.readAllBytes(), contentType);
+                    contentType = document.contentType();
+                    blobRef = write(blobStore, new ByteArrayInputStream(document.content()),
+                            document.content().length, contentType);
+                } else {
+                    blobRef = write(blobStore, upstream, response.contentLength(), contentType);
+                }
+            } catch (RuntimeException e) {
+                // The blob stores wrap whatever goes wrong while they copy. If it was the
+                // upstream that broke off, say so; otherwise storing failed on our side.
+                if (upstream.failure() != null) {
+                    throw upstream.failure();
+                }
+                throw e;
+            }
+        }
+
+        Blob blob = null;
+        boolean recorded = false;
+        try {
+            blob = blobStore.get(blobRef).orElseThrow(() -> new MegaRepoException(
+                    "Blob store '%s' lost a blob it just stored".formatted(repo.blobStoreName())));
+            BlobProperties properties = blob.properties();
+            recordAsset(fetch, blobRef, contentType, properties);
+            recorded = true;
+
+            log.debug("Cached remote asset for repo={} path={} size={}",
+                    repo.name(), fetch.cachePath(), properties.size());
+            logFetch(fetch, properties.size(), System.currentTimeMillis() - start);
+            return new Fetched(new Outcome.Stored(blobRef, contentType, properties), blob);
+        } finally {
+            if (!recorded) {
+                discard(blobStore, blobRef, blob);
+            }
+        }
+    }
+
+    private static BlobRef write(BlobStore blobStore, InputStream content, long length, String contentType) {
+        Map<String, String> headers = Map.of("Content-Type", contentType);
+        return length >= 0 ? blobStore.store(content, length, headers) : blobStore.store(content, headers);
+    }
+
+    private static RewrittenDocument rewrite(Fetch fetch, byte[] document, String contentType) {
+        try {
+            return fetch.options().rewriter().rewrite(document);
+        } catch (IOException | RuntimeException e) {
+            log.warn("Failed to rewrite proxy metadata for repo={} path={}, caching it unchanged: {}",
+                    fetch.repo().name(), fetch.path(), e.getMessage());
+            return new RewrittenDocument(document, contentType);
+        }
+    }
+
+    private static void discard(BlobStore blobStore, BlobRef blobRef, Blob openBlob) {
+        try {
+            if (openBlob != null) {
+                openBlob.close();
+            }
+            blobStore.delete(blobRef);
+        } catch (IOException | RuntimeException e) {
+            log.warn("Could not remove blob {} after its asset could not be recorded: {}", blobRef, e.getMessage());
+        }
+    }
+
+    private void recordAsset(Fetch fetch, BlobRef blobRef, String contentType, BlobProperties properties) {
+        RepositoryConfig repo = fetch.repo();
+        ComponentEntity component = fetch.extractor() == null
+                ? null
+                : fetch.extractor().extractFromPath(fetch.cachePath())
+                        .map(coords -> componentRepository.findOrCreate(
+                                repo.id(), repo.format(), coords.namespace(), coords.name(), coords.version()))
+                        .orElse(null);
+        try {
+            saveAsset(fetch, component, blobRef, contentType, properties);
+        } catch (DataIntegrityViolationException e) {
+            // The row appeared between looking it up and inserting it. It is there now,
+            // so the second pass updates it.
+            saveAsset(fetch, component, blobRef, contentType, properties);
+        }
+    }
+
+    private void saveAsset(
+            Fetch fetch, ComponentEntity component, BlobRef blobRef, String contentType, BlobProperties properties) {
+        RepositoryConfig repo = fetch.repo();
+        Instant now = Instant.now();
+        AssetEntity asset = assetRepository
+                .findByRepositoryIdAndPath(repo.id(), fetch.cachePath())
+                .orElseGet(() -> {
+                    var newAsset = new AssetEntity();
+                    newAsset.setRepositoryId(repo.id());
+                    newAsset.setPath(fetch.cachePath());
+                    newAsset.setFormat(repo.format());
+                    newAsset.setCreatedAt(now);
+                    return newAsset;
+                });
+
+        if (component != null) {
+            asset.setComponentId(component.getId());
+        }
+        Map<String, String> checksums = properties.checksums();
+        asset.setBlobRef(blobRef.toExternalForm());
+        asset.setContentType(contentType);
+        asset.setSize(properties.size());
+        asset.setChecksumMd5(checksums.get("md5"));
+        asset.setChecksumSha1(checksums.get("sha1"));
+        asset.setChecksumSha256(checksums.get("sha256"));
+        asset.setChecksumSha512(checksums.get("sha512"));
+        asset.setCreatedBy("proxy");
+        asset.setLastModified(now);
+        asset.setUpdatedAt(now);
+        assetRepository.save(asset);
+    }
+
+    /** An artifact that is stored and recorded is served, whether or not the audit log takes the entry. */
+    private void logFetch(Fetch fetch, long size, long durationMs) {
+        try {
+            HttpServletRequest request = resolveCurrentRequest();
+            String ip = request != null ? RepositoryRouter.clientIp(request) : null;
+            String user = request != null ? RepositoryRouter.currentUser(request) : "anonymous";
+            auditService.logProxyFetch(
+                    user, fetch.repo().name(), fetch.path(), fetch.url(), fetch.repo().format(), size, ip, durationMs);
+        } catch (RuntimeException e) {
+            log.warn("Could not write the audit entry for the fetch of repo={} path={}: {}",
+                    fetch.repo().name(), fetch.path(), e.getMessage());
+        }
+    }
+
+    private Optional<Blob> open(BlobRef blobRef) {
+        return blobStoreManager.get(blobRef.blobStoreName()).get(blobRef);
+    }
+
+    private static ContentResponse contentOf(Outcome.Stored stored, Blob blob) {
+        return new ContentResponse(
+                blob.inputStream(),
+                stored.contentType(),
+                stored.properties().size(),
+                Map.of(),
+                stored.properties().checksums());
     }
 
     /**
@@ -344,11 +556,6 @@ public class ProxyFetchService {
         }
         throw new IllegalStateException(
                 "Proxy repository '%s' has no remoteUrl configured".formatted(repo.name()));
-    }
-
-    private RemoteHttpClient.RemoteResponse fetchFromRemote(
-            RepositoryConfig repo, String fullUrl) throws IOException {
-        return fetchFromRemote(repo, fullUrl, Map.of());
     }
 
     private RemoteHttpClient.RemoteResponse fetchFromRemote(
@@ -425,210 +632,6 @@ public class ProxyFetchService {
         return Optional.empty();
     }
 
-    private FormatResponse cacheRemoteContent(
-            RepositoryConfig repo,
-            String path,
-            RemoteHttpClient.RemoteResponse response,
-            ComponentCoordinateExtractor extractor) throws IOException {
-        try {
-            var digestStream = new MultiDigestInputStream(response.body());
-
-            // Read all content into memory so we can store blob and return it
-            byte[] content = digestStream.readAllBytes();
-            Map<String, String> checksums = digestStream.getChecksums();
-            long size = content.length;
-
-            // Store blob
-            BlobStore blobStore = blobStoreManager.get(repo.blobStoreName());
-            BlobRef blobRef = blobStore.store(
-                    new ByteArrayInputStream(content),
-                    size,
-                    Map.of("Content-Type", response.contentType()));
-
-            // Extract coordinates and find/create component
-            ComponentEntity component = null;
-            if (extractor != null) {
-                Optional<ComponentCoordinates> coords = extractor.extractFromPath(path);
-                if (coords.isPresent()) {
-                    component = findOrCreateComponent(repo, coords.get());
-                }
-            }
-
-            // Create or update asset
-            Instant now = Instant.now();
-            AssetEntity asset =
-                    assetRepository.findByRepositoryIdAndPath(repo.id(), path).orElseGet(() -> {
-                        var newAsset = new AssetEntity();
-                        newAsset.setRepositoryId(repo.id());
-                        newAsset.setPath(path);
-                        newAsset.setFormat(repo.format());
-                        newAsset.setCreatedAt(now);
-                        return newAsset;
-                    });
-
-            if (component != null) {
-                asset.setComponentId(component.getId());
-            }
-            asset.setBlobRef(blobRef.toExternalForm());
-            asset.setContentType(response.contentType());
-            asset.setSize(size);
-            asset.setChecksumMd5(checksums.get("md5"));
-            asset.setChecksumSha1(checksums.get("sha1"));
-            asset.setChecksumSha256(checksums.get("sha256"));
-            asset.setChecksumSha512(checksums.get("sha512"));
-            asset.setCreatedBy("proxy");
-            asset.setLastModified(now);
-            asset.setUpdatedAt(now);
-            assetRepository.save(asset);
-
-            log.debug("Cached remote asset for repo={} path={} size={}", repo.name(), path, size);
-
-            // Build checksums map for the response
-            Map<String, String> responseChecksums = new HashMap<>();
-            if (asset.getChecksumMd5() != null) {
-                responseChecksums.put("md5", asset.getChecksumMd5());
-            }
-            if (asset.getChecksumSha1() != null) {
-                responseChecksums.put("sha1", asset.getChecksumSha1());
-            }
-            if (asset.getChecksumSha256() != null) {
-                responseChecksums.put("sha256", asset.getChecksumSha256());
-            }
-
-            return new ContentResponse(
-                    new ByteArrayInputStream(content),
-                    response.contentType(),
-                    size,
-                    Map.of(),
-                    responseChecksums);
-
-        } catch (NoSuchAlgorithmException e) {
-            throw new IOException("Required digest algorithm not available", e);
-        }
-    }
-
-    private ComponentEntity findOrCreateComponent(RepositoryConfig repo, ComponentCoordinates coords) {
-        return componentRepository.findOrCreate(
-                repo.id(), repo.format(), coords.namespace(), coords.name(), coords.version());
-    }
-
-    /**
-     * Fetches content from an explicit upstream URL (instead of constructing it from the repo's
-     * remote URL + path). Used for PyPI proxy where download URLs point to a different host
-     * (e.g., files.pythonhosted.org) than the index (pypi.org).
-     *
-     * @param repo       the proxy repository configuration
-     * @param path       the local asset path to cache under
-     * @param upstreamUrl the full upstream URL to fetch from
-     * @param extractor  coordinate extractor for component creation
-     * @return the format response with the fetched content
-     */
-    public FormatResponse fetchFromUrl(
-            RepositoryConfig repo, String path, String upstreamUrl, ComponentCoordinateExtractor extractor) {
-        String key = repo.id() + ":" + path;
-
-        CompletableFuture<CachedFetchResult> newFuture = new CompletableFuture<>();
-        CompletableFuture<CachedFetchResult> existing = inFlightRequests.putIfAbsent(key, newFuture);
-
-        if (existing != null) {
-            log.debug("Coalescing proxy URL request for repo={} path={}", repo.name(), path);
-            Optional<FormatResponse> result = awaitAndBuildResponse(existing, repo, path);
-            return result.orElse(new FormatResponse.NotFoundResponse("Asset not found: " + path));
-        }
-
-        try {
-            Optional<FormatResponse> result = doFetchFromUrl(repo, path, upstreamUrl, extractor);
-            CachedFetchResult cached = CachedFetchResult.from(result);
-            newFuture.complete(cached);
-            return cached.toFreshResponse()
-                    .orElse(new FormatResponse.NotFoundResponse("Asset not found on remote: " + path));
-        } catch (Exception e) {
-            newFuture.completeExceptionally(e);
-            if (e instanceof RuntimeException re) {
-                throw re;
-            }
-            throw new RuntimeException(
-                    "Fetch failed for repo=%s url=%s".formatted(repo.name(), upstreamUrl), e);
-        } finally {
-            inFlightRequests.remove(key, newFuture);
-        }
-    }
-
-    @Transactional
-    protected Optional<FormatResponse> doFetchFromUrl(
-            RepositoryConfig repo, String path, String upstreamUrl, ComponentCoordinateExtractor extractor) {
-        if (blacklistService.isBlacklisted(repo, path)) {
-            log.info("Blacklisted artifact blocked for repo={} path={}", repo.name(), path);
-            return Optional.of(new FormatResponse.ErrorResponse(403, "Artifact is blacklisted: " + path));
-        }
-
-        if (negativeCacheService.isEnabled(repo)
-                && negativeCacheService.isNegativelyCached(repo.id(), path)) {
-            log.debug("Negative cache hit for repo={} path={}", repo.name(), path);
-            return Optional.empty();
-        }
-
-        try {
-            RemoteHttpClient.RemoteResponse response = fetchFromRemote(repo, upstreamUrl);
-
-            if (response.statusCode() == 404) {
-                closeQuietly(response.body());
-                if (negativeCacheService.isEnabled(repo)) {
-                    int ttl = negativeCacheService.getNegativeCacheTtl(repo);
-                    negativeCacheService.cacheNegativeResult(repo.id(), path, ttl);
-                }
-                log.debug("Remote 404 for repo={} url={}", repo.name(), upstreamUrl);
-                return Optional.of(new FormatResponse.ErrorResponse(404, "Not found on upstream: " + path));
-            }
-
-            if (response.statusCode() >= 500) {
-                closeQuietly(response.body());
-                log.warn(
-                        "Upstream server error {} for repo={} url={}",
-                        response.statusCode(),
-                        repo.name(),
-                        upstreamUrl);
-                return Optional.of(new FormatResponse.ErrorResponse(
-                        502,
-                        "Upstream server error (HTTP %d) for path: %s".formatted(response.statusCode(), path)));
-            }
-
-            if (response.statusCode() != 200) {
-                closeQuietly(response.body());
-                log.warn("Remote returned status {} for repo={} url={}", response.statusCode(), repo.name(), upstreamUrl);
-                return Optional.of(new FormatResponse.ErrorResponse(
-                        502, "Remote returned status %d for url: %s".formatted(response.statusCode(), upstreamUrl)));
-            }
-
-            if (response.body() == null) {
-                log.warn("Remote returned 200 with null body for repo={} url={}", repo.name(), upstreamUrl);
-                return Optional.of(
-                        new FormatResponse.ErrorResponse(502, "Upstream returned an empty response for path: " + path));
-            }
-
-            long fetchStart = System.currentTimeMillis();
-            FormatResponse cached = cacheRemoteContent(repo, path, response, extractor);
-            long fetchDuration = System.currentTimeMillis() - fetchStart;
-
-            if (cached instanceof ContentResponse content) {
-                HttpServletRequest currentRequest = resolveCurrentRequest();
-                String ip = currentRequest != null ? RepositoryRouter.clientIp(currentRequest) : null;
-                String user = currentRequest != null ? RepositoryRouter.currentUser(currentRequest) : "anonymous";
-                auditService.logProxyFetch(
-                        user, repo.name(), path, upstreamUrl, repo.format(), content.contentLength(), ip, fetchDuration);
-            }
-
-            return Optional.of(cached);
-        } catch (UpstreamTimeoutException e) {
-            log.warn("Upstream timeout for repo={} url={}: {}", repo.name(), upstreamUrl, e.getMessage());
-            return Optional.of(
-                    new FormatResponse.ErrorResponse(502, "Upstream timeout for path: " + path));
-        } catch (IOException e) {
-            log.error("Failed to fetch from upstream for repo={} url={}: {}", repo.name(), upstreamUrl, e.getMessage());
-            return Optional.of(new FormatResponse.ErrorResponse(502, "Failed to fetch from remote: " + e.getMessage()));
-        }
-    }
-
     /**
      * Closes an upstream response body, tolerating a {@code null} stream.
      *
@@ -664,4 +667,41 @@ public class ProxyFetchService {
     }
 
     private record ProxyAuth(String username, String password) {}
+
+    /**
+     * Remembers a failure to read from the upstream, so that it can be told apart
+     * from a failure to write to the blob store once both arrive in one exception.
+     */
+    private static final class FailureRecordingStream extends FilterInputStream {
+
+        private IOException failure;
+
+        FailureRecordingStream(InputStream upstream) {
+            super(upstream);
+        }
+
+        IOException failure() {
+            return failure;
+        }
+
+        @Override
+        public int read() throws IOException {
+            try {
+                return super.read();
+            } catch (IOException e) {
+                failure = e;
+                throw e;
+            }
+        }
+
+        @Override
+        public int read(byte[] buffer, int offset, int length) throws IOException {
+            try {
+                return super.read(buffer, offset, length);
+            } catch (IOException e) {
+                failure = e;
+                throw e;
+            }
+        }
+    }
 }

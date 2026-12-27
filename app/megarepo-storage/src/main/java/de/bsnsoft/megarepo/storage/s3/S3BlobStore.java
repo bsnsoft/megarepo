@@ -12,6 +12,8 @@ import de.bsnsoft.megarepo.core.storage.BlobStore;
 import de.bsnsoft.megarepo.core.storage.BlobStoreMetrics;
 import de.bsnsoft.megarepo.core.storage.BlobStoreType;
 import de.bsnsoft.megarepo.storage.MultiDigestInputStream;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.core.sync.RequestBody;
@@ -28,7 +30,10 @@ import software.amazon.awssdk.services.s3.model.S3Object;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.URI;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.util.Map;
@@ -37,6 +42,8 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
 
 public class S3BlobStore implements BlobStore {
+
+    private static final Logger log = LoggerFactory.getLogger(S3BlobStore.class);
 
     private static final String BYTES_SUFFIX = ".bytes";
     private static final String PROPERTIES_SUFFIX = ".properties";
@@ -105,11 +112,16 @@ public class S3BlobStore implements BlobStore {
         String bytesKey = config.resolveKey(uuid, BYTES_SUFFIX);
         String propsKey = config.resolveKey(uuid, PROPERTIES_SUFFIX);
 
+        // S3 wants to know the length before the first byte, and the checksums are only
+        // known after the last one. So the content goes through a local file: it may be
+        // larger than the heap, and a transfer that breaks off never reaches the bucket.
+        Path spoolFile = null;
         try {
+            spoolFile = Files.createTempFile("megarepo-s3-", ".tmp");
             MultiDigestInputStream digestStream = new MultiDigestInputStream(data);
-
-            // Read all bytes to compute digests and get size
-            byte[] content = digestStream.readAllBytes();
+            try (OutputStream spool = Files.newOutputStream(spoolFile)) {
+                digestStream.transferTo(spool);
+            }
             long size = digestStream.getBytesRead();
             Map<String, String> checksums = digestStream.getChecksums();
 
@@ -121,7 +133,7 @@ public class S3BlobStore implements BlobStore {
                     .key(bytesKey)
                     .contentType(contentType)
                     .build();
-            s3Client.putObject(bytesRequest, RequestBody.fromBytes(content));
+            s3Client.putObject(bytesRequest, RequestBody.fromFile(spoolFile));
 
             // Build and upload properties
             BlobProperties properties = new BlobProperties(size, contentType, checksums, Instant.now(), headers);
@@ -146,6 +158,19 @@ public class S3BlobStore implements BlobStore {
             throw new MegaRepoException("Missing digest algorithm", e);
         } catch (software.amazon.awssdk.core.exception.SdkException e) {
             throw new MegaRepoException("S3 error while storing blob: " + e.getMessage(), e);
+        } finally {
+            deleteSpoolFile(spoolFile);
+        }
+    }
+
+    private static void deleteSpoolFile(Path spoolFile) {
+        if (spoolFile == null) {
+            return;
+        }
+        try {
+            Files.deleteIfExists(spoolFile);
+        } catch (IOException e) {
+            log.warn("Could not delete temporary file {}: {}", spoolFile, e.getMessage());
         }
     }
 

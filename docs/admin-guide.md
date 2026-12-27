@@ -193,8 +193,9 @@ megarepo:
   proxy:
     user-agent: MegaRepo/1.0
     connect-timeout: 10s
-    read-timeout: 30s
+    read-timeout: 30s            # longest silence, before and during the download
     retry-on-timeout: 1
+    coalesced-wait-timeout: 5m   # wait for an artifact another request is fetching
 ```
 
 ### Running Behind a Corporate Proxy
@@ -622,8 +623,21 @@ prefer the V3 endpoints.
 Proxy repositories cache remote artifacts locally. Cached artifacts are stored in the configured blob store. MegaRepo includes a scheduled task to purge negative cache entries every 15 minutes (configurable). The proxy connects with:
 
 - Connect timeout: 10s (configurable via `megarepo.proxy.connect-timeout`)
-- Read timeout: 30s (configurable via `megarepo.proxy.read-timeout`)
-- 1 retry on timeout (configurable via `megarepo.proxy.retry-on-timeout`)
+- Read timeout: 30s (configurable via `megarepo.proxy.read-timeout`). This is the longest
+  silence MegaRepo accepts from an upstream, until the response starts and between any two
+  pieces of the body. It does not limit how long a large download takes.
+- 1 retry on timeout (configurable via `megarepo.proxy.retry-on-timeout`), for the time until
+  the response starts
+
+Artifacts are streamed from the upstream into the blob store and served from there; they are
+never held in memory. A transfer that breaks off is not cached. An S3 blob store needs the
+size of an object before the upload, so the content passes through a temporary file: provide
+enough space for the largest artifacts in the JVM's temporary directory
+(`-Djava.io.tmpdir`, `/tmp` by default).
+
+Requests for an artifact that is already being fetched wait for that fetch instead of
+starting their own. After `megarepo.proxy.coalesced-wait-timeout` (5 minutes) they are
+answered with 503 and `Retry-After`.
 
 ### Repository Firewall — CPE vs. purl comparison report
 

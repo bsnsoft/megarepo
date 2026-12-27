@@ -201,36 +201,46 @@ public class MavenRequestHandler implements FormatRequestHandler {
                 expired = proxyCacheChecker != null && proxyCacheChecker.isExpired(asset, repo);
             }
             if (!expired) {
-                log.debug("Maven proxy cache hit for repo={} path={}", repo.name(), path);
-                return serveCachedAsset(repo, asset);
+                FormatResponse cached = serveCachedAsset(repo, asset);
+                if (!cached.isNotFound()) {
+                    log.debug("Maven proxy cache hit for repo={} path={}", repo.name(), path);
+                    return cached;
+                }
+                // The row outlived its blob. The upstream still has the artifact.
             }
-            log.debug("Maven proxy cache expired for repo={} path={}", repo.name(), path);
+            log.debug("Maven proxy cache expired or unreadable for repo={} path={}", repo.name(), path);
         }
 
         // Delegate to ProxyFetchService for remote fetch
         if (proxyFetchService != null) {
             Optional<FormatResponse> fetched = proxyFetchService.fetchAndCache(repo, path, coordinateExtractor);
             if (fetched.isPresent()) {
-                FormatResponse response = fetched.get();
-                // Stale-while-revalidate: if upstream returned an error but we have stale cache, serve stale
-                if (response instanceof ErrorResponse err
-                        && err.statusCode() >= 500
-                        && cachedAsset.isPresent()
-                        && cachedAsset.get().getBlobRef() != null) {
-                    log.info(
-                            "Upstream error ({}), serving stale cache for repo={} path={}",
-                            err.statusCode(),
-                            repo.name(),
-                            path);
-                    return serveCachedAsset(repo, cachedAsset.get());
-                }
-                return response;
+                return staleOr(repo, cachedAsset, fetched.get());
             }
             return new NotFoundResponse("Asset not found on remote: " + path);
         }
 
         // Fallback: if ProxyFetchService not available, just do local lookup
         return lookupAsset(repo, path);
+    }
+
+    /**
+     * Stale-while-revalidate: if the upstream could not answer but an expired copy is
+     * cached, that copy is served.
+     */
+    private FormatResponse staleOr(
+            RepositoryConfig repo, Optional<AssetEntity> cachedAsset, FormatResponse response) {
+        if (response.isServerError()
+                && cachedAsset.isPresent()
+                && cachedAsset.get().getBlobRef() != null) {
+            FormatResponse stale = serveCachedAsset(repo, cachedAsset.get());
+            if (!stale.isNotFound()) {
+                log.info("Upstream unavailable, serving stale cache for repo={} path={}",
+                        repo.name(), cachedAsset.get().getPath());
+                return stale;
+            }
+        }
+        return response;
     }
 
     @Override

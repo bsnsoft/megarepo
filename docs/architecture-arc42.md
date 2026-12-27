@@ -361,6 +361,9 @@ Client          RepositoryRouter    FormatRequestHandler    ProxyFetchService   
   |<----------------|    |               |                       |                    |                |
 ```
 
+The upstream body is streamed into the blob store, which computes the checksums on the way.
+The client, and every request that waited for the same fetch, then reads the stored blob.
+
 ### 7.3 Hosted Upload (PUT)
 
 ```

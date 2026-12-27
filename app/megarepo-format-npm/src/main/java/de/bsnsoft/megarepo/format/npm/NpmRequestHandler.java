@@ -3,7 +3,6 @@ package de.bsnsoft.megarepo.format.npm;
 import de.bsnsoft.megarepo.core.format.FormatRequestHandler;
 import de.bsnsoft.megarepo.core.format.FormatResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.ContentResponse;
-import de.bsnsoft.megarepo.core.format.FormatResponse.ErrorResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.NotFoundResponse;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.core.storage.Blob;
@@ -134,8 +133,12 @@ public class NpmRequestHandler implements FormatRequestHandler {
                 AssetEntity asset = cachedAsset.get();
                 boolean expired = proxyCacheChecker != null && proxyCacheChecker.isExpired(asset, repo);
                 if (!expired) {
-                    log.debug("npm proxy cache hit for repo={} path={}", repo.name(), path);
-                    return serveCachedAsset(repo, asset);
+                    FormatResponse cached = serveCachedAsset(repo, asset);
+                    if (!cached.isNotFound()) {
+                        log.debug("npm proxy cache hit for repo={} path={}", repo.name(), path);
+                        return cached;
+                    }
+                    // The row outlived its blob. The upstream still has the tarball.
                 }
             }
 
@@ -179,8 +182,11 @@ public class NpmRequestHandler implements FormatRequestHandler {
             AssetEntity asset = cachedAsset.get();
             boolean expired = proxyCacheChecker != null && proxyCacheChecker.isMetadataExpired(asset, repo);
             if (!expired) {
-                log.debug("npm proxy metadata cache hit for repo={} path={}", repo.name(), path);
-                return serveRewrittenMetadata(repo, asset, request);
+                FormatResponse cached = serveRewrittenMetadata(repo, asset, request);
+                if (!cached.isNotFound()) {
+                    log.debug("npm proxy metadata cache hit for repo={} path={}", repo.name(), path);
+                    return cached;
+                }
             }
         }
 
@@ -213,18 +219,16 @@ public class NpmRequestHandler implements FormatRequestHandler {
             Optional<AssetEntity> staleCandidate,
             boolean isMetadata,
             HttpServletRequest request) {
-        if (response instanceof ErrorResponse err
-                && err.statusCode() >= 500
+        if (response.isServerError()
                 && staleCandidate.isPresent()
                 && staleCandidate.get().getBlobRef() != null) {
-            log.info(
-                    "Upstream error ({}), serving stale cache for repo={} path={}",
-                    err.statusCode(),
-                    repo.name(),
-                    path);
-            return isMetadata
+            FormatResponse stale = isMetadata
                     ? serveRewrittenMetadata(repo, staleCandidate.get(), request)
                     : serveCachedAsset(repo, staleCandidate.get());
+            if (!stale.isNotFound()) {
+                log.info("Upstream unavailable, serving stale cache for repo={} path={}", repo.name(), path);
+                return stale;
+            }
         }
         if (isMetadata && response instanceof ContentResponse content) {
             return rewriteMetadata(repo, content, request);

@@ -380,8 +380,12 @@ public class NugetRequestHandler implements FormatRequestHandler {
                             ? proxyCacheChecker.isMetadataExpired(asset, repo)
                             : proxyCacheChecker.isExpired(asset, repo));
             if (!expired) {
-                log.debug("NuGet proxy cache hit for repo={} path={}", repo.name(), path);
-                return serveCachedAsset(repo, asset);
+                FormatResponse cached = serveCachedAsset(repo, asset);
+                if (!cached.isNotFound()) {
+                    log.debug("NuGet proxy cache hit for repo={} path={}", repo.name(), path);
+                    return cached;
+                }
+                // The row outlived its blob. The upstream still has the package.
             }
         }
 
@@ -398,10 +402,7 @@ public class NugetRequestHandler implements FormatRequestHandler {
         String suffix = path.substring(FLAT_CONTAINER_PREFIX.length());
         String upstreamUrl = upstream.get().flatContainerBase() + "/" + suffix;
         FormatResponse fetched = proxyFetchService.fetchFromUrl(repo, path, upstreamUrl, coordinateExtractor);
-        if (fetched instanceof ErrorResponse err && err.statusCode() >= 500) {
-            return staleOr(repo, cachedAsset, fetched);
-        }
-        return fetched;
+        return fetched.isServerError() ? staleOr(repo, cachedAsset, fetched) : fetched;
     }
 
     private FormatResponse handleProxyRegistration(RepositoryConfig repo, String path, String baseUrl) {
@@ -410,8 +411,11 @@ public class NugetRequestHandler implements FormatRequestHandler {
             AssetEntity asset = cachedAsset.get();
             boolean expired = proxyCacheChecker != null && proxyCacheChecker.isMetadataExpired(asset, repo);
             if (!expired) {
-                log.debug("NuGet proxy registration cache hit for repo={} path={}", repo.name(), path);
-                return serveCachedAsset(repo, asset);
+                FormatResponse cached = serveCachedAsset(repo, asset);
+                if (!cached.isNotFound()) {
+                    log.debug("NuGet proxy registration cache hit for repo={} path={}", repo.name(), path);
+                    return cached;
+                }
             }
         }
 
@@ -615,17 +619,29 @@ public class NugetRequestHandler implements FormatRequestHandler {
     private FormatResponse staleOr(
             RepositoryConfig repo, Optional<AssetEntity> cachedAsset, FormatResponse fallback) {
         if (cachedAsset.isPresent() && cachedAsset.get().getBlobRef() != null) {
-            log.info("Upstream unavailable, serving stale cache for repo={} path={}",
-                    repo.name(), cachedAsset.get().getPath());
-            return serveCachedAsset(repo, cachedAsset.get());
+            FormatResponse stale = serveCachedAsset(repo, cachedAsset.get());
+            if (!stale.isNotFound()) {
+                log.info("Upstream unavailable, serving stale cache for repo={} path={}",
+                        repo.name(), cachedAsset.get().getPath());
+                return stale;
+            }
         }
         return fallback;
     }
 
-    /** Creates or refreshes the cached (rewritten) registration JSON asset. */
+    /**
+     * Creates or refreshes the cached (rewritten) registration JSON asset.
+     *
+     * <p>The replaced blob goes last. Deleting it first would leave a row without
+     * content for as long as storing the new one takes, or for good if that fails.
+     */
     private void cacheMetadataAsset(RepositoryConfig repo, String path, byte[] content) {
+        BlobStore blobStore = blobStoreManager.get(repo.blobStoreName());
+        BlobRef obsolete = null;
         try {
-            BlobStore blobStore = blobStoreManager.get(repo.blobStoreName());
+            BlobRef blobRef = blobStore.store(
+                    new ByteArrayInputStream(content), content.length, Map.of("Content-Type", "application/json"));
+            obsolete = blobRef; // until the row points to it
             Instant now = Instant.now();
             AssetEntity asset = assetRepository
                     .findByRepositoryIdAndPath(repo.id(), path)
@@ -638,21 +654,29 @@ public class NugetRequestHandler implements FormatRequestHandler {
                         newAsset.setCreatedBy("proxy");
                         return newAsset;
                     });
-
-            if (asset.getBlobRef() != null) {
-                blobStore.delete(BlobRef.parse(asset.getBlobRef()));
-            }
-            BlobRef blobRef = blobStore.store(
-                    new ByteArrayInputStream(content), content.length, Map.of("Content-Type", "application/json"));
+            BlobRef replaced = asset.getBlobRef() != null ? BlobRef.parse(asset.getBlobRef()) : null;
             asset.setBlobRef(blobRef.toExternalForm());
             asset.setContentType("application/json");
             asset.setSize((long) content.length);
             asset.setLastModified(now);
             asset.setUpdatedAt(now);
             assetRepository.save(asset);
+            obsolete = replaced;
         } catch (Exception e) {
             log.warn("Failed to cache NuGet registration metadata for repo={} path={}: {}",
                     repo.name(), path, e.getMessage());
+        } finally {
+            if (obsolete != null) {
+                deleteQuietly(blobStore, obsolete);
+            }
+        }
+    }
+
+    private static void deleteQuietly(BlobStore blobStore, BlobRef blobRef) {
+        try {
+            blobStore.delete(blobRef);
+        } catch (RuntimeException e) {
+            log.warn("Failed to delete obsolete blob {}: {}", blobRef, e.getMessage());
         }
     }
 

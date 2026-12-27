@@ -236,8 +236,9 @@ MegaRepo is configured via `application.yml` or environment variables. Key prope
 | `megarepo.security.jwt.access-token-expiry`  | `12h`                   | UI session token lifetime            |
 | `megarepo.security.jwt.refresh-token-expiry` | `7d`                    | Refresh token lifetime               |
 | `megarepo.security.default-admin-password`| `admin123`                 | Initial admin password               |
-| `megarepo.proxy.connect-timeout`          | `30s`                      | Proxy repository connect timeout     |
-| `megarepo.proxy.read-timeout`             | `60s`                      | Proxy repository read timeout        |
+| `megarepo.proxy.connect-timeout`          | `10s`                      | Proxy repository connect timeout     |
+| `megarepo.proxy.read-timeout`             | `30s`                      | Longest silence tolerated from an upstream, before and during the download |
+| `megarepo.proxy.coalesced-wait-timeout`   | `5m`                       | How long requests wait for an artifact another request is already fetching |
 | `megarepo.outbound-proxy.enabled`         | `false`                    | Route upstream traffic through a corporate forward proxy |
 | `megarepo.outbound-proxy.host` / `.port`  | – / `3128`                 | Forward proxy address                |
 | `megarepo.outbound-proxy.username` / `.password` | –                   | Proxy authentication (Basic)         |

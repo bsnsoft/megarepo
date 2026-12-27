@@ -243,11 +243,17 @@ public class RemoteHttpClient {
                         .orElse("application/octet-stream");
 
                 InputStream body = response.body();
-                if (isGzipEncoded(response) && body != null) {
-                    body = new GZIPInputStream(body);
-                    // Content-Length described the compressed payload; it no longer
-                    // matches the stream the caller will read.
-                    contentLength = -1;
+                if (body != null) {
+                    body = new UpstreamBodyStream(body, contentLength, readTimeout);
+                    // Only a delivered document is worth inflating. Error responses are
+                    // closed unread, and an empty one marked as gzip would turn a plain
+                    // 404 into a failed transfer here.
+                    if (response.statusCode() == 200 && isGzipEncoded(response)) {
+                        body = inflate(body);
+                        // Content-Length described the compressed payload; it no longer
+                        // matches the stream the caller will read.
+                        contentLength = -1;
+                    }
                 }
 
                 return new RemoteResponse(
@@ -284,6 +290,16 @@ public class RemoteHttpClient {
         throw new UpstreamTimeoutException(
                 "Upstream timeout after %d attempt(s) for URL: %s".formatted(retryOnTimeout + 1, remoteUrl),
                 lastTimeout);
+    }
+
+    /** Reads the gzip header, so this can fail (or time out) like any other read of the body. */
+    private static InputStream inflate(InputStream compressed) throws IOException {
+        try {
+            return new GZIPInputStream(compressed);
+        } catch (IOException e) {
+            compressed.close();
+            throw e;
+        }
     }
 
     /**

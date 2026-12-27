@@ -8,6 +8,17 @@
   further file of that version failed with a 500; Maven got a 409. There is one row per
   coordinate now. Migration V22 merges existing duplicates and keeps all their files.
   Concurrent first requests for a PyPI index page no longer get empty responses.
+- **Large artifacts through proxy repositories** — artifacts are streamed into the blob
+  store instead of being held in memory twice (three times with S3), so a download no
+  longer needs heap for its size. S3 uploads go through a temporary file.
+- **Upstreams that stop sending** — `megarepo.proxy.read-timeout` now also applies while
+  the body is transferred; a stalled download used to block forever. Requests waiting
+  for a download that is already running wait up to
+  `megarepo.proxy.coalesced-wait-timeout` (5 minutes) and then get a 503 with
+  `Retry-After`; they used to get a 404 after 60 seconds.
+- **Cached artifacts whose blob is gone** are fetched again from the upstream instead of
+  being reported as not found, and expired PyPI files are served while the upstream is
+  down, as in the other formats.
 - **Docker health check** — the image checked port 8081, but MegaRepo listens on
   8080, so Docker reported every container as `unhealthy`. The check now asks
   `/actuator/health` on port 8080, which also turns the container unhealthy when

@@ -100,8 +100,13 @@ megarepo:
   proxy:
     user-agent: MegaRepo/1.0
     connect-timeout: 10s
+    # Longest silence tolerated from an upstream: until its response starts, and then
+    # between any two pieces of the body. Not a limit on the whole download.
     read-timeout: 30s
     retry-on-timeout: 1
+    # Requests for an artifact that another request is already fetching wait for that
+    # fetch, this long at most. After that they get a 503 with Retry-After.
+    coalesced-wait-timeout: 5m
   # Global outbound (egress) proxy for all upstream fetches, e.g. when MegaRepo
   # runs behind a corporate forward proxy that requires authentication.
   # All values can be set via environment variables (MEGAREPO_OUTBOUNDPROXY_HOST etc.).
