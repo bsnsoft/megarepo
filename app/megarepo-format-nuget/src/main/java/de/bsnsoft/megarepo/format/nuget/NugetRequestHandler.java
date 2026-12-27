@@ -84,6 +84,12 @@ public class NugetRequestHandler implements FormatRequestHandler {
 
     private static final String SERVICE_INDEX = "index.json";
     private static final String FLAT_CONTAINER_PREFIX = "v3-flatcontainer/";
+    /**
+     * What stands for the address of MegaRepo in cached registrations. The cache is for all
+     * clients, and each has its own idea of that address: a name inside of the network and one
+     * outside, or one that is made up and would send the others somewhere else.
+     */
+    private static final String CACHED_BASE_URL = "http://megarepo.invalid";
     private static final String REGISTRATIONS_PREFIX = "v3/registrations/";
     private static final String SEARCH_PATH = "v3/search";
     private static final String PUSH_PATH = "api/v2/package";
@@ -369,7 +375,7 @@ public class NugetRequestHandler implements FormatRequestHandler {
 
         if (normalized.startsWith(REGISTRATIONS_PREFIX)) {
             return linkToRequested(
-                    handleProxyRegistration(repo, normalized.toLowerCase(Locale.ROOT), resolveBaseUrl(request)),
+                    handleProxyRegistration(repo, normalized.toLowerCase(Locale.ROOT), CACHED_BASE_URL),
                     repo,
                     request);
         }
@@ -789,16 +795,21 @@ public class NugetRequestHandler implements FormatRequestHandler {
         return resolveBaseUrl(request) + "/repository/" + RepositoryRouter.requestedRepository(request, repo);
     }
 
-    /** Registrations are cached with links to the proxy; a client that asked a group stays there. */
-    private static FormatResponse linkToRequested(
+    /**
+     * Puts the address of this client into the links of a registration, and the repository it has
+     * asked, which can be a group.
+     */
+    private FormatResponse linkToRequested(
             FormatResponse response, RepositoryConfig repo, HttpServletRequest request) {
-        String requested = RepositoryRouter.requestedRepository(request, repo);
-        if (requested.equals(repo.name()) || !(response instanceof ContentResponse content)) {
+        if (!(response instanceof ContentResponse content)) {
             return response;
         }
+        String inCache = "/repository/" + repo.name() + "/";
         try (InputStream in = content.content()) {
             byte[] json = new String(in.readAllBytes(), StandardCharsets.UTF_8)
-                    .replace("/repository/" + repo.name() + "/", "/repository/" + requested + "/")
+                    .replace(CACHED_BASE_URL + inCache, repositoryUrl(repo, request) + "/")
+                    // Cached by an earlier version, with the address of whoever asked first.
+                    .replace(inCache, "/repository/" + RepositoryRouter.requestedRepository(request, repo) + "/")
                     .getBytes(StandardCharsets.UTF_8);
             return new ContentResponse(
                     new ByteArrayInputStream(json), "application/json", json.length, Map.of(), Map.of());

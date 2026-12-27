@@ -830,12 +830,11 @@ public class RepositoryRouter {
         return "anonymous";
     }
 
+    /**
+     * The address of the client. Behind a trusted reverse proxy that is already taken from
+     * {@code X-Forwarded-For}; never read that header here, anybody can send it.
+     */
     public static String clientIp(HttpServletRequest request) {
-        String forwarded = request.getHeader("X-Forwarded-For");
-        if (forwarded != null && !forwarded.isBlank()) {
-            // Take the first IP in the chain (original client)
-            return forwarded.split(",")[0].trim();
-        }
         return request.getRemoteAddr();
     }
 }
