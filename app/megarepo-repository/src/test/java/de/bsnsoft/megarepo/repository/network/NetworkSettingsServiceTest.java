@@ -1,5 +1,8 @@
 package de.bsnsoft.megarepo.repository.network;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.google.common.net.InetAddresses;
 import de.bsnsoft.megarepo.core.exception.ValidationException;
 import de.bsnsoft.megarepo.core.network.AddressNotAllowedException;
@@ -10,6 +13,7 @@ import de.bsnsoft.megarepo.database.repository.NetworkSettingsJpaRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 import org.springframework.transaction.PlatformTransactionManager;
 
 import java.time.Duration;
@@ -138,8 +142,11 @@ class NetworkSettingsServiceTest {
     }
 
     @Test
-    @DisplayName("names a forward proxy looks up are none of our networks")
+    @DisplayName("names a forward proxy looks up are none of our networks, but this machine is still named")
     void checksUpstreamsBehindProxy() {
+        var log = new ListAppender<ILoggingEvent>();
+        log.start();
+        ((Logger) LoggerFactory.getLogger(NetworkSettingsService.class)).addAppender(log);
         network.useProxy(new OutboundProxy("proxy.corp.example", 3128, null, null, List.of()));
         upgraded("nexus.corp.example,localhost");
 
@@ -147,6 +154,9 @@ class NetworkSettingsServiceTest {
 
         assertThat(row.getUpstreamsToCheck()).isEmpty();
         assertThat(service.current().allowedPrivateNetworks()).isEmpty();
+        assertThat(log.list).extracting(ILoggingEvent::getFormattedMessage)
+                .filteredOn(message -> message.startsWith("The upstream "))
+                .singleElement().asString().startsWith("The upstream 'localhost' is at localhost.");
     }
 
     @Test

@@ -140,6 +140,12 @@ sudo systemctl restart docker
 **Warning**: This disables TLS verification entirely for the specified registry.
 Only use this for local development.
 
+## The Other Direction: Upstreams With a Certificate of Your Own CA
+
+This page is about the certificate MegaRepo shows its clients. For the ones it accepts from
+upstreams, LDAP and S3, see
+[Certificates of Other Servers](admin-guide.md#certificates-of-other-servers).
+
 ## Verifying the Setup
 
 ```bash

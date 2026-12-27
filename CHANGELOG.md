@@ -3,6 +3,21 @@
 ## Unreleased
 
 ### Added
+- **Certificates of your own authority** — certificates added under *Security → SSL
+  Certificates* were stored and never used. They count now for upstreams of all formats,
+  Docker, LDAP over TLS, S3 and the vulnerability feeds, at once and on top of the public
+  authorities. The page, which showed nothing, can add, confirm and delete them. **Those
+  you have already must be confirmed first**, see the
+  [upgrade guide](docs/upgrade-guide.md#certificates-added-in-the-ui-have-to-be-confirmed).
+- **Everything goes through the outbound proxy** — with its login and exceptions, also the
+  NVD feed, the import from Nexus, certificate lookups and new S3 blob stores.
+- **Upstreams in private networks** — could not be added at all. They can, once an
+  administrator has allowed the network under *System → HTTP*.
+- **Docker groups are complete** — lists of tags and images cover all members, a push
+  through a group continues at the group, brings along layers another member has, and errors
+  come in the format of the protocol. With `megarepo.docker.default-repository` set to a
+  group, one address serves for pushing and pulling, see the
+  [admin guide](docs/admin-guide.md#one-address-for-all-images).
 - **Routing rules work** — they could be stored but were never applied. A rule now decides
   which paths a proxy may ask its upstream for, before the request goes out and also through
   groups, where the next member is asked instead. **Existing rules do not change anything until
@@ -10,15 +25,33 @@
   [upgrade guide](docs/upgrade-guide.md#routing-rules-take-effect-where-they-are-assigned).
 
 ### Security
+- **Upstreams cannot lead MegaRepo to internal services** — the address of an upstream was
+  checked when its repository was saved. A redirect, or another DNS answer later on, could
+  reach services on the same machine and the metadata service of the cloud. Every connection
+  is checked now. Upstreams in private networks keep working, **those on the same machine do
+  not**, see the [upgrade guide](docs/upgrade-guide.md#connections-to-other-servers).
+- **Forged addresses** — anybody could set `X-Forwarded-*` headers, and with them the address in
+  the audit log and the links in npm and NuGet documents; a NuGet proxy even cached such
+  links for everybody. They count from trusted reverse proxies only. Those of the documented
+  setups are, others are taken over by the upgrade, see the
+  [upgrade guide](docs/upgrade-guide.md#reverse-proxies-have-to-be-trusted).
+- **Guessing passwords is limited everywhere** — the limit covered the login page only, and a
+  header was enough to avoid it. It now includes Basic authentication and `docker login`,
+  per account and address, and cannot be used to lock somebody out. Parallel builds with the
+  right password are never refused; before, more than ten logins at once were.
 - **Leaving an LDAP group takes its role away** — an account that had left all mapped groups
   kept its old roles, `nx-admin` included. Roles assigned by hand are now told apart and
   stay; a login used to delete them. Roles from before the upgrade are kept if in doubt,
   and the log names them, see the
   [upgrade guide](docs/upgrade-guide.md#ldap-groups-also-take-roles-away).
+- **The NVD API key is no longer readable** — the API returned it to administrators.
 
 ### Fixed
+- **Proxy repositories behind a company proxy** — could not be saved if the server itself does
+  not know the names of the internet.
 - **LDAP groups without a role no longer prevent the login** — if one group of an account
-  had no role of the same name in MegaRepo, its login was answered with 409.
+  had no role of the same name in MegaRepo, its login was answered with an error.
+- An upload beyond the size limit is answered with 413 instead of 500.
 
 ## 0.11.0 (2026-12-27)
 

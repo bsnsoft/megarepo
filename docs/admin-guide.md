@@ -323,8 +323,10 @@ megarepo:
 
 If MegaRepo itself has no direct internet access and all egress traffic must go
 through a corporate forward proxy (often with authentication), configure the
-global outbound proxy. It applies to **all upstream fetches** of proxy
-repositories (Maven Central, PyPI, npmjs, Docker Hub, ...).
+global outbound proxy. It applies to **everything MegaRepo fetches**: the upstreams
+of proxy repositories (Maven Central, PyPI, npmjs, Docker Hub, ...), the vulnerability
+feeds (NVD, OSV, GitHub), the import from Nexus, looking up the certificate of a server,
+and S3 blob stores created with 0.12.0 or later. LDAP does not use it.
 
 ```yaml
 megarepo:
@@ -374,12 +376,8 @@ outboundProxy:
 
 Notes:
 
-- **Proxy auth for HTTPS upstreams**: the JDK disables Basic authentication for
-  CONNECT tunneling by default (`jdk.http.auth.tunneling.disabledSchemes=Basic`).
-  MegaRepo clears this property when it starts, so authenticated proxies also work
-  for `https://` upstreams, whether they are configured here, in the UI or for a single
-  repository. If you set the property yourself (e.g. via
-  `JAVA_TOOL_OPTIONS`), your value wins and is left untouched.
+- **Proxy login.** Sent to the proxy with every request, also for `https://` upstreams. The JVM
+  property `jdk.http.auth.tunneling.disabledSchemes` no longer matters.
 - **UI configuration takes precedence.** The values above are the
   *deployment-side defaults*. An administrator can override them at runtime under
   **System → HTTP** (see below); once saved, the UI configuration wins. If the UI
@@ -394,7 +392,13 @@ Notes:
   `Outbound proxy enabled: <host>:<port> (auth: yes/no, ...)`. The password is
   never logged.
 - Per-repository HTTP proxy settings (repository attribute `proxy.httpProxy`)
-  take precedence over the global outbound proxy for that repository.
+  take precedence over the global outbound proxy for that repository. Such a proxy has to be
+  at an address MegaRepo [may connect to](#which-addresses-megarepo-connects-to), be the
+  outbound proxy itself, or be listed under *Approved HTTP proxies of single repositories*
+  (System → HTTP). The outbound proxy can be anywhere, also on the same machine.
+- **S3.** `useOutboundProxy: false` in `POST /api/v1/blobstores/s3` keeps a blob store out of the
+  proxy, for example for a MinIO in your own network; an entry in the non-proxy hosts does the
+  same. Blob stores from before 0.12.0 keep connecting without it.
 - **Two logins.** A repository can log in at its upstream while the forward proxy wants a
   login of its own. The proxy password goes to the proxy only and the upstream password to
   the upstream only. For `http://` upstreams the proxy can read the whole request, the
@@ -425,6 +429,89 @@ when the proxy details are not known at deployment time.
   this secret as a database column (there is no encryption-at-rest layer);
   protect the database accordingly.
 
+### Certificates of Other Servers
+
+MegaRepo accepts the certificates the Java runtime accepts, that is, those of the public
+certificate authorities. If an upstream, your LDAP or S3 server, or a proxy that opens TLS
+connections has a certificate of your own certificate authority, add it under
+**Security → SSL Certificates**: paste it as PEM, or let MegaRepo show what the server sends and
+compare the fingerprint. It counts at once, without a restart, for every outgoing connection:
+upstreams of all formats, Docker registries, `ldaps://`, S3, the vulnerability feeds and the
+import from Nexus.
+
+- Add the certificate of the **authority**, usually the last one of the chain. It stays the same
+  when the server gets a new certificate.
+- An added certificate does not stand for other host names: the name in the certificate still has
+  to match the one MegaRepo connects to.
+- The page shows which certificates are trusted. One that has expired is not used any more; the
+  log says so when that happens.
+- With the API: `GET`/`POST /api/v1/security/ssl/truststore` (`{"pem": "..."}`),
+  `PUT …/{id}` (`{"trusted": false}`), `DELETE …/{id}`.
+- A trust store set with `-Djavax.net.ssl.trustStore` keeps working. It replaces the public
+  authorities, the certificates added here come on top.
+
+### Which Addresses MegaRepo Connects To
+
+Whoever may create a repository decides what MegaRepo fetches, and an upstream can redirect it
+elsewhere. So every connection for an upstream is checked at the moment it is made, each redirect
+included, by the address it really goes to:
+
+| Address | |
+|---|---|
+| Public | allowed |
+| Private networks (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10`, `fc00::/7`, …) | only if listed |
+| This machine, link-local addresses, metadata services of cloud providers | never |
+
+List the private networks your upstreams are in under **System → HTTP → Networks**, or for the
+deployment:
+
+```yaml
+megarepo:
+  network:
+    allowed-private-networks: ["10.1.0.0/16", "192.168.1.5"]
+```
+
+As an environment variable: `MEGAREPO_NETWORK_ALLOWED_PRIVATE_NETWORKS=10.1.0.0/16,192.168.1.5`.
+Both lists apply together. A request to an address that is not allowed is answered with 502, and
+the log names the host. Remember the servers an upstream redirects to, such as the object storage
+behind a registry.
+
+**Behind an outbound proxy** it is the proxy that looks up names and connects. MegaRepo then judges
+the name: addresses like above, and names that always mean this machine or a metadata service, such
+as `localhost` or `metadata.google.internal`, are refused. Which other internal servers can be
+reached is up to the rules of the proxy.
+
+LDAP and S3 servers are not checked, only administrators can set them.
+
+### Behind a Reverse Proxy
+
+nginx, an ingress or a load balancer in front of MegaRepo tells in `X-Forwarded-*` headers who the
+client is and which address it used. MegaRepo needs that for the audit log, for
+[limiting wrong passwords](#wrong-passwords), for the links in npm and NuGet documents and for the
+Docker login. Anybody can send these headers, so they count only from trusted proxies and are
+removed from all other requests.
+
+| MegaRepo runs | Trusted without a setting |
+|---|---|
+| on a server | proxies on the same machine |
+| in a container | also the network of the container: nginx in the same Compose file, or on the host in front of a published port |
+| in a container with the network of the host | proxies on the same machine |
+| in Kubernetes | private addresses, where the pods of an ingress are |
+
+**A proxy on another machine has to be listed**, under *System → HTTP → Networks* or for the
+deployment. The latter replaces the defaults in the table:
+
+```yaml
+megarepo:
+  network:
+    trusted-proxies: ["10.0.0.5", "10.0.0.6"]   # MEGAREPO_NETWORK_TRUSTED_PROXIES
+```
+
+If a proxy that is not trusted sends such headers, the log and the page name its address. With
+several proxies in a row, list all of them. `X-Forwarded-For`, `-Proto`, `-Host` and `-Port` are
+read; `Forwarded` is not. `server.forward-headers-strategy` and `server.tomcat.remoteip.*` have no
+effect any more.
+
 ### TLS
 
 ```yaml
@@ -436,7 +523,7 @@ server:
     key-store-type: PKCS12
 ```
 
-In production, TLS termination at a reverse proxy (nginx, Traefik, cloud LB) is usually preferable. Set `server.forward-headers-strategy: native` (already the default) so MegaRepo respects `X-Forwarded-*` headers.
+In production, TLS termination at a reverse proxy (nginx, Traefik, cloud LB) is usually preferable, see [Behind a Reverse Proxy](#behind-a-reverse-proxy).
 
 ### Upload Limits
 
@@ -524,6 +611,24 @@ Built-in (read-only) roles:
 |---|---|
 | `nx-admin` | `nx-all` (full access to everything) |
 | `nx-anonymous` | Browse and read all repositories |
+
+### Wrong Passwords
+
+After 10 different wrong passwords for an account from one address within 15 minutes, further
+ones from there are not checked any more but answered with **429** and `Retry-After`. This covers
+every way to send a password: the login page, Basic authentication (Maven, npm, pip, `curl`) and
+`docker login`. If an address tries many accounts, or an account is tried from many addresses, 3
+are enough.
+
+- **Nobody can lock an account.** Other addresses are not affected. An address the account has
+  logged in from during the last 90 days is not limited for this account at all, so somebody who
+  guesses behind the same gateway does not stop your builds.
+- **Repeating the same wrong password counts once.** A forgotten job with an old password does no
+  harm to others.
+- Right passwords never count, however many logins there are at the same time.
+
+Behind a reverse proxy that is not [trusted](#behind-a-reverse-proxy), all clients have one
+address. The counts are kept in memory, for each instance.
 
 ### Roles From LDAP Groups
 
@@ -1025,6 +1130,37 @@ index and its platforms may take two runs to go. The disk space is freed by `doc
 - **Official images** of Docker Hub can be pulled by their short name (`nginx` instead of
   `library/nginx`).
 
+#### One address for all images
+
+Docker sends every request to `/v2/` at the root of the server, and MegaRepo passes them to one
+repository, `docker-hosted` by default. Images of Docker Hub are not in there. To push your own
+images and pull public ones through the same address, use a group:
+
+1. Give the group a member that takes uploads. Read the repository, add
+   `"writableMember": "docker-hosted"` to `attributes.group`, and send it back:
+
+   ```bash
+   curl -s http://localhost:8080/api/v1/repositories/docker-public -H "Authorization: Bearer $TOKEN" \
+     | jq '{online, attributes: (.attributes | .group.writableMember = "docker-hosted")}' \
+     | curl -X PUT http://localhost:8080/api/v1/repositories/docker-public \
+         -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d @-
+   ```
+
+2. Set `MEGAREPO_DOCKER_DEFAULT_REPOSITORY=docker-public` (`megarepo.docker.default-repository`)
+   and restart.
+
+```bash
+docker login megarepo.example.com
+docker pull megarepo.example.com/library/alpine      # from Docker Hub, cached
+docker push megarepo.example.com/team/app:1.0        # into docker-hosted
+```
+
+A group of Docker repositories works [like every other group](#how-a-group-resolves-a-request):
+the first member that has the image answers, hosted ones first. The lists of tags and images cover
+all members. A push goes to the writable member; without one it is refused with 405. Layers of a
+base image that only another member has are copied into that repository, so an image is always
+complete where it was pushed.
+
 #### Finding damaged images
 
 ```bash
@@ -1338,6 +1474,18 @@ Only on a new installation: the start stops here, because nobody would know the
 password otherwise. Make `megarepo.data-directory` writable for the user MegaRepo runs
 as, or set `megarepo.security.default-admin-password`. The next start continues where
 this one stopped.
+
+### Upstream Refused: "is in a private network", "never connects to those"
+
+The upstream, or a server it redirects to, has an address MegaRepo does not connect to. See
+[Which Addresses MegaRepo Connects To](#which-addresses-megarepo-connects-to). For an upstream on
+the same machine, use the address of the machine in the network instead of `localhost`, and allow
+that. In a Compose file, use the name of the service and allow the network of the containers.
+
+### Upstream Refused: "PKIX path building failed"
+
+The server has a certificate of an authority Java does not know. See
+[Certificates of Other Servers](#certificates-of-other-servers).
 
 ### Proxy Timeout to Remote Repository
 

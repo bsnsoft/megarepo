@@ -91,6 +91,11 @@ map $http_upgrade $connection_upgrade {
 }
 ```
 
+MegaRepo believes the `X-Forwarded-*` headers of an nginx on the same machine or in the same
+Compose file. If nginx runs on another server, add its address to
+`megarepo.network.trusted-proxies` or under *System → HTTP*, see
+[Behind a Reverse Proxy](admin-guide.md#behind-a-reverse-proxy).
+
 ## Docker Compose (Full Stack with nginx + certbot)
 
 Save as `docker-compose.prod.yml`:
@@ -104,7 +109,6 @@ services:
       SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/megarepo?stringtype=unspecified
       SPRING_DATASOURCE_USERNAME: megarepo
       SPRING_DATASOURCE_PASSWORD: ${DB_PASSWORD}
-      SERVER_FORWARD_HEADERS_STRATEGY: native
     volumes:
       - megarepo-data:/opt/megarepo/data
     depends_on:

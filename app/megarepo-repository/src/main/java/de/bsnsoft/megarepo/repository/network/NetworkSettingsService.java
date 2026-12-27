@@ -2,6 +2,7 @@ package de.bsnsoft.megarepo.repository.network;
 
 import com.google.common.net.InetAddresses;
 import de.bsnsoft.megarepo.core.exception.ValidationException;
+import de.bsnsoft.megarepo.core.network.AddressNotAllowedException;
 import de.bsnsoft.megarepo.core.network.AddressPolicy;
 import de.bsnsoft.megarepo.core.network.IpNetwork;
 import de.bsnsoft.megarepo.core.network.OutboundNetwork;
@@ -290,7 +291,11 @@ public class NetworkSettingsService implements SmartInitializingSingleton {
                 OutboundProxy proxy = network.current().proxy().orElse(null);
                 boolean literal = InetAddresses.isInetAddress(host);
                 if (proxy != null && !proxy.isBypassedFor(host) && !literal) {
-                    settled(host); // The proxy looks it up, and connects.
+                    // The proxy looks it up, and connects. Only the name can be judged.
+                    if (!isAllowedName(host)) {
+                        reportForbidden(host, host);
+                    }
+                    settled(host);
                     continue;
                 }
                 InetAddress[] addresses = InetAddress.getAllByName(host);
@@ -299,10 +304,7 @@ public class NetworkSettingsService implements SmartInitializingSingleton {
                     takeOver(host, inside);
                 } else {
                     if (Stream.of(addresses).allMatch(AddressPolicy::isForbidden)) {
-                        log.error("The upstream '{}' is at {}. MegaRepo does not connect to this machine, its local "
-                                + "link or cloud metadata services any more: its proxy repositories cannot fetch. Use "
-                                + "the address of the machine in the network instead.",
-                                host, InetAddresses.toAddrString(addresses[0]));
+                        reportForbidden(host, InetAddresses.toAddrString(addresses[0]));
                     }
                     settled(host);
                 }
@@ -312,6 +314,21 @@ public class NetworkSettingsService implements SmartInitializingSingleton {
                 log.warn("Could not check the upstream '{}': {}", host, e.getMessage());
             }
         }
+    }
+
+    private boolean isAllowedName(String host) {
+        try {
+            network.current().addresses().requireAllowedName(host);
+            return true;
+        } catch (AddressNotAllowedException e) {
+            return false;
+        }
+    }
+
+    private static void reportForbidden(String host, String address) {
+        log.error("The upstream '{}' is at {}. MegaRepo does not connect to this machine, its local link or cloud "
+                + "metadata services any more: its proxy repositories cannot fetch. Use the address of the machine "
+                + "in the network instead.", host, address);
     }
 
     private void settled(String host) {
