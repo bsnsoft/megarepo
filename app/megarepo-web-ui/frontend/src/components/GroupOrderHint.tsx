@@ -1,12 +1,11 @@
-import { kindOf } from '../lib/formats';
+import { kindOf, proxyBeforeHosted } from '../lib/formats';
 import type { Repository } from '../types/api';
 import Button from './Button';
 import Notice from './Notice';
 
 /**
  * Shown while the members of a group are edited, as long as a proxy stands before a
- * hosted repository. The first member that has a package answers, so a package from
- * the public registry would win over an internal one with the same name.
+ * hosted repository; see `proxyBeforeHosted`.
  */
 export default function GroupOrderHint({
   members,
@@ -19,33 +18,27 @@ export default function GroupOrderHint({
   repositories: Repository[];
   onReorder: (members: string[]) => void;
 }) {
-  const typeOf = (name: string) => {
-    const repository = repositories.find((candidate) => candidate.name === name);
-    return repository && kindOf(repository);
-  };
-  const firstProxy = members.findIndex((name) => typeOf(name) === 'proxy');
-  if (firstProxy < 0 || !members.slice(firstProxy).some((name) => typeOf(name) === 'hosted')) return null;
+  const isHosted = (name: string) =>
+    repositories.some((candidate) => candidate.name === name && kindOf(candidate) === 'hosted');
+  const proxy = proxyBeforeHosted(members, repositories);
+  if (!proxy) return null;
 
   return (
     <Notice
       tone="warning"
       className="mb-2"
-      title={`${members[firstProxy]} is asked before a hosted repository.`}
-      action={
-        <Button
-          size="sm"
-          onClick={() =>
-            onReorder([
-              ...members.filter((name) => typeOf(name) === 'hosted'),
-              ...members.filter((name) => typeOf(name) !== 'hosted'),
-            ])
-          }
-        >
-          Move hosted repositories to the top
-        </Button>
-      }
+      title={`${proxy} is asked before a hosted repository.`}
     >
-      If its upstream has a package with the same name as one of yours, clients of this group get the foreign one.
+      <p>
+        If its upstream has a package with the same name as one of yours, clients of this group get the foreign one.
+      </p>
+      <Button
+        size="sm"
+        className="mt-2"
+        onClick={() => onReorder([...members.filter(isHosted), ...members.filter((name) => !isHosted(name))])}
+      >
+        Move hosted repositories to the top
+      </Button>
     </Notice>
   );
 }

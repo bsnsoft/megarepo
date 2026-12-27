@@ -11,7 +11,7 @@ import type {
 
 const cvssColor = (score: number) => {
   if (score >= 9) return 'text-red-600 bg-red-50';
-  if (score >= 7) return 'text-orange-600 bg-orange-50';
+  if (score >= 7) return 'text-orange-700 bg-orange-50';
   if (score >= 4) return 'text-yellow-700 bg-yellow-50';
   return 'text-green-700 bg-green-50';
 };
@@ -346,7 +346,7 @@ export default function NvdFirewallPage() {
           {blocks.length === 0 ? (
             <p className="text-sm text-gray-400 italic">No blocks recorded.</p>
           ) : (
-            <div className="overflow-x-auto">
+            <div className="relative overflow-x-auto">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="text-left text-xs font-medium text-gray-500 border-b border-gray-200">
@@ -400,8 +400,9 @@ export default function NvdFirewallPage() {
             (<code className="bg-gray-100 px-1">maven2:group:artifact</code>) to whitelist all versions.
           </p>
 
-          <div className="flex gap-2 mb-4">
+          <div className="flex flex-wrap gap-2 mb-4">
             <select
+              aria-label="Kind of entry"
               value={newWl.entryType}
               onChange={(e) => setNewWl({ ...newWl, entryType: e.target.value as 'COMPONENT' | 'CVE' })}
               className="px-3 py-2 border border-gray-300 rounded-md text-sm"
@@ -411,17 +412,19 @@ export default function NvdFirewallPage() {
             </select>
             <input
               type="text"
+              aria-label={newWl.entryType === 'CVE' ? 'CVE' : 'Component'}
               placeholder={newWl.entryType === 'CVE' ? 'CVE-2021-44228' : 'maven2:org.apache.logging.log4j:log4j-core'}
               value={newWl.value}
               onChange={(e) => setNewWl({ ...newWl, value: e.target.value })}
-              className="flex-1 px-3 py-2 border border-gray-300 rounded-md text-sm font-mono"
+              className="min-w-48 flex-1 px-3 py-2 border border-gray-300 rounded-md text-sm font-mono"
             />
             <input
               type="text"
+              aria-label="Reason"
               placeholder="Reason (optional)"
               value={newWl.reason}
               onChange={(e) => setNewWl({ ...newWl, reason: e.target.value })}
-              className="flex-1 px-3 py-2 border border-gray-300 rounded-md text-sm"
+              className="min-w-48 flex-1 px-3 py-2 border border-gray-300 rounded-md text-sm"
             />
             <button
               onClick={handleAddWhitelist}
@@ -434,7 +437,7 @@ export default function NvdFirewallPage() {
           {whitelist.length === 0 ? (
             <p className="text-sm text-gray-400 italic">No whitelist entries.</p>
           ) : (
-            <div className="overflow-x-auto">
+            <div className="relative overflow-x-auto">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="text-left text-xs font-medium text-gray-500 border-b border-gray-200">

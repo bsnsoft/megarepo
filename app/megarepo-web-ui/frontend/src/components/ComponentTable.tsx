@@ -1,5 +1,5 @@
 import { Link, useNavigate } from 'react-router-dom';
-import { componentName } from '../lib/formats';
+import { componentName, componentVersion } from '../lib/formats';
 import { formatBytes, formatDateTime, formatRelative } from '../lib/format';
 import type { Component } from '../types/api';
 import FormatBadge from './FormatBadge';
@@ -26,7 +26,7 @@ export default function ComponentTable({
 }) {
   const navigate = useNavigate();
   return (
-    <div className="overflow-x-auto">
+    <div className="relative overflow-x-auto">
       <table className="w-full text-sm">
         <thead>
           <tr>
@@ -83,9 +83,9 @@ export default function ComponentTable({
                 <td className="px-3 py-2">
                   <span
                     className="inline-block max-w-56 truncate align-bottom font-mono text-xs text-gray-800"
-                    title={component.version}
+                    title={componentVersion(component)}
                   >
-                    {component.version || '–'}
+                    {componentVersion(component) || '–'}
                   </span>
                 </td>
                 {!repository && (

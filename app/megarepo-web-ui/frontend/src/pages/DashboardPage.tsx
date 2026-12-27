@@ -40,7 +40,7 @@ export default function DashboardPage() {
     >
       <div className="space-y-4">
         {isAdmin && <AttentionCard repositories={repositories.data} />}
-        <div className="grid items-start gap-4 xl:grid-cols-2">
+        <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] 2xl:grid-cols-2">
           <Card title="Repositories" padded={false}>
             <Loadable source={repositories} what="repositories">
               {(data) => (

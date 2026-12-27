@@ -1,9 +1,18 @@
 import { api } from '../api/client';
 import { exemptionApi, quarantineApi } from '../api/firewall';
 import { ADMIN_ROLE } from '../auth/AuthContext';
-import type { ApiUser, BlobStore, LicenseStatus, RepositoryPermissionSettings, TaskXO, Upstream } from '../types/api';
+import type {
+  ApiUser,
+  BlobStore,
+  LicenseStatus,
+  Repository,
+  RepositoryPermissionSettings,
+  TaskXO,
+  Upstream,
+} from '../types/api';
 import { disksOf, levelOf } from './disks';
 import { formatBytes, formatCount, formatRelative } from './format';
+import { kindOf, membersOf, proxyBeforeHosted } from './formats';
 import { fetchHealth } from './health';
 import { hasFailed } from './tasks';
 
@@ -90,6 +99,31 @@ export const CHECKS: Check[] = [
           detail: `Last asked ${formatRelative(upstream.lastFailure)}. Only what is in the cache is delivered.`,
           action: { label: 'Show repository', to: `/admin/repositories/${upstream.repository}` },
         })),
+  },
+  {
+    id: 'groups',
+    subject: 'groups',
+    run: async () => {
+      const repositories = await api.get<Repository[]>('/repositories');
+      const groups = repositories.filter(
+        (repository) => kindOf(repository) === 'group' && proxyBeforeHosted(membersOf(repository), repositories),
+      );
+      if (groups.length === 0) return [];
+      const single = groups.length === 1;
+      return [
+        {
+          id: 'groups',
+          severity: 'warning',
+          title: single
+            ? `The group ${groups[0].name} asks a proxy before your own repositories`
+            : `${groups.length} groups ask a proxy before your own repositories`,
+          detail: `${single ? '' : `${groups.map((group) => group.name).join(', ')}. `}Clients get the public package if it has the same name as an internal one.`,
+          action: single
+            ? { label: 'Change the order', to: `/admin/repositories/${groups[0].name}/edit` }
+            : { label: 'Show groups', to: '/admin/repositories?type=group' },
+        },
+      ];
+    },
   },
   {
     id: 'disks',

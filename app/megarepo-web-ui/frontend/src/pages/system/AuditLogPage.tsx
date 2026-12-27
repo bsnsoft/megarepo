@@ -51,7 +51,7 @@ const COLUMNS: Column<AuditLogXO>[] = [
     key: 'path',
     label: 'Path',
     wrap: true,
-    render: (entry) => <span className="break-all font-mono text-xs">{entry.path}</span>,
+    render: (entry) => <span className="inline-block min-w-48 break-all font-mono text-xs">{entry.path}</span>,
   },
   { key: 'size', label: 'Size', align: 'right', render: (entry) => formatBytes(entry.size) },
   { key: 'ipAddress', label: 'IP address', render: (entry) => entry.ipAddress || '–' },

@@ -57,7 +57,7 @@ export default function DockerBrowseView({
   const isGroup = kindOf(repository) === 'group';
   return (
     <div aria-busy={pages.loading} className={pages.loading ? 'opacity-50 transition-opacity' : ''}>
-      <div className="overflow-x-auto">
+      <div className="relative overflow-x-auto">
         <table className="w-full text-sm">
           <thead>
             <tr>

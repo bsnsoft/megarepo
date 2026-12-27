@@ -47,7 +47,7 @@ function Recipes() {
       back={{ to: '/admin/repositories', label: 'Repositories' }}
     >
       <Card padded={false} className="max-w-5xl">
-        <div className="overflow-x-auto">
+        <div className="relative overflow-x-auto">
           <table className="w-full">
             <thead>
               <tr>

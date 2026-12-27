@@ -40,6 +40,8 @@ export function groupTerm(format: string): string {
       return 'Scope';
     case 'docker':
       return 'Namespace';
+    case 'raw':
+      return 'Directory';
     default:
       return 'Group';
   }
@@ -49,4 +51,23 @@ export function groupTerm(format: string): string {
 export function componentName(component: { format: string; group?: string | null; name: string }): string {
   if (!component.group) return component.name;
   return component.format === 'maven2' ? `${component.group}:${component.name}` : `${component.group}/${component.name}`;
+}
+
+/** Nothing for raw files: they have no versions, and the server calls all of them "1". */
+export function componentVersion(component: { format: string; version?: string | null }): string {
+  return component.format === 'raw' ? '' : (component.version ?? '');
+}
+
+/**
+ * The first proxy that a group asks before one of its hosted repositories. The first member that
+ * has a package answers, so a package from the public registry would win over an internal one with
+ * the same name.
+ */
+export function proxyBeforeHosted(members: string[], repositories: Repository[]): string | null {
+  const kinds = members.map((name) => {
+    const repository = repositories.find((candidate) => candidate.name === name);
+    return repository && kindOf(repository);
+  });
+  const firstProxy = kinds.indexOf('proxy');
+  return firstProxy >= 0 && kinds.lastIndexOf('hosted') > firstProxy ? members[firstProxy] : null;
 }

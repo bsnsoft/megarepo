@@ -39,6 +39,7 @@ const HEALTHY: RouteHandler[] = [
   { match: '/security/users/me', body: { userId: 'somebody', status: 'ACTIVE', roles: [] } },
   { match: '/system/license', body: { licensed: false, activeUsers: 1, requiresPurchase: false, message: '' } },
   { match: '/status/check', body: { status: 'UP', version: '1.0.0', edition: 'MegaRepo' } },
+  { match: '/security/repository-permissions', body: { enforced: true, updatedAt: '', updatedBy: 'admin' } },
   { match: '/admin/upstreams', body: [] },
   { match: '/admin/missing-blobs', body: { items: [], checked: 4, continuationToken: null } },
   { match: '/admin/firewall/quarantine/summary', body: { quarantined: 0, released: 0, blocked: 0 } },
@@ -263,10 +264,29 @@ describe('the dashboard', () => {
     expect(screen.getByRole('link', { name: 'Show files' })).toHaveAttribute('href', '/admin/missing-content');
   });
 
+  it('points out what makes builds get the wrong or everybody the right to everything', async () => {
+    open('/', [
+      { match: '/security/repository-permissions', body: { enforced: false, updatedAt: '', updatedBy: null } },
+      {
+        match: '/repositories',
+        body: [
+          repository('own', 'npm', 'hosted'),
+          repository('public', 'npm', 'proxy'),
+          group('wrong', 'npm', ['public', 'own']),
+          group('right', 'npm', ['own', 'public']),
+        ],
+      },
+    ]);
+    expect(await screen.findByText('Needs attention (2)')).toBeInTheDocument();
+    expect(screen.getByText('Repository permissions are not enforced')).toBeInTheDocument();
+    expect(screen.getByText('The group wrong asks a proxy before your own repositories')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Change the order' })).toHaveAttribute('href', '/admin/repositories/wrong/edit');
+  });
+
   it('does not take a failed check for good news', async () => {
     open('/', [{ match: '/admin/upstreams', status: 500, body: { message: 'Timeout' } }]);
     expect(await screen.findByText('The upstreams could not be checked')).toBeInTheDocument();
-    expect(screen.getByText(/^Nothing to do: server, accounts, disks, tasks, firewall and license\.$/)).toBeInTheDocument();
+    expect(screen.getByText(/^Nothing to do: server, accounts, permissions, groups, disks, tasks, firewall and license\.$/)).toBeInTheDocument();
   });
 
   it('leaves the search for missing files on S3 to a click', async () => {

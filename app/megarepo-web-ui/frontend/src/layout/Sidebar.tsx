@@ -58,6 +58,7 @@ const adminSections: SidebarSection[] = [
       { to: '/admin/tasks', icon: 'clock', label: 'Tasks' },
       { to: '/admin/http-proxy', icon: 'globe', label: 'HTTP' },
       { to: '/admin/audit', icon: 'file-text', label: 'Audit Log' },
+      { to: '/admin/missing-content', icon: 'file-missing', label: 'Missing Content' },
       { to: '/admin/license', icon: 'key', label: 'License' },
     ],
   },
@@ -67,6 +68,7 @@ function SidebarIcon({ name }: { name: string }) {
   const paths: Record<string, string> = {
     'grid': 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
     'folder': 'M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z',
+    'file-missing': 'M14 2H6v20h12V6zM14 2v4h4M10 12l4 4m0-4l-4 4',
     'search': 'M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z',
     'upload': 'M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12',
     'database': 'M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4m0 5c0 2.21-3.582 4-8 4s-8-1.79-8-4',
@@ -109,7 +111,7 @@ function readOpenSections(): Record<string, boolean> {
 }
 
 const linkClass = (indent: string) => ({ isActive }: { isActive: boolean }) =>
-  `flex items-center gap-2.5 ${indent} pr-4 py-1.5 text-sm font-medium transition-colors duration-150 border-l-[3px] ${
+  `flex items-center gap-2.5 ${indent} pr-2 py-1.5 text-sm font-medium transition-colors duration-150 border-l-[3px] ${
     isActive
       ? 'bg-slate-800 text-white border-l-blue-500'
       : 'border-l-transparent text-slate-300 hover:bg-white/5 hover:text-white'

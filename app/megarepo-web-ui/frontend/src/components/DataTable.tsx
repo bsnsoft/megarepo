@@ -156,7 +156,7 @@ export default function DataTable<T extends object>({
         </div>
       )}
 
-      <div className="overflow-x-auto">
+      <div className="relative overflow-x-auto">
         <table className="w-full">
           <thead>
             <tr>

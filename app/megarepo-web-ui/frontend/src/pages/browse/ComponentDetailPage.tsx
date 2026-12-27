@@ -16,7 +16,7 @@ import { useToast } from '../../components/Toast';
 import { useRepositoryAccess } from '../../lib/access';
 import { componentGuides, type SetupContext } from '../../lib/clientSetup';
 import { errorMessage, fileName, formatBytes, formatCount, formatDateTime } from '../../lib/format';
-import { componentName, groupsWith, groupTerm, kindOf } from '../../lib/formats';
+import { componentName, componentVersion, groupsWith, groupTerm, kindOf } from '../../lib/formats';
 import { useLoad } from '../../lib/useLoad';
 import { useSetupContext } from '../../lib/useSetupContext';
 import type { Asset, Component, Repository } from '../../types/api';
@@ -39,7 +39,7 @@ export default function ComponentDetailPage() {
   const all = Array.isArray(repositories.data) ? repositories.data : [];
   const own = data && all.find((repository) => repository.name === data.repository);
   const canDelete = accessTo(own ?? { type: 'hosted' }).deleteArtifacts;
-  const title = data ? `${componentName(data)} ${data.version ?? ''}`.trim() : 'Component';
+  const title = data ? `${componentName(data)} ${componentVersion(data)}`.trim() : 'Component';
   const isDocker = data?.format === 'docker';
   const browsePath = `/browse/${encodeURIComponent(repositoryName)}`;
 
@@ -70,9 +70,11 @@ export default function ComponentDetailPage() {
       actions={
         data && (
           <>
-            <LinkButton to={`${browsePath}?q=${encodeURIComponent(componentName(data))}`}>
-              {isDocker ? 'All tags' : 'All versions'}
-            </LinkButton>
+            {componentVersion(data) && (
+              <LinkButton to={`${browsePath}?q=${encodeURIComponent(componentName(data))}`}>
+                {isDocker ? 'All tags' : 'All versions'}
+              </LinkButton>
+            )}
             {canDelete && (
               <Button variant="danger" onClick={() => setDeleting('component')}>
                 {isDocker ? 'Delete tag' : 'Delete component'}
@@ -98,9 +100,11 @@ export default function ComponentDetailPage() {
                 <Facts>
                   <Fact label={isDocker ? 'Image' : 'Name'}>{loaded.name}</Fact>
                   {loaded.group && <Fact label={groupTerm(loaded.format)}>{loaded.group}</Fact>}
-                  <Fact label={isDocker ? 'Tag' : 'Version'}>
-                    <span className="break-all">{loaded.version || '–'}</span>
-                  </Fact>
+                  {loaded.format !== 'raw' && (
+                    <Fact label={isDocker ? 'Tag' : 'Version'}>
+                      <span className="break-all">{loaded.version || '–'}</span>
+                    </Fact>
+                  )}
                   <Fact label="Repository">
                     <Link
                       to={`/admin/repositories/${loaded.repository}`}
@@ -232,7 +236,7 @@ function FilesCard({ component, onDelete }: { component: Component; onDelete?: (
           This component has no files. They were deleted, or an upload was not completed.
         </p>
       ) : (
-        <div className="overflow-x-auto">
+        <div className="relative overflow-x-auto">
           <table className="w-full text-sm">
             <thead>
               <tr>
