@@ -6,6 +6,21 @@ on:
     tags: ['*']
   pull_request:
     branches: [main]
+  # Weekly rebuild: the Dockerfile runs `apk upgrade`, so a rebuild picks up fixes
+  # in the base image even when nothing in this repository has changed. Monday, so
+  # Dependabot's Saturday pull requests can be merged first.
+  schedule:
+    - cron: '17 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One run per ref at a time. Two overlapping runs on main would otherwise race for
+# the `latest` tag, and the older commit could win.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
@@ -89,6 +104,8 @@ jobs:
     needs: [build, test]
     runs-on: ubuntu-latest
     if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -98,9 +115,12 @@ jobs:
           name: megarepo-jar
           path: app/megarepo-app/build/libs/
       - name: Determine version
+        id: version
         run: |
           git fetch --tags --force
-          echo "FULL_VERSION=$(git describe --abbrev=10 --tags --always)" >> $GITHUB_ENV
+          FULL_VERSION=$(git describe --abbrev=10 --tags --always)
+          echo "FULL_VERSION=$FULL_VERSION" >> "$GITHUB_ENV"
+          echo "version=$FULL_VERSION" >> "$GITHUB_OUTPUT"
       - name: Build Docker image
         run: |
           docker build --build-arg VERSION=$FULL_VERSION \
@@ -112,3 +132,38 @@ jobs:
           echo "${{ secrets.DOCKERHUB_TOKEN }}" | docker login -u "${{ secrets.DOCKERHUB_USERNAME }}" --password-stdin
           docker push bsnsoft/megarepo:$FULL_VERSION
           docker push bsnsoft/megarepo:latest
+
+  # Scans the image that was just published. It runs after the push on purpose: an
+  # image with some fixes is better than the previous one with none, so a finding
+  # turns the run red instead of holding the release back. A separate job, so the
+  # scanner never sees the Docker Hub credentials; actions are pinned by commit.
+  scan:
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Scan image (all findings)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: docker.io/bsnsoft/megarepo:${{ needs.package.outputs.version }}
+          scanners: vuln
+          format: sarif
+          output: trivy.sarif
+      - name: Report findings to the Security tab
+        if: github.ref == 'refs/heads/main'
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          sarif_file: trivy.sarif
+          category: container-image
+      - name: Fail on fixable high or critical findings
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: docker.io/bsnsoft/megarepo:${{ needs.package.outputs.version }}
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
+          skip-setup-trivy: true
