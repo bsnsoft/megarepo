@@ -10,6 +10,7 @@ import de.bsnsoft.megarepo.core.format.FormatResponse.ErrorResponseWithHeaders;
 import de.bsnsoft.megarepo.core.format.FormatResponse.NotFoundResponse;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.core.repository.RepositoryType;
+import de.bsnsoft.megarepo.core.security.CallerPermissions;
 import de.bsnsoft.megarepo.core.security.UploadPermission;
 import de.bsnsoft.megarepo.repository.proxy.UpstreamPatience;
 import de.bsnsoft.megarepo.repository.proxy.UpstreamPatience.Attempt;
@@ -42,6 +43,7 @@ public class GroupHandler {
     private final GroupMemberResolver groupMemberResolver;
     private final FormatRegistry formatRegistry;
     private final RoutingRules routingRules;
+    private final CallerPermissions caller;
     private final Duration waitPerProxy;
 
     /**
@@ -52,14 +54,19 @@ public class GroupHandler {
             GroupMemberResolver groupMemberResolver,
             FormatRegistry formatRegistry,
             RoutingRules routingRules,
+            CallerPermissions caller,
             @Value("${megarepo.proxy.group-wait-timeout:10s}") Duration waitPerProxy) {
         this.groupMemberResolver = groupMemberResolver;
         this.formatRegistry = formatRegistry;
         this.routingRules = routingRules;
+        this.caller = caller;
         this.waitPerProxy = waitPerProxy;
     }
 
-    /** Names the members that are missing from a metadata document. Absent when it is complete. */
+    /**
+     * Names the members that are missing from a metadata document, as far as the caller may know
+     * them. Absent when it is complete.
+     */
     static final String INCOMPLETE_HEADER = "X-MegaRepo-Incomplete";
 
     private static final String[] CHECKSUM_EXTENSIONS = {".md5", ".sha1", ".sha256", ".sha512"};
@@ -115,7 +122,9 @@ public class GroupHandler {
             return GroupResponse.ofGroup(handler.handleGroupGet(groupRepo, path, request));
         }
 
-        List<RepositoryConfig> members = groupMemberResolver.resolveMembers(groupRepo);
+        List<RepositoryConfig> members = groupMemberResolver.resolveMembers(groupRepo).stream()
+                .map(member -> asShownToCaller(groupRepo, member))
+                .toList();
         if (members.isEmpty()) {
             return GroupResponse.ofGroup(handler.refusal(
                     path, new NotFoundResponse("Group '%s' has no online members".formatted(groupRepo.name()))));
@@ -133,7 +142,7 @@ public class GroupHandler {
                 .filter(member -> routingRules.refusedBy(member, handler, routedPath).isEmpty())
                 .toList();
         if (members.isEmpty()) {
-            return GroupResponse.ofGroup(nobodyHasIt(handler, groupRepo, path, List.of()));
+            return GroupResponse.ofGroup(nobodyHasIt(handler, groupRepo, path, request, List.of()));
         }
 
         if (handler.isMetadataPath(path)) {
@@ -176,7 +185,12 @@ public class GroupHandler {
                             405, "Group repository '%s' has no writable member".formatted(groupRepo.name()))));
         }
 
-        RepositoryConfig member = UploadPermission.apply(request, writableMember.get());
+        RepositoryConfig member =
+                UploadPermission.apply(request, asShownToCaller(groupRepo, writableMember.get()));
+        if (member.replacingDenied()) {
+            // It is the permission on the group that is missing, so that is what a refusal names.
+            member = member.hiddenBehind(groupRepo.name());
+        }
         FormatPlugin plugin = formatRegistry.getPlugin(member.format());
         FormatRequestHandler handler = plugin.getRequestHandler();
         return new GroupResponse(handler.handleHostedPut(member, path, request), member);
@@ -200,24 +214,25 @@ public class GroupHandler {
             HttpServletRequest request,
             List<RepositoryConfig> members,
             FormatRequestHandler handler) {
-        List<String> failedMembers = new ArrayList<>();
-        Optional<GroupResponse> answer = search(path, request, members, handler, failedMembers);
+        List<RepositoryConfig> failedMembers = new ArrayList<>();
+        Optional<GroupResponse> answer = search(groupRepo, path, request, members, handler, failedMembers);
         answer.ifPresent(found -> log.debug(
                 "Group '{}': artifact '{}' found in member '{}'", groupRepo.name(), path, found.servedBy().name()));
-        return answer.orElseGet(() -> GroupResponse.ofGroup(nobodyHasIt(handler, groupRepo, path, failedMembers)));
+        return answer.orElseGet(() -> GroupResponse.ofGroup(nobodyHasIt(handler, groupRepo, path, request, failedMembers)));
     }
 
     /**
      * Asks the members in order until one answers.
      *
-     * @param failedMembers receives the names of the proxies that could not be asked
+     * @param failedMembers receives the proxies that could not be asked
      */
     private Optional<GroupResponse> search(
+            RepositoryConfig groupRepo,
             String path,
             HttpServletRequest request,
             List<RepositoryConfig> members,
             FormatRequestHandler handler,
-            List<String> failedMembers) {
+            List<RepositoryConfig> failedMembers) {
         List<RepositoryConfig> slowMembers = new ArrayList<>();
         for (RepositoryConfig member : members) {
             boolean last = member == members.getLast();
@@ -226,14 +241,17 @@ public class GroupHandler {
                     : dispatchHurriedGet(handler, member, path, request);
             if (isTooSlow(attempt)) {
                 slowMembers.add(member);
-                failedMembers.add(member.name());
+                failedMembers.add(member);
             } else if (isAnswer(attempt.result(), member, failedMembers)) {
                 return Optional.of(new GroupResponse(attempt.result(), member));
             }
         }
+        if (!slowMembers.isEmpty() && isBeforeUpload(groupRepo, path, request, handler)) {
+            return Optional.empty();
+        }
         // Nobody else has it, so there is nothing left that waiting would hold up.
         for (RepositoryConfig member : slowMembers) {
-            failedMembers.remove(member.name());
+            failedMembers.remove(member);
             FormatResponse memberResponse = dispatchGet(handler, member, path, request);
             if (isAnswer(memberResponse, member, failedMembers)) {
                 return Optional.of(new GroupResponse(memberResponse, member));
@@ -249,10 +267,10 @@ public class GroupHandler {
             HttpServletRequest request,
             List<RepositoryConfig> members,
             FormatRequestHandler handler) {
-        List<String> failedMembers = new ArrayList<>();
-        return search(path, request, members, handler, failedMembers)
+        List<RepositoryConfig> failedMembers = new ArrayList<>();
+        return search(groupRepo, path, request, members, handler, failedMembers)
                 .map(found -> markIncomplete(groupRepo, path, found.response(), failedMembers))
-                .orElseGet(() -> nobodyHasIt(handler, groupRepo, path, failedMembers));
+                .orElseGet(() -> nobodyHasIt(handler, groupRepo, path, request, failedMembers));
     }
 
     private FormatResponse handleMetadataGet(
@@ -262,7 +280,7 @@ public class GroupHandler {
             List<RepositoryConfig> members,
             FormatRequestHandler handler) {
         List<FormatResponse> memberResponses = new ArrayList<>();
-        List<String> failedMembers = new ArrayList<>();
+        List<RepositoryConfig> failedMembers = new ArrayList<>();
         FormatResponse result = null;
         try {
             List<RepositoryConfig> slowMembers = new ArrayList<>();
@@ -273,13 +291,13 @@ public class GroupHandler {
                         : new Attempt<>(dispatchGet(handler, member, path, request), false);
                 if (isTooSlow(attempt)) {
                     slowMembers.add(member);
-                    failedMembers.add(member.name());
+                    failedMembers.add(member);
                     continue;
                 }
                 FormatResponse memberResponse = attempt.result();
                 memberResponses.add(memberResponse);
                 if (memberResponse.isServerError()) {
-                    failedMembers.add(member.name());
+                    failedMembers.add(member);
                 } else if (!memberResponse.isNotFound() && firstAnswer == null) {
                     firstAnswer = memberResponse;
                 }
@@ -290,7 +308,7 @@ public class GroupHandler {
                     FormatResponse memberResponse = dispatchGet(handler, member, path, request);
                     memberResponses.add(memberResponse);
                     if (!memberResponse.isServerError()) {
-                        failedMembers.remove(member.name());
+                        failedMembers.remove(member);
                     }
                     if (!memberResponse.isServerError() && !memberResponse.isNotFound() && firstAnswer == null) {
                         firstAnswer = memberResponse;
@@ -301,7 +319,7 @@ public class GroupHandler {
             // Not every path can be merged; then the first answer stands.
             result = handler.mergeMetadata(groupRepo, path, memberResponses).orElse(firstAnswer);
             return result == null
-                    ? nobodyHasIt(handler, groupRepo, path, failedMembers)
+                    ? nobodyHasIt(handler, groupRepo, path, request, failedMembers)
                     : markIncomplete(groupRepo, path, result, failedMembers);
         } finally {
             for (FormatResponse memberResponse : memberResponses) {
@@ -321,25 +339,66 @@ public class GroupHandler {
      * it. Going on would hand out whatever a public registry offers under the same
      * name, so that error is the answer.
      */
-    private static boolean isAnswer(FormatResponse response, RepositoryConfig member, List<String> failedMembers) {
+    private static boolean isAnswer(
+            FormatResponse response, RepositoryConfig member, List<RepositoryConfig> failedMembers) {
         if (response.isServerError() && member.type() == RepositoryType.PROXY) {
-            failedMembers.add(member.name());
+            failedMembers.add(member);
             return false;
         }
         return !response.isNotFound();
     }
 
-    private static FormatResponse nobodyHasIt(
-            FormatRequestHandler handler, RepositoryConfig groupRepo, String path, List<String> failedMembers) {
-        if (failedMembers.isEmpty()) {
+    private FormatResponse nobodyHasIt(
+            FormatRequestHandler handler,
+            RepositoryConfig groupRepo,
+            String path,
+            HttpServletRequest request,
+            List<RepositoryConfig> failedMembers) {
+        boolean beforeUpload = !failedMembers.isEmpty() && isBeforeUpload(groupRepo, path, request, handler);
+        if (beforeUpload) {
+            log.info("Group '{}': '{}' is not in the repository an upload would go to. These members could not be "
+                    + "asked, which does not hold the upload up: {}", groupRepo.name(), path, names(failedMembers));
+        }
+        if (failedMembers.isEmpty() || beforeUpload) {
             return handler.refusal(path, new NotFoundResponse(
                     "'%s' not found in any member of group '%s'".formatted(path, groupRepo.name())));
         }
         log.warn("Group '{}': '{}' not found, but these members could not be asked: {}",
-                groupRepo.name(), path, failedMembers);
+                groupRepo.name(), path, names(failedMembers));
         return handler.refusal(path, ErrorResponseWithHeaders.readable(502,
                 "'%s' not found in group '%s', but these members could not be asked: %s"
-                        .formatted(path, groupRepo.name(), String.join(", ", failedMembers))));
+                        .formatted(path, groupRepo.name(), namesForCaller(failedMembers))));
+    }
+
+    /**
+     * Whether the client only wants to know if it has to upload this. What decides then is whether
+     * the writable member has it, and that is known. The answer from a proxy would save an upload
+     * at best. Not for a caller who may not upload: their question can only be a download.
+     */
+    private boolean isBeforeUpload(
+            RepositoryConfig groupRepo, String path, HttpServletRequest request, FormatRequestHandler handler) {
+        return handler.asksBeforeUpload(path, request)
+                && groupMemberResolver.getWritableMember(groupRepo).isPresent()
+                && caller.mayPublish(groupRepo.name());
+    }
+
+    /** The member itself, or a stand-in with the name of the group if the caller may not know it. */
+    private RepositoryConfig asShownToCaller(RepositoryConfig groupRepo, RepositoryConfig member) {
+        return caller.mayKnow(member.name()) ? member : member.hiddenBehind(groupRepo.name());
+    }
+
+    private static List<String> names(List<RepositoryConfig> members) {
+        return members.stream().map(RepositoryConfig::name).toList();
+    }
+
+    /** For example "npm-proxy, 1 more", or "2 members" if the caller may know none of them. */
+    private static String namesForCaller(List<RepositoryConfig> members) {
+        List<String> known = names(members.stream().filter(member -> !member.isHidden()).toList());
+        int others = members.size() - known.size();
+        if (known.isEmpty()) {
+            return others == 1 ? "1 member" : others + " members";
+        }
+        return String.join(", ", known) + (others == 0 ? "" : ", " + others + " more");
     }
 
     /**
@@ -350,15 +409,15 @@ public class GroupHandler {
      * response can see which members are missing.
      */
     private static FormatResponse markIncomplete(
-            RepositoryConfig groupRepo, String path, FormatResponse response, List<String> failedMembers) {
+            RepositoryConfig groupRepo, String path, FormatResponse response, List<RepositoryConfig> failedMembers) {
         if (failedMembers.isEmpty() || !(response instanceof ContentResponse content)) {
             return response;
         }
         log.warn("Group '{}': metadata '{}' is incomplete, these members could not be asked: {}",
-                groupRepo.name(), path, failedMembers);
+                groupRepo.name(), path, names(failedMembers));
         Map<String, String> headers = new HashMap<>(content.headers());
         headers.put("Cache-Control", "no-store");
-        headers.put(INCOMPLETE_HEADER, String.join(", ", failedMembers));
+        headers.put(INCOMPLETE_HEADER, namesForCaller(failedMembers));
         return new ContentResponse(
                 content.content(), content.contentType(), content.contentLength(), headers, content.checksums());
     }
@@ -460,7 +519,7 @@ public class GroupHandler {
             return handler.handleProxyGet(member, path, request);
         } catch (RuntimeException e) {
             log.error("Proxy repository '{}' failed to answer for '{}'", member.name(), path, e);
-            return new ErrorResponse(500, "Repository '%s' failed to answer".formatted(member.name()));
+            return new ErrorResponse(500, "Repository '%s' failed to answer".formatted(member.displayName()));
         }
     }
 

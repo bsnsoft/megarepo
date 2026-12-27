@@ -52,6 +52,12 @@ in the upgrade guide.
 - **Tasks can be edited** — name, schedule and whether they run. A schedule that cannot be
   read is refused; it used to be stored, and the task never ran.
 - **Missing content in the UI** — *System → Missing Content* lists files whose content is gone.
+- **Builds with a password are as fast as with a token** — build tools such as Maven and pip send it
+  with every request, and every time it was checked anew, which is slow on purpose. It is now
+  remembered for a short time, in a form that is of no use to anybody. A new password, a locked
+  account or a lost role counts as quickly as before. An LDAP directory is asked once a minute
+  instead of for every file, see `megarepo.security.ldap.password-check-interval` in the
+  [admin guide](docs/admin-guide.md#passwords-of-build-tools).
 - **Replaced and deleted artifacts give their disk space back** — the file of an artifact that
   was replaced stayed on the disk for ever, and so did all files of a deleted repository. They
   are deleted now by the task **Compact blob store**, which ran every night and did nothing. It
@@ -105,7 +111,11 @@ in the upgrade guide.
   kept its old roles, `nx-admin` included. Roles assigned by hand are now told apart and
   stay; a login used to delete them. Roles from before the upgrade are kept if in doubt,
   and the log names them, see the
-  [upgrade guide](docs/upgrade-guide.md#ldap-groups-also-take-roles-away).
+  [upgrade guide](docs/upgrade-guide.md#ldap-groups-also-take-roles-away). The directory is also
+  asked before a session is renewed, so an open one does not keep a role for up to 30 days.
+- **Messages do not name members of a group** to somebody who may use the group but has no
+  permission for the member: error texts, `X-MegaRepo-Incomplete` and the page of a download that
+  the firewall has refused.
 - **A blocked package cannot be had by writing its address differently** — a proxy answered
   `com/ac%6de/lib` with the package `com/acme/lib`, but both firewalls and the blacklist took it
   for another one. This concerned proxies of all formats but Docker.
@@ -115,6 +125,8 @@ in the upgrade guide.
 - **The components of a group are complete** — the list left out what comes from a group
   inside the group, and showed components of members that are offline, which the group does
   not deliver. It now consists of the same repositories as the downloads.
+- **Pushing to a group of Docker repositories** no longer fails with 502 while a proxy in it cannot
+  reach its upstream. Tested with Helm.
 - **Proxy repositories behind a company proxy** — could not be saved if the server itself does
   not know the names of the internet.
 - **LDAP groups without a role no longer prevent the login** — if one group of an account

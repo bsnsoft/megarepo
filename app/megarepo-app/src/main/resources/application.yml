@@ -124,6 +124,11 @@ megarepo:
       # How long tokens can be renewed after a login. Then the password is needed again,
       # in the web UI as well as for a script that renews its token.
       max-session: 30d
+    ldap:
+      # How long the directory is not asked again about a password it has just confirmed.
+      # Build tools send theirs with every file. A password that was changed in the
+      # directory works for this long afterwards. 0 asks every time.
+      password-check-interval: 60s
     # Password of "admin" on a new installation. Leave empty to have a random one
     # generated and written to <data-directory>/admin.password. Applied only while
     # nobody has chosen a password; never overwrites one.

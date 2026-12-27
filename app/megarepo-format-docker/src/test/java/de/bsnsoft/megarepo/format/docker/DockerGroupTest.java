@@ -10,6 +10,7 @@ import de.bsnsoft.megarepo.core.format.FormatResponse.ErrorResponseWithHeaders;
 import de.bsnsoft.megarepo.core.network.OutboundNetwork;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.core.repository.RepositoryType;
+import de.bsnsoft.megarepo.core.security.CallerPermissions;
 import de.bsnsoft.megarepo.core.security.RepositoryAction;
 import de.bsnsoft.megarepo.repository.group.GroupHandler;
 import de.bsnsoft.megarepo.repository.group.GroupHandler.GroupResponse;
@@ -22,6 +23,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
@@ -40,6 +43,7 @@ import java.util.stream.StreamSupport;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
@@ -55,6 +59,7 @@ class DockerGroupTest extends DockerRegistryTest {
     private final List<String> asked = new CopyOnWriteArrayList<>();
     private HttpServer forwardProxy;
 
+    private final CallerPermissions caller = mock(CallerPermissions.class);
     private RepositoryConfig second;
     private RepositoryConfig hub;
     private RepositoryConfig group;
@@ -62,13 +67,15 @@ class DockerGroupTest extends DockerRegistryTest {
 
     @BeforeEach
     void createGroup() {
+        when(caller.mayKnow(any())).thenReturn(true);
+        when(caller.mayPublish("docker-all")).thenReturn(true);
         second = repository("docker-second", RepositoryType.HOSTED, Map.of());
         hub = repository("docker-hub", RepositoryType.PROXY, Map.of("proxy", Map.of("remoteUrl", "http://hub.example")));
         group = group(Map.of("group", Map.of("writableMember", "docker-second")), hosted, second, hub);
         var formats = new FormatRegistry();
         formats.register(new DockerFormatPlugin(registry, new DockerCoordinateExtractor()));
         groups = new GroupHandler(
-                new GroupMemberResolver(repositories), formats, routingRules, Duration.ofMillis(300));
+                new GroupMemberResolver(repositories), formats, routingRules, caller, Duration.ofMillis(300));
     }
 
     private RepositoryConfig group(Map<String, Object> attributes, RepositoryConfig... members) {
@@ -305,6 +312,116 @@ class DockerGroupTest extends DockerRegistryTest {
         FormatResponse refused = put("PUT", "v2/team/app/manifests/1.0", json(image(bytes("nowhere"))));
         assertThat(status(refused)).isEqualTo(400);
         assertThat(errorCode(refused)).isEqualTo("MANIFEST_BLOB_UNKNOWN");
+    }
+
+    @Test
+    @DisplayName("a push asks what is there already; a proxy that cannot reach its upstream has no say in that")
+    void pushWithoutUpstream() {
+        String layer = "v2/team/app/blobs/" + digest(bytes("new layer"));
+        for (String path : List.of(layer, "v2/team/app/manifests/2.0")) {
+            internet.put("hub.example/" + path, 503);
+            assertThat(status(request("HEAD", path, group).response())).as(path).isEqualTo(404);
+            assertThat(status(get(path).response())).as("a pull of " + path).isEqualTo(502);
+        }
+        when(caller.mayPublish("docker-all")).thenReturn(false);
+        assertThat(status(request("HEAD", layer, group).response())).as("who may not push").isEqualTo(502);
+    }
+
+    /** The layer is in a member that is asked after the proxy, so the proxy is asked for it as well. */
+    @Test
+    @DisplayName("layers of another member come along while a proxy cannot reach its upstream")
+    void pushOnTopOfAnotherMemberWithoutUpstream() {
+        group = group(Map.of("group", Map.of("writableMember", "docker-second")), hub, hosted, second);
+        pushTo(hosted, "team/base", "1.0", "base config", "base layer");
+        byte[] base = bytes("base layer");
+        byte[] config = bytes("our config");
+        byte[] manifest = json(image(config, base));
+        for (String path : List.of(
+                "blobs/" + digest(base), "blobs/" + digest(config), "manifests/1.0", "manifests/" + digest(manifest))) {
+            internet.put("hub.example/v2/team/app/" + path, 503);
+        }
+
+        assertThat(status(request("HEAD", "v2/team/app/blobs/" + digest(base), group).response())).isEqualTo(200);
+        assertThat(status(request("HEAD", "v2/team/app/blobs/" + digest(config), group).response())).isEqualTo(404);
+        assertThat(status(put("POST", "v2/team/app/blobs/uploads?digest=" + digest(config), config))).isEqualTo(201);
+        assertThat(status(put("PUT", "v2/team/app/manifests/1.0", manifest))).isEqualTo(201);
+
+        // From here on the image does not need the other member.
+        assertThat(asked).contains("hub.example/v2/team/app/blobs/" + digest(base));
+        jdbc.update("DELETE FROM assets WHERE repository_id = ?", hosted.id());
+        blobDeletions.purge();
+        assertThat(pullThroughGroup("team/app", "1.0")).isEqualTo("docker-second");
+    }
+
+    /** The first look finds the tag free. That another push has taken it shows when it is stored. */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    @DisplayName("the push that comes second is refused without the name of the member")
+    void overtakenPush(boolean onceByPolicy) {
+        RepositoryConfig member = onceByPolicy
+                ? repository("docker-secret", RepositoryType.HOSTED, Map.of("storage", Map.of("writePolicy", "ALLOW_ONCE")))
+                : second.withoutReplacing();
+        pushTo(member, "team/app", "other", "fast config", "layer");
+        pushTo(member, "team/app", "another", "slow config", "layer");
+        byte[] fast = json(image(bytes("fast config"), bytes("layer")));
+        byte[] slow = json(image(bytes("slow config"), bytes("layer")));
+        String path = "v2/team/app/manifests/1.0";
+        var request = new MockHttpServletRequest("PUT", "/repository/docker-all/" + path) {
+            private boolean overtaken;
+
+            @Override
+            public String getRemoteUser() { // Asked for between the two decisions
+                if (!overtaken) {
+                    overtaken = true;
+                    assertThat(status(registry.handleHostedPut(
+                            member, path, servletRequest("PUT", path, fast, member)))).isEqualTo(201);
+                }
+                return "alice";
+            }
+        };
+        request.setContent(slow);
+        request.setContentType(MANIFEST);
+
+        var refused = (ErrorResponseWithHeaders)
+                registry.handleHostedPut(member.hiddenBehind("docker-all"), path, request);
+
+        assertThat(refused.statusCode()).isEqualTo(onceByPolicy ? 400 : 403);
+        assertThat(refused.message() + refused.body())
+                .contains("docker-all", "team/app:1.0 already exists")
+                .doesNotContain(member.name());
+        assertThat(jdbc.queryForObject("SELECT checksum_sha256 FROM assets WHERE repository_id = ? AND path = ?",
+                String.class, member.id(), path)).isEqualTo(digest(fast).substring("sha256:".length()));
+    }
+
+    /**
+     * What Helm 4.0.5 sends when it pushes was recorded. Nobody has recorded docker and containerd:
+     * the other cases say what the rule makes of such a request, not that these clients send it.
+     */
+    @Test
+    @DisplayName("a HEAD for a manifest is before a push or before a pull, depending on what it asks for")
+    void pushOrPull() {
+        String all = "application/vnd.docker.distribution.manifest.v2+json, "
+                + "application/vnd.docker.distribution.manifest.list.v2+json, " + MANIFEST + ", " + INDEX;
+        String tag = "v2/team/app/manifests/2.0";
+        String byDigest = "v2/team/app/manifests/" + digest(bytes("manifest"));
+        internet.put("hub.example/" + tag, 503);
+        internet.put("hub.example/" + byDigest, 503);
+
+        assertThat(headAccepting(byDigest, all + ", application/vnd.oci.artifact.manifest.v1+json"))
+                .as("push with Helm").isEqualTo(404);
+        assertThat(headAccepting(tag, MANIFEST + ", */*")).as("tag, one type").isEqualTo(404);
+        assertThat(headAccepting(byDigest, MANIFEST + ", */*")).as("digest, one type").isEqualTo(404);
+        assertThat(headAccepting(tag, all + ", */*")).as("tag, all types and anything").isEqualTo(502);
+        assertThat(headAccepting(byDigest, all + ", */*")).as("digest, all types and anything").isEqualTo(502);
+        assertThat(headAccepting(tag, all.split(", "))).as("tag, all types").isEqualTo(502);
+    }
+
+    private int headAccepting(String path, String... types) {
+        var request = servletRequest("HEAD", path, new byte[0], group);
+        for (String type : types) {
+            request.addHeader("Accept", type);
+        }
+        return status(groups.handleGet(group, path, request).response());
     }
 
     @Test

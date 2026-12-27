@@ -166,7 +166,7 @@ public class NugetPushHandler {
                 // NuGet semantics: re-pushing an existing version is a conflict
                 .replace((repository, path) -> path.equals(nupkgPath)
                         ? Optional.of(new ErrorResponse(409, "Package %s %s already exists in repository %s"
-                                .formatted(metadata.id(), version, repo.name())))
+                                .formatted(metadata.id(), version, repo.displayName())))
                         : Optional.empty()));
         if (result instanceof CreatedResponse) {
             log.info("Pushed NuGet package {} {} to repository {}", metadata.id(), version, repo.name());

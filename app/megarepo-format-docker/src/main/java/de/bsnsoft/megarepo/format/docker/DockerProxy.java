@@ -368,7 +368,7 @@ public class DockerProxy {
     }
 
     private static String noAccess(RepositoryConfig repo, String image) {
-        return "The upstream of '" + repo.name() + "' denies access to " + image
+        return "The upstream of '" + repo.displayName() + "' denies access to " + image
                 + ": it does not exist there, or it needs other credentials";
     }
 

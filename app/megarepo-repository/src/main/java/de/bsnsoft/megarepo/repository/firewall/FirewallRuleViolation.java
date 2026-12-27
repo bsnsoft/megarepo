@@ -4,7 +4,9 @@ import de.bsnsoft.megarepo.core.firewall.FirewallAction;
 import de.bsnsoft.megarepo.core.firewall.FirewallRuleType;
 
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
+import java.util.function.Predicate;
 
 /**
  * One policy rule that matched a component, and what it asked for.
@@ -39,6 +41,7 @@ import java.util.UUID;
  *     leaves nobody able to say what happened. Under {@code FAIL_OPEN} the
  *     artifact is served and the entry lands as an observation, which is how an
  *     operator finds out a rule has been quietly undecidable for a week
+ * @param mentions the repositories that {@code reason} names, or null if it names none
  */
 public record FirewallRuleViolation(
         FirewallRuleType ruleType,
@@ -46,10 +49,34 @@ public record FirewallRuleViolation(
         String reason,
         List<String> advisoryIds,
         UUID exemptionId,
-        boolean undecided) {
+        boolean undecided,
+        Mentions mentions) {
+
+    /**
+     * @param repositories the names in the reason
+     * @param reasonWithout the same reason for somebody who may not know all of them
+     */
+    public record Mentions(Set<String> repositories, String reasonWithout) {}
 
     public FirewallRuleViolation {
         advisoryIds = advisoryIds == null ? List.of() : List.copyOf(advisoryIds);
+    }
+
+    /** A violation whose reason names no repository. */
+    public FirewallRuleViolation(
+            FirewallRuleType ruleType,
+            FirewallAction action,
+            String reason,
+            List<String> advisoryIds,
+            UUID exemptionId,
+            boolean undecided) {
+        this(ruleType, action, reason, advisoryIds, exemptionId, undecided, null);
+    }
+
+    /** A violation whose reason names repositories, see {@link #toldTo}. */
+    public static FirewallRuleViolation naming(
+            FirewallRuleType ruleType, FirewallAction action, String reason, Mentions mentions) {
+        return new FirewallRuleViolation(ruleType, action, reason, List.of(), null, false, mentions);
     }
 
     /**
@@ -111,6 +138,14 @@ public record FirewallRuleViolation(
 
     /** The same violation, marked as covered by an exemption. */
     public FirewallRuleViolation exemptedBy(UUID exemption) {
-        return new FirewallRuleViolation(ruleType, action, reason, advisoryIds, exemption, undecided);
+        return new FirewallRuleViolation(ruleType, action, reason, advisoryIds, exemption, undecided, mentions);
+    }
+
+    /** The violation as somebody may read it who knows only some of the repositories. */
+    public FirewallRuleViolation toldTo(Predicate<String> mayKnow) {
+        return mentions == null || mentions.repositories().stream().allMatch(mayKnow)
+                ? this
+                : new FirewallRuleViolation(
+                        ruleType, action, mentions.reasonWithout(), advisoryIds, exemptionId, undecided);
     }
 }

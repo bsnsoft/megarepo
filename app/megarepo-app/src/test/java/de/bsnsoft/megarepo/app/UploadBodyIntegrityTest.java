@@ -8,6 +8,7 @@ import de.bsnsoft.megarepo.core.format.FormatResponse.CreatedResponse;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfigService;
 import de.bsnsoft.megarepo.core.repository.RepositoryType;
+import de.bsnsoft.megarepo.core.security.CallerPermissions;
 import de.bsnsoft.megarepo.repository.ActivityBroadcaster;
 import de.bsnsoft.megarepo.repository.AuditService;
 import de.bsnsoft.megarepo.repository.RepositoryRouter;
@@ -99,6 +100,7 @@ class UploadBodyIntegrityTest {
     @MockitoBean private RepositoryConfigService repositoryConfigService;
     @MockitoBean private GroupHandler groupHandler;
     @MockitoBean private RoutingRules routingRules;
+    @MockitoBean private CallerPermissions callerPermissions;
     @MockitoBean private AuditService auditService;
     @MockitoBean private ActivityBroadcaster activityBroadcaster;
     @MockitoBean private NvdFirewallService nvdFirewallService;

@@ -7,6 +7,7 @@ import de.bsnsoft.megarepo.core.firewall.FirewallMode;
 import de.bsnsoft.megarepo.core.firewall.FirewallRuleType;
 import de.bsnsoft.megarepo.core.repository.RepositoryType;
 import de.bsnsoft.megarepo.repository.firewall.FirewallRepositorySettings;
+import de.bsnsoft.megarepo.repository.firewall.FirewallRuleViolation;
 import de.bsnsoft.megarepo.repository.firewall.identity.ComponentIdentity;
 import de.bsnsoft.megarepo.repository.firewall.rule.FirewallRuleContext;
 import de.bsnsoft.megarepo.repository.firewall.rule.FirewallRuleOutcome;
@@ -182,6 +183,18 @@ class NamespaceConfusionRuleTest {
                 .contains("maven-internal")
                 .contains("com.acme:billing")
                 .contains("derived from hosted repositories");
+    }
+
+    @Test
+    @DisplayName("somebody who may not know the repositories gets the same reason without their names")
+    void reasonWithoutNames() {
+        FirewallRuleViolation violation = evaluate(maven("com.acme", "other"), derived()).violation();
+
+        assertThat(violation.toldTo("maven-central"::equals).reason())
+                .contains("served by a proxy repository, but a hosted repository of this instance publishes")
+                .contains("com.acme:billing")
+                .doesNotContain("maven-internal", "maven-central");
+        assertThat(violation.toldTo(name -> true)).isSameAs(violation);
     }
 
     @Test

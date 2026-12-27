@@ -14,7 +14,9 @@ import de.bsnsoft.megarepo.repository.firewall.rule.corpus.CorpusEntry;
 import de.bsnsoft.megarepo.repository.firewall.rule.corpus.NameSkeleton;
 import org.springframework.stereotype.Component;
 
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * An internal coordinate must never be answered by an upstream proxy.
@@ -128,10 +130,10 @@ public class NamespaceConfusionRule implements FirewallRule {
                 ? CoordinatePattern.firstMatch(internal, name)
                 : CoordinatePattern.firstMatch(internal, namespace, coordinate);
         if (configured != null) {
-            return FirewallRuleOutcome.matched(violation(settings, context, coordinate,
-                    "namespace '%s' is configured as internal (pattern '%s')".formatted(
-                            namespace == null || namespace.isBlank() ? name : namespace,
-                            configured.raw())));
+            String evidence = "namespace '%s' is configured as internal (pattern '%s')".formatted(
+                    namespace == null || namespace.isBlank() ? name : namespace, configured.raw());
+            return FirewallRuleOutcome.matched(
+                    violation(settings, coordinate, Set.of(context.repositoryName()), context, evidence, evidence));
         }
 
         if (!settings.flag("deriveFromHostedRepositories", false)) {
@@ -157,30 +159,45 @@ public class NamespaceConfusionRule implements FirewallRule {
                 ? corpus.hostedCoordinate(purlType, null, name)
                 : corpus.hostedInNamespace(purlType, namespace);
         if (hosted != null) {
-            String where = hosted.exampleRepository() == null
-                    ? "a hosted repository of this instance"
-                    : "hosted repository '" + hosted.exampleRepository() + "'";
-            return FirewallRuleOutcome.matched(violation(settings, context, coordinate,
-                    "%s publishes '%s' under the same %s (derived from hosted repositories)"
-                            .formatted(where, hosted.coordinate(),
-                                    namespace == null || namespace.isBlank()
-                                            ? "package name" : "namespace")));
+            String somewhere = "a hosted repository of this instance";
+            String publishes = " publishes '%s' under the same %s (derived from hosted repositories)"
+                    .formatted(hosted.coordinate(),
+                            namespace == null || namespace.isBlank() ? "package name" : "namespace");
+            var named = new HashSet<>(Set.of(context.repositoryName()));
+            String where = somewhere;
+            if (hosted.exampleRepository() != null) {
+                named.add(hosted.exampleRepository());
+                where = "hosted repository '" + hosted.exampleRepository() + "'";
+            }
+            return FirewallRuleOutcome.matched(violation(
+                    settings, coordinate, named, context, where + publishes, somewhere + publishes));
         }
         return FirewallRuleOutcome.notMatched();
     }
 
-    private FirewallRuleViolation violation(
+    /**
+     * @param repositories what {@code evidence} and the reason around it name
+     * @param evidenceWithout the same without these names
+     */
+    private static FirewallRuleViolation violation(
             FirewallRuleSettings settings,
-            FirewallRuleContext context,
             String coordinate,
-            String evidence) {
-        String reason = ("Heuristic (coordinate origin, not a statement about the package): '%s' was "
-                + "served by proxy repository '%s', but %s. An internal coordinate answered from "
+            Set<String> repositories,
+            FirewallRuleContext context,
+            String evidence,
+            String evidenceWithout) {
+        return FirewallRuleViolation.naming(FirewallRuleType.NAMESPACE_CONFUSION, settings.action(),
+                reason(coordinate, "proxy repository '" + context.repositoryName() + "'", evidence),
+                new FirewallRuleViolation.Mentions(
+                        repositories, reason(coordinate, "a proxy repository", evidenceWithout)));
+    }
+
+    private static String reason(String coordinate, String proxy, String evidence) {
+        return ("Heuristic (coordinate origin, not a statement about the package): '%s' was "
+                + "served by %s, but %s. An internal coordinate answered from "
                 + "upstream is what dependency confusion looks like — check which repository should "
                 + "hold this package before allowing it.")
-                .formatted(coordinate, context.repositoryName(), evidence);
-        return new FirewallRuleViolation(
-                FirewallRuleType.NAMESPACE_CONFUSION, settings.action(), reason, List.of());
+                .formatted(coordinate, proxy, evidence);
     }
 
     private static String coordinate(String purlType, String namespace, String name) {

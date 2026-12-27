@@ -3,6 +3,7 @@ package de.bsnsoft.megarepo.rest.controller;
 import de.bsnsoft.megarepo.core.firewall.FirewallComponentKeyKind;
 import de.bsnsoft.megarepo.core.firewall.FirewallExemptionScope;
 import de.bsnsoft.megarepo.core.firewall.FirewallExemptionState;
+import de.bsnsoft.megarepo.core.security.CallerPermissions;
 import de.bsnsoft.megarepo.database.repository.RepositoryJpaRepository;
 import de.bsnsoft.megarepo.repository.firewall.exemption.ExemptionProperties;
 import de.bsnsoft.megarepo.repository.firewall.exemption.ExemptionService;
@@ -194,7 +195,7 @@ class FirewallExemptionAuthorizationTest {
         FirewallExemptionController firewallExemptionController(
                 ExemptionService exemptions, RepositoryJpaRepository repositories) {
             return new FirewallExemptionController(
-                    exemptions, ExemptionProperties.defaults(), repositories);
+                    exemptions, ExemptionProperties.defaults(), repositories, mock(CallerPermissions.class));
         }
 
         @Bean

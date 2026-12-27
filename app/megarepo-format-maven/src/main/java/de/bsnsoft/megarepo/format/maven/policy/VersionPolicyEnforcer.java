@@ -15,13 +15,13 @@ public class VersionPolicyEnforcer {
             case "RELEASE" -> {
                 if (isSnapshotVersion(version)) {
                     throw new ValidationException(
-                            "Repository '" + repo.name() + "' does not allow snapshot versions (policy=RELEASE)");
+                            "Repository '" + repo.displayName() + "' does not allow snapshot versions (policy=RELEASE)");
                 }
             }
             case "SNAPSHOT" -> {
                 if (!isSnapshotVersion(version)) {
                     throw new ValidationException(
-                            "Repository '" + repo.name() + "' only allows snapshot versions (policy=SNAPSHOT)");
+                            "Repository '" + repo.displayName() + "' only allows snapshot versions (policy=SNAPSHOT)");
                 }
             }
             case "MIXED" -> {

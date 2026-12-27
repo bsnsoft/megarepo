@@ -9,6 +9,7 @@ import java.time.Instant;
 import java.util.Base64;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -36,11 +37,12 @@ class JwtTokenProviderTest {
     @Test
     void readAccessToken_returnsWhatWasIssued() {
         Instant login = Instant.ofEpochSecond(1_800_000_000);
+        var check = new DirectoryCheck(UUID.randomUUID(), Instant.ofEpochSecond(1_800_000_600));
         String token = jwtTokenProvider.generateAccessToken(
-                "testuser", Set.of("nx-viewer"), "stamp", login, Instant.now().plusSeconds(60));
+                "testuser", Set.of("nx-viewer"), "stamp", login, check, Instant.now().plusSeconds(60));
 
         assertEquals(
-                Optional.of(new JwtTokenProvider.AccessToken("testuser", "stamp", login)),
+                Optional.of(new JwtTokenProvider.AccessToken("testuser", "stamp", login, check)),
                 jwtTokenProvider.readAccessToken(token));
     }
 
@@ -90,6 +92,6 @@ class JwtTokenProviderTest {
 
     private static String accessToken(JwtTokenProvider provider, String userId, Set<String> roles) {
         Instant now = Instant.now();
-        return provider.generateAccessToken(userId, roles, "stamp", now, now.plusSeconds(3600));
+        return provider.generateAccessToken(userId, roles, "stamp", now, null, now.plusSeconds(3600));
     }
 }

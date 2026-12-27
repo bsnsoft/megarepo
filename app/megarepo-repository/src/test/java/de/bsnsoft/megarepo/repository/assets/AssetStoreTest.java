@@ -150,6 +150,30 @@ class AssetStoreTest extends AssetDatabaseTest {
         assertThat(marked()).isEmpty();
     }
 
+    /** The caller has asked a group and may not know its member. That holds for both decisions. */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    @DisplayName("a refusal names the group instead of its member, also if another upload was faster")
+    void refusalThroughAGroup(boolean onceByPolicy) {
+        repo = repository("secret-releases", RepositoryType.HOSTED, onceByPolicy ? "ALLOW_ONCE" : "ALLOW")
+                .hiddenBehind("all-releases");
+        repo = onceByPolicy ? repo : repo.withoutReplacing();
+        AssetUpload overtaken = upload("a.txt", out -> {
+            store.store(upload("a.txt", "fast"));
+            out.write("slow".getBytes(StandardCharsets.UTF_8));
+        });
+
+        for (AssetUpload refused : List.of(overtaken, upload("a.txt", "late"))) {
+            var response = (ErrorResponseWithHeaders) store.store(refused);
+
+            assertThat(response.statusCode()).isEqualTo(onceByPolicy ? 400 : 403);
+            assertThat(response.message() + response.body())
+                    .contains("all-releases", "a.txt already exists")
+                    .doesNotContain("secret");
+        }
+        assertThat(contentOf("a.txt")).isEqualTo("fast");
+    }
+
     @Test
     @DisplayName("the firewall is asked before the content is transferred")
     void blockedByTheFirewall() {

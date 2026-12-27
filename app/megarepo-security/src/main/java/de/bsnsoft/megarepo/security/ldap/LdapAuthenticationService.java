@@ -10,6 +10,7 @@ import org.springframework.stereotype.Service;
 import javax.naming.Context;
 import javax.naming.NamingEnumeration;
 import javax.naming.NamingException;
+import javax.naming.ServiceUnavailableException;
 import javax.naming.directory.Attribute;
 import javax.naming.directory.Attributes;
 import javax.naming.directory.SearchControls;
@@ -21,6 +22,7 @@ import java.util.Hashtable;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 
 @Service
 public class LdapAuthenticationService {
@@ -64,6 +66,55 @@ public class LdapAuthenticationService {
         }
 
         return Optional.empty();
+    }
+
+    /**
+     * What a server says today about an account that has logged in before.
+     *
+     * @param exists whether the account is still there
+     * @param groups the names of its groups, none if it is gone; {@code null} if groups are not
+     *     mapped to roles, see {@link LdapUserInfo}
+     */
+    public record Standing(boolean exists, Set<String> groups, UUID server) {}
+
+    /**
+     * Asks about an account without its password. It is found in the way a login finds it: with the
+     * service account in the settings of the server, or without one if the server allows that.
+     *
+     * @param serverId the server that has confirmed its password, {@code null} if that is not known
+     * @throws NamingException if there is no answer
+     */
+    public Standing lookUp(String username, UUID serverId) throws NamingException {
+        LdapServerEntity server = serverOf(serverId);
+        LdapContext ctx = null;
+        try {
+            ctx = createContext(server);
+            String userDn = searchForUser(ctx, server, username);
+            if (userDn == null) {
+                return new Standing(false, mapsGroups(server) ? Set.of() : null, server.getId());
+            }
+            return new Standing(true, extractUserInfo(ctx, server, username, userDn).groups(), server.getId());
+        } finally {
+            closeQuietly(ctx);
+        }
+    }
+
+    /** Two directories can have different people of the same name, so it is never guessed. */
+    private LdapServerEntity serverOf(UUID serverId) throws NamingException {
+        List<LdapServerEntity> servers = ldapServerRepository.findAllByEnabledTrueOrderBySortOrder().stream()
+                .filter(server -> serverId == null || serverId.equals(server.getId()))
+                .toList();
+        if (servers.size() != 1) {
+            throw new ServiceUnavailableException(servers.isEmpty()
+                    ? "the LDAP server it logged in through is disabled or no longer in the settings"
+                    : "it is not known through which of %d LDAP servers it logged in".formatted(servers.size()));
+        }
+        return servers.getFirst();
+    }
+
+    private static boolean mapsGroups(LdapServerEntity server) {
+        return server.isLdapGroupsAsRoles()
+                && ("dynamic".equals(server.getGroupType()) || "static".equals(server.getGroupType()));
     }
 
     /**
@@ -202,7 +253,7 @@ public class LdapAuthenticationService {
                 ? extractGroups(ctx, server, username, userDn, attrs)
                 : null;
 
-        return new LdapUserInfo(username, displayName, email, groups);
+        return new LdapUserInfo(username, displayName, email, groups, server.getId());
     }
 
     private Set<String> extractGroups(

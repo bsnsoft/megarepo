@@ -24,6 +24,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -322,6 +323,128 @@ class RepositoryPermissionsEndToEndTest extends HostedRepositoryTestBase {
         assertThat(as("paul", "GET", "/repository/dg-team/v2/loot/blobs/" + digest, null).status()).isEqualTo(404);
         assertThat(as("andy", "PUT", all + "onbase/manifests/1", image).status()).isEqualTo(201);
         assertThat(get("/repository/dg-team/v2/onbase/blobs/" + digest).body()).isEqualTo(layer);
+    }
+
+    /** Status, headers and body: a name can be in each of them. */
+    private String everythingSaidTo(String userId, String method, String path, byte[] body) throws Exception {
+        HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(url(path)))
+                .method(method, body == null ? BodyPublishers.noBody() : BodyPublishers.ofByteArray(body))
+                .header("Authorization", basic(userId))
+                .header("Content-Type", path.contains("/manifests/")
+                        ? "application/vnd.oci.image.index.v1+json" : "application/json");
+        HttpResponse<String> response = http.send(request.build(), BodyHandlers.ofString());
+        return response.statusCode() + " " + response.headers().map() + " " + response.body();
+    }
+
+    @Test
+    @DisplayName("what goes wrong in the member of a group is told without its name, unless the caller may know it")
+    void namesOfMembers() throws Exception {
+        Map<String, Object> once = Map.of("writePolicy", "ALLOW_ONCE");
+        for (String format : List.of("raw", "npm", "maven2", "nuget", "docker")) {
+            createRepository("nm-secret-proxy-" + format, format, "PROXY",
+                    Map.of("proxy", Map.of("remoteUrl", "http://127.0.0.1:1/")));
+            createHosted("nm-secret-" + format, format, once);
+            createRepository("nm-all-" + format, format, "GROUP", Map.of("group", Map.of(
+                    "memberNames", List.of("nm-secret-proxy-" + format, "nm-secret-" + format),
+                    "writableMember", "nm-secret-" + format)));
+        }
+        createHosted("nm-secret-releases", "maven2", Map.of("maven", Map.of("versionPolicy", "RELEASE")));
+        createRepository("nm-releases", "maven2", "GROUP", Map.of("group", Map.of(
+                "memberNames", List.of("nm-secret-releases"), "writableMember", "nm-secret-releases")));
+        createHosted("nm-secret-closed", "docker", Map.of("writePolicy", "DENY"));
+        createRepository("nm-closed", "docker", "GROUP", Map.of("group", Map.of(
+                "memberNames", List.of("nm-secret-closed"), "writableMember", "nm-secret-closed")));
+        String[] rights = Stream.of("browse", "read", "add", "edit")
+                .flatMap(action -> Stream.of("all-raw", "all-npm", "all-maven2", "all-nuget", "all-docker", "releases", "closed")
+                        .map(name -> "nx-repository-view-*-nm-" + name + "-" + action))
+                .toArray(String[]::new);
+        createRole("nm-groups", rights);
+        createUser("nora", "nm-groups");
+        createRole("nm-everything", "nx-repository-view-*-*-*");
+        createUser("omar", "nm-everything");
+
+        byte[] file = "x".getBytes(StandardCharsets.UTF_8);
+        String tag = "/repository/nm-all-docker/v2/app/manifests/1";
+        assertThat(as("nora", "PUT", "/repository/nm-all-raw/a.txt", "x").status()).isEqualTo(201);
+        assertThat(as("nora", "PUT", "/repository/nm-all-npm/pkg", npmDocument("1.0.0")).status()).isEqualTo(201);
+        assertThat(as("nora", "PUT", "/repository/nm-all-maven2/org/x/1/x-1.pom", pom("1")).status()).isEqualTo(201);
+        assertThat(as("nora", "PUT", "/repository/nm-all-maven2/org/x/maven-metadata.xml", "<metadata/>").status()).isEqualTo(201);
+        assertThat(as("nora", "PUT", tag, manifest("one")).status()).isEqualTo(201);
+        assertThat(everythingSaidTo("nora", "PUT", "/repository/nm-all-nuget/api/v2/package", nupkg("Pkg", "1.0.0")))
+                .startsWith("201");
+
+        // What is asked, the status, and whether somebody who may know the member finds its name.
+        record Case(String method, String path, byte[] body, String status, boolean names) {}
+        byte[] npm = npmDocument("1.0.0").getBytes(StandardCharsets.UTF_8);
+        for (Case question : List.of(
+                new Case("GET", "/repository/nm-all-raw/none", null, "502", true),
+                new Case("GET", "/repository/nm-all-npm/pkg", null, "200", true),
+                new Case("GET", "/repository/nm-all-npm/none", null, "502", true),
+                new Case("GET", "/repository/nm-all-maven2/org/x/maven-metadata.xml", null, "200", true),
+                new Case("GET", "/repository/nm-all-nuget/v3/registrations/none/index.json", null, "502", true),
+                new Case("GET", "/repository/nm-all-docker/v2/none/manifests/1", null, "502", true),
+                new Case("GET", "/repository/nm-all-docker/v2/none/tags/list", null, "502", true),
+                new Case("PUT", "/repository/nm-all-raw/a.txt", file, "400", true),
+                new Case("PUT", "/repository/nm-all-npm/pkg", npm, "400", true),
+                new Case("PUT", "/repository/nm-all-maven2/org/x/1/x-1.pom", file, "400", true),
+                new Case("PUT", "/repository/nm-all-nuget/api/v2/package", nupkg("Pkg", "1.0.0"), "409", false),
+                new Case("PUT", tag, manifest("two").getBytes(StandardCharsets.UTF_8), "400", true),
+                new Case("PUT", "/repository/nm-releases/org/x/1-SNAPSHOT/x-1-SNAPSHOT.jar", file, "400", false),
+                new Case("POST", "/repository/nm-closed/v2/app/blobs/uploads/", file, "400", true))) {
+            String what = question.method() + " " + question.path();
+            assertThat(everythingSaidTo("nora", question.method(), question.path(), question.body()))
+                    .as(what).startsWith(question.status()).doesNotContain("nm-secret");
+            String told = everythingSaidTo("omar", question.method(), question.path(), question.body());
+            assertThat(told).as(what).startsWith(question.status());
+            assertThat(told.contains("nm-secret")).as(told).isEqualTo(question.names());
+        }
+    }
+
+    @Test
+    @DisplayName("a push to a group of Docker repositories does not need the upstream of its proxies")
+    void dockerPushWithoutUpstream() throws Exception {
+        createRepository("du-proxy", "docker", "PROXY", Map.of("proxy", Map.of("remoteUrl", "http://127.0.0.1:1/")));
+        createHosted("du-team", "docker", Map.of("writePolicy", "ALLOW"));
+        createRepository("du-all", "docker", "GROUP", Map.of("group", Map.of(
+                "memberNames", List.of("du-team", "du-proxy"), "writableMember", "du-team")));
+        createRole("du-pusher", "nx-repository-view-docker-du-all-read", "nx-repository-view-docker-du-all-add");
+        createRole("du-puller", "nx-repository-view-docker-du-all-read");
+        createUser("dora", "du-pusher");
+        createUser("dirk", "du-puller");
+        String manifest = "/repository/du-all/v2/app/manifests/1";
+        String layer = "/repository/du-all/v2/app/blobs/" + sha256("a layer");
+
+        assertThat(everythingSaidTo("dora", "HEAD", layer, null)).startsWith("404");
+        assertThat(everythingSaidTo("dora", "HEAD", manifest, null)).startsWith("404");
+        assertThat(as("dora", "PUT", manifest, manifest("one")).status()).isEqualTo(201);
+        assertThat(everythingSaidTo("dora", "HEAD", manifest, null)).startsWith("200");
+
+        String missing = "/repository/du-all/v2/other/manifests/1";
+        assertThat(everythingSaidTo("dora", "GET", missing, null)).startsWith("502");
+        assertThat(everythingSaidTo("dirk", "HEAD", missing, null)).as("may not push").startsWith("502");
+        assertThat(everythingSaidTo("dirk", "HEAD", layer, null)).startsWith("502");
+    }
+
+    @Test
+    @DisplayName("a password that is remembered is worth nothing once the account has changed")
+    void rememberedPassword() {
+        createHosted("rm-files", "raw", Map.of());
+        createRole("rm-role", "nx-repository-view-raw-rm-files-*");
+        createUser("remy", "rm-role");
+        assertThat(as("remy", "PUT", "/repository/rm-files/1", "x").status()).isEqualTo(201);
+
+        updateUser("remy", "ACTIVE");
+        assertThat(as("remy", "PUT", "/repository/rm-files/2", "x").status()).as("role withdrawn").isEqualTo(403);
+        updateUser("remy", "LOCKED", "rm-role");
+        assertThat(as("remy", "PUT", "/repository/rm-files/2", "x").status()).as("locked").isEqualTo(401);
+        updateUser("remy", "ACTIVE", "rm-role");
+        assertThat(as("remy", "PUT", "/repository/rm-files/2", "x").status()).isEqualTo(201);
+
+        assertThat(putJson("/api/v1/security/users/remy/change-password", Map.of("password", "another-password")).status())
+                .isEqualTo(204);
+        assertThat(as("remy", "PUT", "/repository/rm-files/3", "x").status()).as("old password").isEqualTo(401);
+        assertThat(delete("/api/v1/security/users/remy").status()).isEqualTo(204);
+        assertThat(as("remy", "PUT", "/repository/rm-files/3", "x").status()).as("deleted").isEqualTo(401);
     }
 
     @Test

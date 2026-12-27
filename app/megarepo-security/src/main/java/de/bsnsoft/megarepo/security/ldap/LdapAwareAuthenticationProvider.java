@@ -3,7 +3,11 @@ package de.bsnsoft.megarepo.security.ldap;
 import de.bsnsoft.megarepo.core.security.UserStatus;
 import de.bsnsoft.megarepo.database.entity.UserEntity;
 import de.bsnsoft.megarepo.database.repository.UserJpaRepository;
+import de.bsnsoft.megarepo.security.auth.DirectoryCheck;
+import de.bsnsoft.megarepo.security.auth.VerifiedPasswords;
+import de.bsnsoft.megarepo.security.auth.VerifiedPasswords.Login;
 import de.bsnsoft.megarepo.security.auth.ratelimit.LoginRateLimiter;
+import de.bsnsoft.megarepo.security.rbac.Account;
 import org.springframework.security.authentication.AuthenticationProvider;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -34,18 +38,21 @@ public class LdapAwareAuthenticationProvider implements AuthenticationProvider {
     private final LdapAuthenticationService ldapAuthenticationService;
     private final DirectoryRoles directoryRoles;
     private final LoginRateLimiter rateLimiter;
+    private final VerifiedPasswords verifiedPasswords;
 
     public LdapAwareAuthenticationProvider(
             UserJpaRepository userJpaRepository,
             PasswordEncoder passwordEncoder,
             LdapAuthenticationService ldapAuthenticationService,
             DirectoryRoles directoryRoles,
-            LoginRateLimiter rateLimiter) {
+            LoginRateLimiter rateLimiter,
+            VerifiedPasswords verifiedPasswords) {
         this.userJpaRepository = userJpaRepository;
         this.passwordEncoder = passwordEncoder;
         this.ldapAuthenticationService = ldapAuthenticationService;
         this.directoryRoles = directoryRoles;
         this.rateLimiter = rateLimiter;
+        this.verifiedPasswords = verifiedPasswords;
     }
 
     @Override
@@ -55,9 +62,9 @@ public class LdapAwareAuthenticationProvider implements AuthenticationProvider {
 
         LoginRateLimiter.Attempt attempt = rateLimiter.attempt(username, password);
         try {
-            Authentication authenticated = check(username, password);
-            attempt.succeeded(authenticated.getName());
-            return authenticated;
+            Login login = verifiedPasswords.findOrCheck(username, password, () -> check(username, password));
+            attempt.succeeded(login.account().userId());
+            return authentication(login);
         } catch (AuthenticationException e) {
             throw e;
         } catch (RuntimeException e) {
@@ -66,7 +73,7 @@ public class LdapAwareAuthenticationProvider implements AuthenticationProvider {
         }
     }
 
-    private Authentication check(String username, String password) {
+    private Login check(String username, String password) {
         // 1. A local account is authenticated against the local database only
         Optional<UserEntity> localUser = userJpaRepository.findById(username);
         if (localUser.isPresent()) {
@@ -83,7 +90,7 @@ public class LdapAwareAuthenticationProvider implements AuthenticationProvider {
                 // whoever owns an entry of the same name sign in as this account.
                 if ((status == UserStatus.ACTIVE || status == UserStatus.CHANGE_PASSWORD)
                         && passwordEncoder.matches(password, entity.getPasswordHash())) {
-                    return buildAuthentication(entity);
+                    return new Login(Account.of(entity), null);
                 }
                 throw new BadCredentialsException("Invalid credentials");
             }
@@ -93,7 +100,7 @@ public class LdapAwareAuthenticationProvider implements AuthenticationProvider {
         Optional<LdapUserInfo> ldapResult = ldapAuthenticationService.authenticate(username, password);
         if (ldapResult.isPresent()) {
             UserEntity syncedUser = syncLdapUser(ldapResult.get());
-            return buildAuthentication(syncedUser);
+            return new Login(Account.of(syncedUser), new DirectoryCheck(ldapResult.get().server(), Instant.now()));
         }
 
         throw new BadCredentialsException("Invalid credentials");
@@ -104,11 +111,14 @@ public class LdapAwareAuthenticationProvider implements AuthenticationProvider {
         return UsernamePasswordAuthenticationToken.class.isAssignableFrom(authentication);
     }
 
-    private Authentication buildAuthentication(UserEntity entity) {
-        var authorities = entity.getRoles().stream()
+    private static Authentication authentication(Login login) {
+        var authorities = login.account().roles().stream()
                 .map(role -> new SimpleGrantedAuthority("ROLE_" + role))
                 .toList();
-        return new UsernamePasswordAuthenticationToken(entity.getUserId(), null, authorities);
+        var authentication =
+                new UsernamePasswordAuthenticationToken(login.account().userId(), null, authorities);
+        authentication.setDetails(login.directory());
+        return authentication;
     }
 
     private static boolean isLdapAccount(UserEntity entity) {
