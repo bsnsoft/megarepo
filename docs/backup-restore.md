@@ -5,7 +5,7 @@ MegaRepo stores data in two places that both need to be backed up:
 
 | Component       | What it contains                                   | Default location                       |
 |-----------------|----------------------------------------------------|----------------------------------------|
-| **PostgreSQL**  | Users, repositories, components, assets, audit logs | Docker volume `postgres-data`          |
+| **PostgreSQL**  | Users, repositories, components, assets, audit logs, generated JWT signing secret | Docker volume `postgres-data`          |
 | **Blob store**  | Actual artifact files (JARs, tarballs, wheels, ...) | Docker volume `megarepo-data` (`/opt/megarepo/data`) |
 
 ---

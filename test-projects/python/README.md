@@ -23,6 +23,7 @@ Tests MegaRepo as a PyPI repository manager (proxy + hosted).
 docker compose up  # from project root
 
 # 2. Create repositories
+export MEGAREPO_PASS='<password>'
 cd test-projects && bash setup.sh
 
 # 3. Install packages through proxy
@@ -34,7 +35,7 @@ python -m build
 
 # 5. Upload to hosted repo
 twine upload --repository-url http://localhost:8080/repository/pypi-hosted/ \
-    -u admin -p admin123 dist/*
+    -u admin -p "$MEGAREPO_PASS" dist/*
 
 # 6. Install from hosted repo
 pip install --index-url http://localhost:8080/repository/pypi-hosted/simple/ \

@@ -90,13 +90,19 @@ megarepo:
     default-path: ./data/blobs/default
   security:
     jwt:
-      secret: ${MEGAREPO_JWT_SECRET:change-me-in-production}
+      # Leave empty to have a random secret generated on first start and kept in
+      # the database, shared by all instances. Set your own (>= 32 bytes) only to
+      # manage it outside the database.
+      secret: ${MEGAREPO_JWT_SECRET:}
       # Lifetime of a UI session token. 12h covers a full work day; the web UI
       # additionally renews the token periodically while it is open (sliding
       # session), so active users are never logged out mid-work.
       access-token-expiry: 12h
       refresh-token-expiry: 7d
-    default-admin-password: admin123
+    # Password of "admin" on a new installation. Leave empty to have a random one
+    # generated and written to <data-directory>/admin.password. Applied only while
+    # nobody has chosen a password; never overwrites one.
+    default-admin-password: ""
   proxy:
     user-agent: MegaRepo/1.0
     connect-timeout: 10s

@@ -15,6 +15,24 @@
   JVM stays PID 1 and still shuts down gracefully on `docker stop`.
 
 ### Security
+- **No more default credentials** — new installations no longer start with
+  `admin` / `admin123`. `admin` gets the password from
+  `megarepo.security.default-admin-password` (`MEGAREPO_ADMIN_PASSWORD` in
+  `docker-compose.prod.yml`), which earlier versions accepted and ignored, or a
+  random one in `<data-directory>/admin.password`. The JWT signing secret no longer
+  falls back to a value printed in the source, with which anyone could sign an
+  administrator token; without a setting, or with one of the documented placeholders,
+  a random secret is generated and kept in the database. The account `anonymous`,
+  which had the same password, can no longer log in; access without credentials is
+  unchanged. **Upgrading locks nobody out:** a password you have chosen is never
+  touched, and `admin123` keeps working where it is still in use, with a warning on
+  every start and a web UI that insists on a new one. Installations without a JWT
+  secret of their own have to log in again once. See
+  [docs/upgrade-guide.md](docs/upgrade-guide.md#default-credentials-removed).
+- **Changing a password means changing it** — an account with the status
+  `CHANGE_PASSWORD` cannot use the web UI before it has a new password; until now the
+  status was only displayed. The API and Basic Auth stay open for it. The server
+  refuses the current password and `admin123` as a new password.
 - **Fix for CVE-2026-114938 ("Java2Shell")** — the Docker image runs on Temurin
   21.0.13.1, which fixes the flaw together with the other CVEs of the OpenJDK
   advisory of 2026-11-17 (CVE-2026-114939 to CVE-2026-114947). The flaw is a heap

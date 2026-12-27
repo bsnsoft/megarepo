@@ -53,7 +53,7 @@ class UserServiceRoleAssignmentTest {
 
     @BeforeEach
     void setUp() {
-        userService = new UserService(userJpaRepository, new BCryptPasswordEncoder(4));
+        userService = new UserService(userJpaRepository, new BCryptPasswordEncoder(4), event -> {});
     }
 
     @AfterEach

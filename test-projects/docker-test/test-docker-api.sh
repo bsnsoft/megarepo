@@ -8,7 +8,7 @@
 # Tests hosted push/pull cycle and proxy cache functionality.
 #
 # Usage:
-#   MEGAREPO_URL=http://localhost:8080 MEGAREPO_USER=admin MEGAREPO_PASS=admin123 ./test-docker-api.sh
+#   MEGAREPO_URL=http://localhost:8080 MEGAREPO_USER=admin MEGAREPO_PASS='<password>' ./test-docker-api.sh
 #
 # Exit codes:
 #   0 - all tests passed
@@ -18,7 +18,7 @@ set -uo pipefail
 
 MEGAREPO_URL="${MEGAREPO_URL:-http://localhost:8080}"
 MEGAREPO_USER="${MEGAREPO_USER:-admin}"
-MEGAREPO_PASS="${MEGAREPO_PASS:-admin123}"
+MEGAREPO_PASS="${MEGAREPO_PASS:?Set MEGAREPO_PASS to the password of the MegaRepo user (new installation: <data-directory>/admin.password)}"
 AUTH="${MEGAREPO_USER}:${MEGAREPO_PASS}"
 
 HOSTED_REPO="${DOCKER_HOSTED_REPO:-docker-hosted}"

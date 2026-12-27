@@ -66,6 +66,12 @@ public abstract class BaseIntegrationTest {
     protected static final String DEFAULT_BLOB_STORE = "default";
 
     /**
+     * Password of {@code admin}, applied on startup to a database in which nobody has
+     * chosen one yet. A database left over from an earlier run already has it.
+     */
+    protected static final String ADMIN_PASSWORD = "integration-test-admin";
+
+    /**
      * Context-scoped working directory. Deliberately NOT a JUnit {@code @TempDir}:
      * static temp dirs are deleted after each test <em>class</em>, while the Spring
      * context (and its data/blob-store paths) is cached and shared across all
@@ -91,6 +97,7 @@ public abstract class BaseIntegrationTest {
         registry.add("spring.datasource.username", () -> "megarepo");
         registry.add("spring.datasource.password", () -> "megarepo");
         registry.add("spring.flyway.clean-disabled", () -> "false");
+        registry.add("megarepo.security.default-admin-password", () -> ADMIN_PASSWORD);
         // Create the directories up front — the disk-space and blob-store health
         // indicators report DOWN (=> 503 on /actuator/health) when they are missing.
         registry.add("megarepo.data-directory", () -> createdDirectory(tempDir.resolve("data")));

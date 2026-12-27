@@ -232,8 +232,8 @@ public class SecurityConfig {
     //     doing: format-native publish under /repository/**, the documented
     //     POST /api/v1/components/upload, and the browse and search reads.
     //   * every administrative recipe in docs/ and test-projects/ authenticates
-    //     as admin/admin123 (setup.sh, test-all.sh, test-docker-api.sh,
-    //     test-upgrade.sh, the k6 scripts, admin-guide.md, migration-from-nexus.md).
+    //     as admin (setup.sh, test-all.sh, test-docker-api.sh, test-upgrade.sh,
+    //     the k6 scripts, admin-guide.md, migration-from-nexus.md).
     //     Nothing scripted reaches the paths closed here with a lesser account.
     //
     // What is NOT listed here is as deliberate as what is; see the chain.

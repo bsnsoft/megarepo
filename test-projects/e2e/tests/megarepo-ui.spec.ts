@@ -1,7 +1,14 @@
 import { test, expect } from '@playwright/test';
 
 const ADMIN_USER = 'admin';
-const ADMIN_PASS = 'admin123';
+/**
+ * Start MegaRepo with MEGAREPO_SECURITY_DEFAULT_ADMIN_PASSWORD set to the same value.
+ * A generated initial password does not do: the UI would ask for a new one first.
+ */
+const ADMIN_PASS = process.env.MEGAREPO_PASS ?? '';
+if (!ADMIN_PASS) {
+  throw new Error('Set MEGAREPO_PASS to the password of admin');
+}
 
 // Test entity names
 const MAVEN_HOSTED = 'e2e-maven-hosted';
