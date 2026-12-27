@@ -22,6 +22,7 @@ import java.io.PrintWriter;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.List;
+import java.util.regex.Pattern;
 
 @RestController
 @RequestMapping("/api/v1/audit")
@@ -31,6 +32,14 @@ public class AuditController {
     private static final int EXPORT_MAX_ROWS = 10_000;
     private static final Sort NEWEST_FIRST =
             Sort.by(Sort.Order.desc("timestamp"), Sort.Order.desc("id"));
+
+    /**
+     * The place in front of what begins a formula, where a cell can begin: at the start, and after a
+     * semicolon, which separates cells in countries with a decimal comma whether it is quoted or not.
+     */
+    private static final Pattern FORMULA = Pattern.compile("(?<=^|;)(?=[=+\\-@\\t\\r])");
+
+    private static final Pattern NEEDS_QUOTES = Pattern.compile("[,;\"\\r\\n]");
 
     private final AuditService auditService;
     private final ObjectMapper objectMapper;
@@ -113,14 +122,19 @@ public class AuditController {
         writer.flush();
     }
 
+    /**
+     * Spreadsheets calculate cells that begin like a formula, also those of a file somebody else has
+     * filled: account, path and address are what a client has sent. A single quote in front makes them
+     * text, as <a href="https://owasp.org/www-community/attacks/CSV_Injection">OWASP</a> recommends.
+     */
     private static String escapeCsv(String value) {
         if (value == null) {
             return "";
         }
-        if (value.contains(",") || value.contains("\"") || value.contains("\n")) {
-            return "\"" + value.replace("\"", "\"\"") + "\"";
-        }
-        return value;
+        String text = FORMULA.matcher(value).replaceAll("'");
+        return !text.equals(value) || NEEDS_QUOTES.matcher(text).find()
+                ? "\"" + text.replace("\"", "\"\"") + "\""
+                : text;
     }
 
     private static AuditLogXO toXO(AuditLogEntity entity) {

@@ -120,6 +120,9 @@ in the upgrade guide.
   `com/ac%6de/lib` with the package `com/acme/lib`, but both firewalls and the blacklist took it
   for another one. This concerned proxies of all formats but Docker.
 - **The NVD API key is no longer readable** — the API returned it to administrators.
+- **The CSV export of the audit log contains no formulas** — paths, accounts and addresses come from
+  clients, and a spreadsheet calculates values that begin with `=`, `+`, `-`, `@`, a tab or a carriage
+  return. They get a single quote in front. The JSON export is literal.
 - **Details of the health check are for administrators** — with any login, `/actuator/health` named
   the directories of the blob stores on the server. The status itself stays public, for probes and
   load balancers.

@@ -359,6 +359,10 @@ of the last moment are lost.
 *System → Audit Log* and `GET /api/v1/audit` filter by `repository`, `user`, `action`, `path`
 (a part of it), `from` and `to`. All filters that are given apply together.
 
+`GET /api/v1/audit/export?format=csv|json` takes the same filters and returns up to 10,000 entries.
+In the CSV file, values that a spreadsheet would take for a formula have a single quote in front,
+for example `'@acme/ui`. The JSON file contains them as they are; use it for further processing.
+
 ### Background Tasks
 
 ```yaml
