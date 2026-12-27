@@ -3,10 +3,13 @@ package de.bsnsoft.megarepo.security.service;
 import de.bsnsoft.megarepo.core.security.UserStatus;
 import de.bsnsoft.megarepo.database.entity.UserEntity;
 import de.bsnsoft.megarepo.database.repository.UserJpaRepository;
+import de.bsnsoft.megarepo.database.repository.UserJpaRepository.AccountName;
 import de.bsnsoft.megarepo.database.repository.UserJpaRepository.DirectoryRole;
 import de.bsnsoft.megarepo.security.PublishedCredentials;
+import de.bsnsoft.megarepo.security.auth.AccountNames;
 import de.bsnsoft.megarepo.security.auth.ratelimit.LoginRateLimiter;
 import de.bsnsoft.megarepo.security.rbac.AccessChangedEvent;
+import de.bsnsoft.megarepo.security.rbac.Account;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
@@ -17,6 +20,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -151,6 +155,9 @@ public class UserService {
         if (newStatus == UserStatus.LOCKED || newStatus == UserStatus.DISABLED) {
             // For good, not only until the account is unlocked again.
             entity.invalidateTokens();
+            if (Account.isFromDirectory(entity.getSource())) {
+                endSessionsOfAccountsLike(entity);
+            }
         }
         entity.setStatus(newStatus.name());
         entity.setRoles(roles);
@@ -161,6 +168,21 @@ public class UserService {
         userJpaRepository.forgetDirectoryRolesNotHeld(userId);
         eventPublisher.publishEvent(new AccessChangedEvent());
         return saved;
+    }
+
+    /**
+     * An account from a directory may be one of several that the person has, and all of them are
+     * locked now, see {@code DirectoryAccounts}. This is for the time after it has been unlocked. If
+     * one of these accounts is somebody else's after all, they log in once more.
+     */
+    private void endSessionsOfAccountsLike(UserEntity locked) {
+        String name = AccountNames.comparable(locked.getUserId());
+        List<String> alike = userJpaRepository.findAllNames().stream()
+                .filter(account -> Account.isFromDirectory(account.getSource()))
+                .map(AccountName::getUserId)
+                .filter(other -> !other.equals(locked.getUserId()) && AccountNames.comparable(other).equals(name))
+                .toList();
+        userJpaRepository.findAllById(alike).forEach(UserEntity::invalidateTokens);
     }
 
     @Transactional
@@ -279,6 +301,21 @@ public class UserService {
     public Map<String, List<String>> rolesFromDirectory() {
         return userJpaRepository.findDirectoryRoles().stream().collect(Collectors.groupingBy(
                 DirectoryRole::getUserId, Collectors.mapping(DirectoryRole::getRoleId, Collectors.toList())));
+    }
+
+    /**
+     * For each account from a directory the others that probably belong to the same person: their
+     * names are the same for most directories. Whether they are for this one is only asked at a login.
+     */
+    public Map<String, List<String>> accountsOfTheSameName() {
+        Map<String, List<String>> alike = userJpaRepository.findAllNames().stream()
+                .filter(account -> Account.isFromDirectory(account.getSource()))
+                .map(AccountName::getUserId)
+                .collect(Collectors.groupingBy(AccountNames::comparable));
+        Map<String, List<String>> others = new HashMap<>();
+        alike.values().stream().filter(names -> names.size() > 1).forEach(names -> names.forEach(name ->
+                others.put(name, names.stream().filter(other -> !other.equals(name)).toList())));
+        return others;
     }
 
     public List<UserEntity> findAll() {

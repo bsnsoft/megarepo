@@ -1,18 +1,16 @@
 package de.bsnsoft.megarepo.security.ldap;
 
 import de.bsnsoft.megarepo.database.entity.UserEntity;
-import de.bsnsoft.megarepo.database.repository.PrivilegeJpaRepository;
-import de.bsnsoft.megarepo.database.repository.RepositoryJpaRepository;
-import de.bsnsoft.megarepo.database.repository.RepositoryPermissionSettingsJpaRepository;
-import de.bsnsoft.megarepo.database.repository.RoleJpaRepository;
 import de.bsnsoft.megarepo.database.repository.UserJpaRepository;
 import de.bsnsoft.megarepo.security.auth.DirectoryCheck;
 import de.bsnsoft.megarepo.security.auth.VerifiedPasswords;
 import de.bsnsoft.megarepo.security.auth.ratelimit.KnownLogins;
 import de.bsnsoft.megarepo.security.auth.ratelimit.LoginRateLimiter;
 import de.bsnsoft.megarepo.security.auth.ratelimit.TooManyLoginAttemptsException;
+import de.bsnsoft.megarepo.security.ldap.LdapAuthenticationService.Names;
+import de.bsnsoft.megarepo.security.rbac.AccessChangedEvent;
 import de.bsnsoft.megarepo.security.rbac.AccessData;
-import java.time.Duration;
+import de.bsnsoft.megarepo.security.rbac.AccessFixture;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -27,7 +25,10 @@ import org.springframework.security.core.Authentication;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.transaction.support.TransactionOperations;
 
+import javax.naming.NamingException;
+import java.time.Duration;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
@@ -56,7 +57,8 @@ class LdapAwareAuthenticationProviderTest {
 
     private final PasswordEncoder passwordEncoder = spy(new BCryptPasswordEncoder(4));
 
-    @Mock private UserJpaRepository users;
+    private final AccessFixture tables = new AccessFixture();
+    private final UserJpaRepository users = tables.userRepository;
     @Mock private LdapAuthenticationService directory;
     @Mock private JdbcTemplate database;
 
@@ -64,16 +66,14 @@ class LdapAwareAuthenticationProviderTest {
 
     @BeforeEach
     void setUp() {
+        AccessData accessData = tables.accessData();
         provider = new LdapAwareAuthenticationProvider(
-                users, passwordEncoder, directory, new DirectoryRoles(users, database, event -> {}),
+                users, passwordEncoder, directory,
+                new DirectoryAccounts(directory, accessData, users,
+                        new DirectoryRoles(users, database, event -> accessData.forget((AccessChangedEvent) event)), passwordEncoder,
+                        TransactionOperations.withoutTransaction()),
                 new LoginRateLimiter(mock(KnownLogins.class)),
-                new VerifiedPasswords(
-                        new AccessData(mock(RepositoryPermissionSettingsJpaRepository.class),
-                                mock(RoleJpaRepository.class), mock(PrivilegeJpaRepository.class), users,
-                                mock(RepositoryJpaRepository.class)),
-                        Duration.ofSeconds(60)));
-        lenient().when(users.save(any())).thenAnswer(call -> call.getArgument(0));
-        lenient().when(users.findById(any())).thenReturn(Optional.empty());
+                new VerifiedPasswords(accessData, Duration.ofSeconds(60)));
         lenient().when(directory.authenticate(any(), any())).thenReturn(Optional.empty());
     }
 
@@ -183,24 +183,21 @@ class LdapAwareAuthenticationProviderTest {
         verify(directory, times(1)).authenticate("jdoe", DIRECTORY_PASSWORD);
     }
 
-    /** A directory finds its entry in any spelling. Here each spelling is an account of its own. */
+    /** A build that logs in as "Max.Muster" must not cost a question to the directory for every file. */
     @Test
-    void aNameInAnotherSpellingIsCheckedOnceAsWellAndNotTakenForTheFirst() {
-        List<String> spellings = List.of("max.muster", "Max.Muster");
-        spellings.forEach(name -> directoryKnows(name, Set.of()));
-        when(users.save(any())).thenAnswer(call -> {
-            UserEntity created = call.getArgument(0);
-            when(users.findById(created.getUserId())).thenReturn(Optional.of(created));
-            return created;
-        });
+    void anotherSpellingOfTheNameIsRememberedAsWell() {
+        account("max.muster", "ldap", "ACTIVE", "nx-viewer");
+        for (String name : List.of("max.muster", "Max.Muster")) {
+            directoryKnows(name, "max.muster", Set.of());
+        }
 
         for (int i = 0; i < 20; i++) {
-            for (String name : spellings) {
-                assertThat(authenticate(name, DIRECTORY_PASSWORD).getName()).isEqualTo(name);
+            for (String name : List.of("max.muster", "Max.Muster")) {
+                assertThat(authenticate(name, DIRECTORY_PASSWORD).getName()).isEqualTo("max.muster");
             }
         }
 
-        for (String name : spellings) {
+        for (String name : List.of("max.muster", "Max.Muster")) {
             verify(directory, times(1)).authenticate(name, DIRECTORY_PASSWORD);
         }
     }
@@ -217,7 +214,7 @@ class LdapAwareAuthenticationProviderTest {
     void anAccountCreatedLocallyDuringTheDirectoryLookupIsNotTakenOver() {
         lenient().when(directory.authenticate("late", DIRECTORY_PASSWORD)).thenAnswer(call -> {
             account("late", "default", "ACTIVE", "nx-admin");
-            return Optional.of(new LdapUserInfo("late", "Late", "late@example.com", Set.of(), SERVER));
+            return Optional.of(entry("late", Set.of()));
         });
 
         assertThatThrownBy(() -> authenticate("late", DIRECTORY_PASSWORD)).isInstanceOf(BadCredentialsException.class);
@@ -229,18 +226,30 @@ class LdapAwareAuthenticationProviderTest {
     }
 
     private void directoryKnows(String user, Set<String> groups) {
-        lenient().when(directory.authenticate(user, DIRECTORY_PASSWORD))
-                .thenReturn(Optional.of(new LdapUserInfo(user, "Jane Doe", user + "@example.com", groups, SERVER)));
+        directoryKnows(user, user, groups);
+    }
+
+    private void directoryKnows(String typed, String user, Set<String> groups) {
+        lenient().when(directory.authenticate(typed, DIRECTORY_PASSWORD)).thenReturn(Optional.of(entry(user, groups)));
+        try {
+            lenient().when(directory.namesOf(entry(user, groups), Set.of(user)))
+                    .thenReturn(new Names(Set.of(user), Set.of()));
+        } catch (NamingException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    private static LdapUserInfo entry(String user, Set<String> groups) {
+        return new LdapUserInfo(
+                "uid=" + user + ",dc=example", List.of(user), "Jane Doe", user + "@example.com", groups, SERVER);
     }
 
     private UserEntity account(String userId, String source, String status, String role) {
-        UserEntity entity = new UserEntity();
-        entity.setUserId(userId);
+        UserEntity entity = tables.user(userId);
         entity.setSource(source);
         entity.setStatus(status);
         entity.setPasswordHash(passwordEncoder.encode(LOCAL_PASSWORD));
         entity.setRoles(new HashSet<>(Set.of(role)));
-        lenient().when(users.findById(userId)).thenReturn(Optional.of(entity));
         return entity;
     }
 

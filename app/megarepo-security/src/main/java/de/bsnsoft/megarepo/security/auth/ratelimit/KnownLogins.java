@@ -9,7 +9,6 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
-import java.util.Locale;
 
 /**
  * Remembers from which addresses an account has logged in, across restarts and for all
@@ -40,7 +39,7 @@ public class KnownLogins {
 
     /** @param userId the account as it is stored, not as it was typed */
     void remember(String userId, String address) {
-        Login login = login(userId, address);
+        var login = new Login(userId, address);
         if (known.asMap().putIfAbsent(login, true) != null) {
             return;
         }
@@ -55,8 +54,15 @@ public class KnownLogins {
         }
     }
 
+    /**
+     * Whether the account that this name stands for has logged in from there. "Admin" from a
+     * directory and the local account "admin" are two accounts, and what one of them has done says
+     * nothing about the other: it could guess the password of the other without being slowed down.
+     *
+     * @param account as it was typed
+     */
     boolean isKnown(String account, String address) {
-        Login login = login(account, address);
+        var login = new Login(account, address);
         if (known.getIfPresent(login) != null) {
             return true;
         }
@@ -65,9 +71,14 @@ public class KnownLogins {
         }
         boolean found;
         try {
-            found = Boolean.TRUE.equals(database.queryForObject(
-                    "SELECT EXISTS (SELECT 1 FROM known_logins WHERE lower(user_id) = ? AND address = ?)",
-                    Boolean.class, login.account(), address));
+            found = Boolean.TRUE.equals(database.queryForObject("""
+                    SELECT EXISTS (
+                        SELECT 1 FROM known_logins JOIN users USING (user_id)
+                        WHERE lower(user_id) = lower(?) AND address = ?
+                          AND (user_id = ?
+                               OR source = 'ldap' AND NOT EXISTS (
+                                   SELECT 1 FROM users WHERE user_id = ? AND source <> 'ldap')))""",
+                    Boolean.class, account, address, account, account));
         } catch (DataAccessException e) {
             log.warn("Could not look up from where '{}' has logged in: {}", account, e.getMessage());
             found = false;
@@ -82,9 +93,5 @@ public class KnownLogins {
         if (deleted > 0) {
             log.info("Forgot {} address(es) nobody has logged in from for {} days", deleted, DAYS_TO_KEEP);
         }
-    }
-
-    private static Login login(String account, String address) {
-        return new Login(account.toLowerCase(Locale.ROOT), address);
     }
 }

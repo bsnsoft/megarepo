@@ -5,6 +5,7 @@ import de.bsnsoft.megarepo.database.entity.UserEntity;
 import de.bsnsoft.megarepo.database.repository.UserJpaRepository;
 import de.bsnsoft.megarepo.security.auth.ratelimit.KnownLogins;
 import de.bsnsoft.megarepo.security.auth.ratelimit.LoginRateLimiter;
+import de.bsnsoft.megarepo.security.rbac.AccessFixture;
 import de.bsnsoft.megarepo.security.rbac.AccessChangedEvent;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -26,15 +27,20 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Collectors;
+import java.util.stream.StreamSupport;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -47,6 +53,7 @@ class UserServiceTest {
     private UserJpaRepository userJpaRepository;
 
     private final List<Object> events = new ArrayList<>();
+    private final AccessFixture tables = new AccessFixture();
 
     private PasswordEncoder passwordEncoder;
     private UserService userService;
@@ -102,6 +109,36 @@ class UserServiceTest {
         assertThrows(
                 IllegalArgumentException.class,
                 () -> userService.createUser("existing", "E", "X", "e@x.com", "pass", "ACTIVE", Set.of()));
+    }
+
+    /** The other accounts of the same person are locked with it. Unlocking must not bring their sessions back. */
+    @Test
+    void updateUser_lockingAnLdapAccountEndsTheTokensOfThoseWithTheSameName() {
+        for (String name : List.of("jdoe", "JDoe", "other")) {
+            tables.user(name).setSource("ldap");
+        }
+        tables.user(" jdoe");
+        Map<String, String> before = stamps();
+        lenient().when(tables.userRepository.findAllById(any())).thenAnswer(call -> StreamSupport
+                .stream(call.<Iterable<String>>getArgument(0).spliterator(), false)
+                .map(name -> tables.userRepository.findById(name).orElseThrow())
+                .toList());
+        var service = new UserService(tables.userRepository, passwordEncoder, events::add,
+                new LoginRateLimiter(mock(KnownLogins.class)));
+
+        service.updateUser("JDoe", "Jane", "Doe", "jane@example.com", "DISABLED", Set.of());
+
+        Map<String, String> after = stamps();
+        assertNotEquals(before.get("JDoe"), after.get("JDoe"));
+        assertNotEquals(before.get("jdoe"), after.get("jdoe"));
+        assertEquals(before.get("other"), after.get("other"));
+        assertEquals(before.get(" jdoe"), after.get(" jdoe"), "a local account");
+        assertEquals(Map.of("jdoe", List.of("JDoe"), "JDoe", List.of("jdoe")), service.accountsOfTheSameName());
+    }
+
+    private Map<String, String> stamps() {
+        return tables.userIds().stream().collect(Collectors.toMap(
+                name -> name, name -> tables.userRepository.findById(name).orElseThrow().getTokenStamp()));
     }
 
     @Test

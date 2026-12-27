@@ -93,6 +93,14 @@ in the upgrade guide.
   login (`megarepo.security.jwt.max-session`). See
   [docs/upgrade-guide.md](docs/upgrade-guide.md#tokens-end-with-their-account).
 - **A disabled LDAP account stays disabled** — its next login made it active again.
+- **A locked LDAP account cannot be used under another spelling of its name** — a directory finds
+  `jdoe` also as `JDoe` or with a space behind it, and each spelling became a new account with the roles
+  of the LDAP groups. All versions with LDAP are affected. The name now comes from the directory. If
+  somebody already has several accounts and one is locked, none can be used; the log names them at
+  the start. See the [upgrade guide](docs/upgrade-guide.md#ldap-accounts-have-one-name).
+- **Another spelling of a name is not good for more guesses** — the limit for wrong passwords counted
+  names with spaces or accents separately, so it could be avoided for LDAP accounts. And an address where
+  the LDAP account `Admin` had logged in was not limited for the local account `admin` either.
 - **Upstreams cannot lead MegaRepo to internal services** — the address of an upstream was
   checked when its repository was saved. A redirect, or another DNS answer later on, could
   reach services on the same machine and the metadata service of the cloud. Every connection
@@ -112,7 +120,8 @@ in the upgrade guide.
   stay; a login used to delete them. Roles from before the upgrade are kept if in doubt,
   and the log names them, see the
   [upgrade guide](docs/upgrade-guide.md#ldap-groups-also-take-roles-away). The directory is also
-  asked before a session is renewed, so an open one does not keep a role for up to 30 days.
+  asked before a session is renewed, so an open one does not keep a role for up to 30 days. A
+  directory that does not show its groups takes no roles away.
 - **Messages do not name members of a group** to somebody who may use the group but has no
   permission for the member: error texts, `X-MegaRepo-Incomplete` and the page of a download that
   the firewall has refused.

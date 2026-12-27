@@ -4,6 +4,7 @@ import com.google.common.cache.Cache;
 import com.google.common.cache.CacheBuilder;
 import com.google.common.net.InetAddresses;
 import de.bsnsoft.megarepo.core.network.IpNetwork;
+import de.bsnsoft.megarepo.security.auth.AccountNames;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -17,7 +18,6 @@ import java.security.GeneralSecurityException;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.util.HashSet;
-import java.util.Locale;
 import java.util.Set;
 import java.util.function.LongSupplier;
 
@@ -64,7 +64,11 @@ public class LoginRateLimiter {
     private static final String UNKNOWN_ADDRESS = "unknown";
     private static final int IPV6_NETWORK = 64;
 
-    /** @param address {@code null} for an account that is logged in and confirms its own password */
+    /**
+     * @param account the same for all spellings under which a directory may find an account.
+     *     Otherwise every space behind the name would be good for another ten guesses
+     * @param address {@code null} for an account that is logged in and confirms its own password
+     */
     private record Origin(String account, String address) {}
 
     /** Different values seen within one window. Guarded by its own monitor. */
@@ -129,14 +133,14 @@ public class LoginRateLimiter {
      */
     public Attempt attempt(String account, String password) {
         String address = normalized(clientAddress.get());
-        Origin origin = new Origin(account.toLowerCase(Locale.ROOT), address);
+        Origin origin = new Origin(AccountNames.comparable(account), address);
         long fingerprint = fingerprint(origin.account(), password);
 
         int limit = limitFor(origin);
         if (!admit(origin, fingerprint, limit)) {
             // Behind an address the account is known at, it is checked without being counted.
-            boolean known = knownLogins.isKnown(origin.account(), address);
-            report(origin, limit, known);
+            boolean known = knownLogins.isKnown(account, address);
+            report(account, origin, limit, known);
             if (!known) {
                 throw new TooManyLoginAttemptsException(secondsLeft(origin));
             }
@@ -165,10 +169,10 @@ public class LoginRateLimiter {
      * has taken over a session is at an address the account is known at, so that does not help here.
      */
     public Attempt confirmation(String account, String password) {
-        Origin origin = new Origin(account.toLowerCase(Locale.ROOT), null);
+        Origin origin = new Origin(AccountNames.comparable(account), null);
         long fingerprint = fingerprint(origin.account(), password);
         if (!admit(origin, fingerprint, LIMIT)) {
-            report(origin, LIMIT, false);
+            report(account, origin, LIMIT, false);
             throw new TooManyLoginAttemptsException(secondsLeft(origin));
         }
         return new Attempt() {
@@ -206,7 +210,7 @@ public class LoginRateLimiter {
     }
 
     /** Once per window. Somebody who guesses must not be able to fill the log. */
-    private void report(Origin origin, int limit, boolean known) {
+    private void report(String account, Origin origin, int limit, boolean known) {
         Window window = window(passwords, origin);
         synchronized (window) {
             if (window.reported) {
@@ -215,7 +219,7 @@ public class LoginRateLimiter {
             window.reported = true;
         }
         log.warn("{} different wrong passwords for '{}' from {} within {} minutes. {}",
-                limit, printable(origin.account()),
+                limit, printable(account),
                 origin.address() == null ? "somebody who is logged in with this account" : origin.address(),
                 WINDOW_MINUTES,
                 known ? "The account has logged in from there before, so further ones are still checked."

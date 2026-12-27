@@ -131,7 +131,8 @@ class AccessTokensTest {
     }
 
     private static DirectoryCheck checked(Duration ago) {
-        return new DirectoryCheck(SERVER, Instant.ofEpochSecond(Instant.now().minus(ago).getEpochSecond()));
+        return new DirectoryCheck(
+                SERVER, Instant.ofEpochSecond(Instant.now().minus(ago).getEpochSecond()), Set.of("jdoe"));
     }
 
     @Test
@@ -155,9 +156,10 @@ class AccessTokensTest {
     @DisplayName("a session ends if the directory does not know the account any more")
     void directoryHasNoSuchAccount() {
         Authentication caller = sessionOf("jdoe", Duration.ofMinutes(5), checked(Duration.ofMinutes(5)));
-        when(directory.ask("jdoe", SERVER)).thenReturn(new Answer.Gone());
+        when(directory.ask("jdoe", SERVER)).thenReturn(new Answer.Gone(), new Answer.Locked());
 
         assertThat(tokens.issueFor(caller)).isEmpty();
+        assertThat(tokens.issueFor(caller)).as("another account of theirs is locked").isEmpty();
     }
 
     @Test
@@ -180,6 +182,47 @@ class AccessTokensTest {
 
         assertThat(tokens.issueFor(sessionOf("jdoe", Duration.ofHours(23), null))).isPresent();
         assertThat(tokens.issueFor(sessionOf("jdoe", Duration.ofHours(25), null))).isEmpty();
+    }
+
+    @Test
+    @DisplayName("a session ends when another account of the same person is locked")
+    void anotherAccountIsLocked() {
+        UserEntity other = tables.user("jane", "nx-viewer");
+        other.setSource("ldap");
+        tables.user("jdoe", "nx-viewer").setSource("ldap");
+        String token = tokenOf("jdoe", new DirectoryCheck(SERVER, Instant.now(), Set.of("jane", "jdoe")));
+        assertThat(tokens.authenticate(token)).isPresent();
+
+        for (String status : List.of("LOCKED", "DISABLED")) {
+            other.setStatus(status);
+            accessData.forget(new AccessChangedEvent());
+            assertThat(tokens.authenticate(token)).as(status).isEmpty();
+        }
+        other.setSource("default");
+        accessData.forget(new AccessChangedEvent());
+        assertThat(tokens.authenticate(token)).as("a local account by now").isPresent();
+    }
+
+    @Test
+    @DisplayName("what the directory has said about names counts; without it a similar name is enough")
+    void similarNames() {
+        for (String name : List.of("muller", "müller")) {
+            tables.user(name, "nx-viewer").setSource("ldap");
+        }
+        String asked = tokenOf("müller", new DirectoryCheck(SERVER, Instant.now(), Set.of("müller")));
+        String fromBeforeTheUpdate = tokenOf("müller", null);
+        tables.userRepository.findById("muller").orElseThrow().setStatus("LOCKED");
+        accessData.forget(new AccessChangedEvent());
+
+        assertThat(tokens.authenticate(asked)).isPresent();
+        assertThat(tokens.authenticate(fromBeforeTheUpdate)).isEmpty();
+        tables.user("Muller", "nx-viewer");
+        assertThat(tokens.authenticate(tokenOf("Muller", null))).as("a local account").isPresent();
+    }
+
+    private String tokenOf(String userId, DirectoryCheck check) {
+        Instant now = Instant.now();
+        return provider.generateAccessToken(userId, Set.of(), stamp(userId), now, check, now.plusSeconds(3600));
     }
 
     @Test

@@ -39,6 +39,9 @@ class VerifiedPasswordsTest {
     private VerifiedPasswords passwords = passwords(INTERVAL);
     private UserEntity alice;
 
+    /** The accounts that the directory says belong to the same person. */
+    private Set<String> samePerson = Set.of("jdoe");
+
     /** Where the passwords of accounts from a directory are. */
     private String inDirectory = RIGHT;
 
@@ -70,7 +73,7 @@ class VerifiedPasswordsTest {
         if (!user.getStatus().equals("ACTIVE") || !password.equals(expected)) {
             throw new BadCredentialsException("Invalid credentials");
         }
-        return new Login(account, account.fromDirectory() ? new DirectoryCheck(UUID.randomUUID(), Instant.now()) : null);
+        return new Login(account, account.fromDirectory() ? new DirectoryCheck(UUID.randomUUID(), Instant.now(), samePerson) : null);
     }
 
     private Account login(String password) {
@@ -184,6 +187,49 @@ class VerifiedPasswordsTest {
             login(RIGHT);
             login(RIGHT);
         })).as("which is only about the directory").isEqualTo(1);
+    }
+
+    // ---- A directory finds an account under other spellings, too ----
+
+    private Account loginAs(String name) {
+        return passwords.findOrCheck(name, RIGHT, () -> check("jdoe", RIGHT)).account();
+    }
+
+    @Test
+    @DisplayName("each spelling of a name is remembered, for the account it leads to")
+    void otherSpellings() {
+        tables.user("jdoe", "nx-viewer").setSource("ldap");
+        assertThat(checksOf(() -> {
+            for (int i = 0; i < 10; i++) {
+                assertThat(loginAs("jdoe").userId()).isEqualTo("jdoe");
+                assertThat(loginAs("JDoe").userId()).isEqualTo("jdoe");
+            }
+        })).isEqualTo(2);
+
+        tables.user("JDoe", "nx-viewer").setPasswordHash("hash of another");
+        changedHere();
+        assertThatThrownBy(() -> passwords.findOrCheck("JDoe", RIGHT, () -> check("JDoe", RIGHT)))
+                .as("a local account of this name has been created").isInstanceOf(BadCredentialsException.class);
+    }
+
+    @Test
+    @DisplayName("what is remembered ends when another account of the same person is locked")
+    void anotherAccountIsLocked() {
+        UserEntity other = tables.user("jane", "nx-viewer");
+        other.setSource("ldap");
+        tables.user("jdoe", "nx-viewer").setSource("ldap");
+        samePerson = Set.of("jdoe", "jane");
+        loginAs("jdoe");
+
+        other.setStatus("LOCKED");
+        pass(Duration.ofSeconds(31));
+        assertThat(checksOf(() -> loginAs("jdoe"))).as("noticed after half a minute").isEqualTo(1);
+        other.setStatus("ACTIVE");
+        changedHere();
+        loginAs("jdoe");
+        other.setStatus("DISABLED");
+        changedHere();
+        assertThat(checksOf(() -> loginAs("jdoe"))).as("noticed at once").isEqualTo(1);
     }
 
     /** All of them wait until the first check runs, and that does not end before they do. */

@@ -3,6 +3,7 @@ package de.bsnsoft.megarepo.app.network;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import de.bsnsoft.megarepo.app.hosted.HostedRepositoryTestBase;
+import de.bsnsoft.megarepo.security.ldap.LdapAuthenticationService.Names;
 import de.bsnsoft.megarepo.security.ldap.LdapAuthenticationService.Standing;
 import de.bsnsoft.megarepo.security.ldap.LdapAuthenticationService;
 import de.bsnsoft.megarepo.security.ldap.LdapUserInfo;
@@ -29,6 +30,7 @@ import javax.naming.CommunicationException;
 import org.springframework.test.context.TestPropertySource;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.when;
 
@@ -46,6 +48,11 @@ class LdapRolesEndToEndTest extends HostedRepositoryTestBase {
     private JdbcTemplate jdbc;
 
     @BeforeEach
+    void nobodyHasSeveralAccounts() throws Exception {
+        when(directory.namesOf(any(), any())).thenReturn(new Names(Set.of(), Set.of()));
+    }
+
+    @BeforeEach
     void createRole() {
         if (get("/api/v1/security/roles").body().contains("ci-developer")) {
             return;
@@ -57,8 +64,16 @@ class LdapRolesEndToEndTest extends HostedRepositoryTestBase {
 
     /** @param groups {@code null} if groups are not mapped to roles */
     private void inDirectory(String user, Set<String> groups) {
-        when(directory.authenticate(user, PASSWORD)).thenReturn(Optional.of(
-                new LdapUserInfo(user, "Jane Doe", user + "@example.com", groups, SERVER)));
+        when(directory.authenticate(user, PASSWORD)).thenReturn(Optional.of(entry(user, groups)));
+    }
+
+    private static LdapUserInfo entry(String user, Set<String> groups) {
+        return new LdapUserInfo(
+                "uid=" + user + ",dc=example", List.of(user), "Jane Doe", user + "@example.com", groups, SERVER);
+    }
+
+    private static Standing standing(String user, Set<String> groups) {
+        return new Standing(entry(user, groups), groups, SERVER);
     }
 
     private String login(String user, Set<String> groups) {
@@ -139,7 +154,7 @@ class LdapRolesEndToEndTest extends HostedRepositoryTestBase {
     @DisplayName("renewing a session asks for the groups, and takes a role away that they no longer give")
     void renewedSession() throws Exception {
         String token = login("sessions", Set.of("nx-admin", "ci-developer"));
-        when(directory.lookUp("sessions", SERVER)).thenReturn(new Standing(true, Set.of("ci-developer"), SERVER));
+        when(directory.lookUp("sessions", SERVER)).thenReturn(standing("sessions", Set.of("ci-developer")));
 
         String renewed = renew(token);
 
@@ -152,8 +167,9 @@ class LdapRolesEndToEndTest extends HostedRepositoryTestBase {
         when(directory.lookUp("sessions", SERVER)).thenThrow(new CommunicationException("no route to host"));
         renewed = renew(renewed);
         assertThat(as("Bearer " + renewed, "/api/v1/repositories")).as("not reachable for a while").isEqualTo(200);
+        assertThat(rolesOf("sessions")).as("no answer takes nothing away").containsExactly("ci-developer");
 
-        doReturn(new Standing(false, Set.of(), SERVER)).when(directory).lookUp("sessions", SERVER);
+        doReturn(new Standing(null, Set.of(), SERVER)).when(directory).lookUp("sessions", SERVER);
         assertThat(renew(renewed)).as("not in the directory any more").isEqualTo("401");
         assertThat(rolesOf("sessions")).containsExactly("nx-viewer");
     }
@@ -163,11 +179,11 @@ class LdapRolesEndToEndTest extends HostedRepositoryTestBase {
     void renewedSessionWithRolesByHand() throws Exception {
         String token = login("by-hand", Set.of("nx-admin"));
         assign("by-hand", "nx-admin", "ci-developer");
-        when(directory.lookUp("by-hand", SERVER)).thenReturn(new Standing(true, Set.of(), SERVER));
+        when(directory.lookUp("by-hand", SERVER)).thenReturn(standing("by-hand", Set.of()));
         renew(token);
         assertThat(rolesOf("by-hand")).containsExactly("ci-developer", "nx-viewer");
 
-        when(directory.lookUp("by-hand", SERVER)).thenReturn(new Standing(true, null, SERVER));
+        when(directory.lookUp("by-hand", SERVER)).thenReturn(standing("by-hand", null));
         renew(token);
         assertThat(rolesOf("by-hand")).as("groups are not mapped").containsExactly("ci-developer", "nx-viewer");
     }

@@ -28,6 +28,9 @@ import java.util.Optional;
  * {@code megarepo.security.jwt.max-session} after the login. A stolen token could otherwise be
  * kept alive for ever.
  *
+ * <p>Somebody from an LDAP directory can have several accounts, from versions before 0.12.0. If one
+ * of them is locked, the tokens of the others end as well.
+ *
  * <p>The account of somebody from an LDAP directory says what was true at their last login. So the
  * directory is asked again before their token is exchanged, see {@link DirectorySessions}. If it
  * does not answer, the session goes on, but only until {@link #MAX_WITHOUT_DIRECTORY} after it last
@@ -62,6 +65,8 @@ public class AccessTokens {
     public Optional<Authentication> authenticate(String token) {
         return tokenProvider.readAccessToken(token).flatMap(read -> accessData.account(read.userId())
                 .filter(account -> Objects.equals(account.tokenStamp(), read.stamp()))
+                .filter(account -> !accessData.isLockedUnderAnotherName(
+                        account, read.directory() == null ? null : read.directory().accounts()))
                 .map(account -> authentication(account, read)));
     }
 
@@ -89,10 +94,11 @@ public class AccessTokens {
         // A token from before 0.12.0 does not say more than when its owner logged in.
         DirectoryCheck last = login.directory() != null
                 ? login.directory()
-                : new DirectoryCheck(null, login.loggedInAt());
+                : new DirectoryCheck(null, login.loggedInAt(), null);
         return switch (directory.ask(userId, last.server())) {
             case Answer.Confirmed(DirectoryCheck check) -> issue(userId, login.loggedInAt(), check, sessionEnd);
             case Answer.Gone() -> Optional.empty();
+            case Answer.Locked() -> Optional.empty();
             case Answer.Unknown() -> {
                 Instant end = last.at().plus(MAX_WITHOUT_DIRECTORY);
                 yield isOver(end)

@@ -774,6 +774,8 @@ are enough.
 - **Nobody can lock an account.** Other addresses are not affected. An address the account has
   logged in from during the last 90 days is not limited for this account at all, so somebody who
   guesses behind the same gateway does not stop your builds.
+- **Another spelling of the name is not another account.** `jdoe`, `JDoe` and `jdoe` with a space behind
+  it are counted together.
 - **Repeating the same wrong password counts once.** A forgotten job with an old password does no
   harm to others.
 - Right passwords never count, however many logins there are at the same time.
@@ -824,8 +826,52 @@ before a login, with the user name and password in the settings of the LDAP serv
 - **The account is only disabled in the directory** but still there with its groups: nobody can log
   in with it, but MegaRepo does not see that when it renews a session.
 
+- **The directory does not say which groups the account is in:** the roles stay as they are. If it
+  reports an error, a timeout or a limit for example, that is no answer, and nobody can log in until
+  it is solved. If it shows no groups at all, logins go on, and the log says so: the account in the
+  settings of the LDAP server may not be allowed to see them. If only some of the groups are hidden from
+  it, MegaRepo cannot tell that from having left them.
+
 A token that is not renewed is valid until it expires, for 12 hours unless configured otherwise. If
 somebody has to lose access at once, lock the account in MegaRepo.
+
+### Accounts From LDAP
+
+The first login of somebody from the directory creates an account. A directory finds its entries
+under many spellings: most ignore upper and lower case and spaces at the ends, Active Directory
+ignores accents as well. All of them lead to the same account. It has the name from the attribute in
+*User ID Attribute*, whatever was typed.
+
+- **Lock an account to keep somebody out, do not delete it.** An account with the status `LOCKED` or
+  `DISABLED` stays locked. **A deleted one comes back** with the next login as long as the
+  directory accepts the password. It has the roles of its groups then, those assigned by hand are gone.
+- **An entry with several names**, that is several values of the attribute, is one person. A new account
+  gets the name that is in the DN, or else the first in the order of the alphabet.
+- **A name should lead to one entry only.** If it leads to several, for example in different branches of the
+  directory, nobody gets into the account of that name with another spelling, and a lock counts for all
+  of them.
+- **If the directory changes the name of somebody**, that is a new account for MegaRepo. Lock the old
+  and the new one if the person has to stay out.
+- **The account in the settings of the LDAP server must be allowed to read the attribute with the user
+  name.** Otherwise existing accounts can log in, but no new ones are created.
+- **Local accounts are never used for LDAP.** If the name of somebody in the directory leads to a local
+  account, they cannot log in with their password from there. Delete the local account if it is meant to
+  be the same person.
+
+#### Several Accounts of One Person
+
+Versions before 0.12.0 created an account for each spelling, so `jdoe` and `JDoe` can both exist. They
+stay as they are, each with its roles, and whoever types one of the names uses that account. But they
+are one person: **if one of them is locked, none can be used**, and the sessions and tokens of the others
+end as well.
+
+The log names such accounts at every start, and `GET /api/v1/security/users` lists for each account
+the others in `sameNameAs`. Both go by the names alone. Accounts for different names of one entry are
+named in the log when one of them logs in.
+
+To clean up, give one account the roles it needs and **lock** or delete the others. Mind the
+difference: a locked one keeps the person out altogether, so delete those that are only superfluous,
+and delete the locked one last if you want to let somebody in again.
 
 ### Creating Users via API
 

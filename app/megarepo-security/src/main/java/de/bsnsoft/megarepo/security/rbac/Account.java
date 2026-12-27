@@ -14,11 +14,16 @@ import java.util.Set;
 public record Account(
         String userId, Set<String> roles, String tokenStamp, String passwordHash, boolean fromDirectory) {
 
-    private static final String SOURCE_LDAP = "ldap";
+    public static final String SOURCE_LDAP = "ldap";
 
     public static Account of(UserEntity user) {
         return new Account(user.getUserId(), Set.copyOf(user.getRoles()), user.getTokenStamp(),
-                user.getPasswordHash(), SOURCE_LDAP.equals(user.getSource()));
+                user.getPasswordHash(), isFromDirectory(user.getSource()));
+    }
+
+    /** @param source as in {@code users.source} */
+    public static boolean isFromDirectory(String source) {
+        return SOURCE_LDAP.equals(source);
     }
 
     /** Without the hash, which has no business in a log. */

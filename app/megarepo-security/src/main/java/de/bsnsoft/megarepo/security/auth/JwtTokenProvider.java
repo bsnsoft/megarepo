@@ -13,9 +13,11 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Date;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 @Component
 public class JwtTokenProvider {
@@ -25,6 +27,7 @@ public class JwtTokenProvider {
     private static final String LOGIN_TIME = "auth_time";
     private static final String DIRECTORY = "dir";
     private static final String DIRECTORY_TIME = "dir_time";
+    private static final String DIRECTORY_ACCOUNTS = "dir_accounts";
 
     /**
      * What a token says about an account. Whether that is still true is up to
@@ -71,7 +74,8 @@ public class JwtTokenProvider {
         var token = Jwts.builder();
         if (directory != null) {
             token.claim(DIRECTORY, directory.server() == null ? null : directory.server().toString())
-                    .claim(DIRECTORY_TIME, directory.at().getEpochSecond());
+                    .claim(DIRECTORY_TIME, directory.at().getEpochSecond())
+                    .claim(DIRECTORY_ACCOUNTS, directory.accounts());
         }
         return token.subject(userId)
                 .claim("roles", String.join(",", roles))
@@ -142,7 +146,13 @@ public class JwtTokenProvider {
             return null;
         }
         String server = claims.get(DIRECTORY, String.class);
-        return new DirectoryCheck(server == null ? null : UUID.fromString(server), Instant.ofEpochSecond(time));
+        List<?> accounts = claims.get(DIRECTORY_ACCOUNTS, List.class);
+        return new DirectoryCheck(
+                server == null ? null : UUID.fromString(server),
+                Instant.ofEpochSecond(time),
+                accounts == null
+                        ? null
+                        : accounts.stream().map(String::valueOf).collect(Collectors.toUnmodifiableSet()));
     }
 
     private Claims parseClaims(String token) {

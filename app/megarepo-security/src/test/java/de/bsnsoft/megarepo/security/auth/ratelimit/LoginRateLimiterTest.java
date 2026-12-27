@@ -39,7 +39,7 @@ class LoginRateLimiterTest {
 
             @Override
             boolean isKnown(String account, String address) {
-                return known.contains(account + "@" + address);
+                return known.contains(account.toLowerCase(Locale.ROOT) + "@" + address);
             }
         }, now::get);
     }
@@ -64,6 +64,20 @@ class LoginRateLimiterTest {
         for (int i = 0; i < times; i++) {
             assertThat(login(address, account, "guess " + i)).isFalse();
         }
+    }
+
+    @Test
+    @DisplayName("another spelling of the name is not good for more guesses")
+    void spellings() {
+        String[] spellings = {"jdoe", "JDoe", " jdoe", "jdoe ", "j\u00addoe", "jd\u00f6e"};
+        for (int i = 0; i < 10; i++) {
+            login(STRANGER, spellings[i % spellings.length], "guess " + i);
+        }
+
+        for (String spelling : spellings) {
+            assertThatThrownBy(() -> login(STRANGER, spelling, RIGHT)).isInstanceOf(TooManyLoginAttemptsException.class);
+        }
+        assertThat(checked).hasValue(10);
     }
 
     @Test
