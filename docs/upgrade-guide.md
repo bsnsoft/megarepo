@@ -112,6 +112,7 @@ undefined behavior. Always restore the backup first.
 | V6 | SSL/TLS certificate store | 0.2 |
 | V20 | Table for generated secrets (JWT signing secret) | 0.11.0 |
 | V21 | Retire the published password hashes of V2/V3: `anonymous` can no longer log in with a password; `admin` is unchanged on existing installations | 0.11.0 |
+| V24 | Lock for background tasks; task that deletes old audit log entries; index on `assets.blob_ref`; repair of user accounts with a status the login does not understand | 0.11.0 |
 
 All migrations are additive (new tables, new columns, data fixes). No migration
 drops tables or removes columns.
@@ -136,6 +137,37 @@ safely (e.g., upgrade directly from 0.1 to 0.2 without intermediate stops).
 ## Breaking Changes
 
 Breaking changes are listed here and flagged in the release notes.
+
+### Audit Log Entries Are Deleted After 180 Days
+
+*Since 0.11.0.* The audit log used to grow forever. A daily task now deletes entries that
+are older than 180 days, **including those written before the upgrade. They cannot be
+restored except from a backup.**
+
+The task runs for the first time 24 hours after the upgrade at the earliest. If you need the
+older entries, do one of these before then, ideally together with the upgrade:
+
+- Keep everything: set `MEGAREPO_AUDIT_RETENTION_DAYS=0` (`megarepo.audit.retention-days`)
+  and restart.
+- Keep more: set the number of days you need, for instance `730`.
+- Export what will be deleted, and let the task do its work:
+
+  ```bash
+  docker compose exec -T db psql -U megarepo -c "\copy (SELECT * FROM audit_log WHERE timestamp < now() - INTERVAL '180 days') TO STDOUT CSV HEADER" > audit-log.csv
+  ```
+
+If you use `docker-compose.prod.yml`, take over the line `MEGAREPO_AUDIT_RETENTION_DAYS`
+from the current version; without it, a value in `.env` does not reach the container.
+The disk space is reused by new entries, but PostgreSQL gives it back to the system only
+after `VACUUM FULL audit_log`, which locks the table while it runs.
+
+### Background Tasks Answer Before They Have Finished
+
+*Since 0.11.0.* `POST /api/v1/tasks/{id}/run` used to answer when the task had ended. It now
+starts the task and answers at once, still with `204`, or with `409` if the task is already
+running. A script that needs the result has to ask `GET /api/v1/tasks/{id}` until
+`currentState` is `WAITING` again, and then look at `lastRunResult`. `POST
+/api/v1/tasks/{id}/stop` really stops the task now; before, it only changed the state shown.
 
 ### Default Credentials Removed
 

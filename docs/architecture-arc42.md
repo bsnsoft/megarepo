@@ -511,12 +511,12 @@ Helm chart: `app/helm/megarepo/` with support for:
 - Domain exceptions in `megarepo-core`: `NotFoundException`, `ValidationException`, `ConflictException`, `AccessDeniedException`
 - `GlobalExceptionHandler` in megarepo-rest-api maps exceptions to HTTP status codes
 - `FormatResponse.ErrorResponse` for format-specific errors with status codes
-- Known gap: `AuditService.saveEntry()` silently swallows exceptions
+- Audit entries and `last_downloaded` are written by `WriteBehindQueue`: a failure never reaches the request, waits out a database outage and is logged if the database refuses the entry
 
 ### 9.3 Logging
 
 - SLF4J + Logback (Spring Boot default)
-- Audit log: separate `audit_log` table tracking downloads, uploads, deletes with user, IP, timestamp
+- Audit log: separate `audit_log` table tracking downloads, uploads, deletes with user, IP, timestamp; kept for `megarepo.audit.retention-days`
 - Activity broadcast: SSE stream for real-time UI updates
 
 ### 9.4 Monitoring
