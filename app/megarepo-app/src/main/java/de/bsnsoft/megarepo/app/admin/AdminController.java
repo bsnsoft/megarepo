@@ -2,6 +2,7 @@ package de.bsnsoft.megarepo.app.admin;
 
 import de.bsnsoft.megarepo.app.setup.RepositoryPresetLoader;
 import de.bsnsoft.megarepo.app.setup.RepositoryPresetLoader.PresetLoadResult;
+import de.bsnsoft.megarepo.core.security.SecretAttributes;
 import de.bsnsoft.megarepo.database.entity.RepositoryEntity;
 import de.bsnsoft.megarepo.database.repository.GroupMemberJpaRepository;
 import de.bsnsoft.megarepo.database.repository.RepositoryJpaRepository;
@@ -50,6 +51,11 @@ public class AdminController {
     /**
      * Export all repository configurations as YAML.
      * The output matches the preset import format so it can be re-imported.
+     *
+     * <p>Upstream credentials are left out on purpose. The file is meant to be kept, sent and
+     * checked in, and the import only creates repositories that do not exist yet, so it never
+     * overwrites credentials on the instance it came from. The export names the repositories
+     * whose credentials have to be entered again elsewhere.
      */
     @GetMapping(value = "/export-repos", produces = "text/yaml")
     public ResponseEntity<String> exportRepos() {
@@ -65,6 +71,14 @@ public class AdminController {
     @SuppressWarnings("unchecked")
     private String buildYaml(List<RepositoryEntity> repos) {
         var sb = new StringBuilder();
+        List<String> withCredentials = repos.stream()
+                .filter(repo -> SecretAttributes.containsSecret(repo.getAttributes()))
+                .map(RepositoryEntity::getName)
+                .toList();
+        if (!withCredentials.isEmpty()) {
+            sb.append("# Upstream credentials are not exported. After an import into another instance,\n");
+            sb.append("# enter them again for: ").append(String.join(", ", withCredentials)).append('\n');
+        }
         sb.append("repositories:\n");
 
         for (RepositoryEntity repo : repos) {
@@ -76,7 +90,8 @@ public class AdminController {
                 var attrs = repo.getAttributes();
                 var proxyConfig = (Map<String, Object>) attrs.get("proxy");
                 if (proxyConfig != null && proxyConfig.get("remoteUrl") != null) {
-                    sb.append("    remoteUrl: ").append(yamlEscape(proxyConfig.get("remoteUrl").toString())).append('\n');
+                    String remoteUrl = SecretAttributes.withoutUserInfo(proxyConfig.get("remoteUrl").toString());
+                    sb.append("    remoteUrl: ").append(yamlEscape(remoteUrl)).append('\n');
                 }
             }
 

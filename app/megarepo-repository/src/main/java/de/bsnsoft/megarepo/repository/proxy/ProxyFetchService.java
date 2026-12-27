@@ -6,6 +6,7 @@ import de.bsnsoft.megarepo.core.format.FormatResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.ContentResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.ErrorResponse;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
+import de.bsnsoft.megarepo.core.security.SecretAttributes;
 import de.bsnsoft.megarepo.core.storage.BlobRef;
 import de.bsnsoft.megarepo.core.storage.BlobStore;
 import de.bsnsoft.megarepo.database.entity.AssetEntity;
@@ -337,7 +338,9 @@ public class ProxyFetchService {
         Object proxyObj = repo.attributes().get("proxy");
         if (proxyObj instanceof Map<?, ?> proxyMap) {
             Object url = proxyMap.get("remoteUrl");
-            if (url instanceof String s) {
+            if (url instanceof String configured) {
+                // This URL ends up in logs, audit entries and error messages.
+                String s = SecretAttributes.withoutUserInfo(configured);
                 // Strip trailing slash for consistent concatenation
                 return s.endsWith("/") ? s.substring(0, s.length() - 1) : s;
             }

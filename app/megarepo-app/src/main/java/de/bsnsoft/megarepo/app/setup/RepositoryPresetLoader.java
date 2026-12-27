@@ -151,7 +151,7 @@ public class RepositoryPresetLoader {
         List<String> members = (List<String>) def.get("members");
 
         if (name == null || format == null || type == null) {
-            log.warn("Skipping invalid repo definition (missing name/format/type): {}", def);
+            log.warn("Skipping invalid repo definition (missing name/format/type): name={}", name);
             return;
         }
 

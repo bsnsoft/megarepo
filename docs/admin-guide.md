@@ -588,6 +588,45 @@ curl -X POST http://localhost:8080/api/v1/repositories \
   }'
 ```
 
+#### Upstream credentials
+
+If the upstream needs a login, add `username` and `password` to `attributes.proxy`
+(or fill in **Upstream Authentication** when you edit the repository in the web UI).
+The same two fields in `attributes.proxy.httpProxy` are for the HTTP proxy of a single
+repository.
+
+Passwords are **write-only**. No response contains them; `passwordSet: true` in their
+place says that one is stored. When you update a repository with
+`PUT /api/v1/repositories/{name}`:
+
+| You send | Result |
+|---|---|
+| `password` missing, empty or `********` | the stored password is kept |
+| a `password` | it replaces the stored one |
+| `username` missing | the stored user name is kept as well |
+| `username` empty (`""`) | user name and password are removed |
+
+Leaving out the whole `httpProxy` block removes that proxy together with its password.
+
+A stored password is only kept for the server it was entered for. If the scheme, host or
+port of `remoteUrl` changes, or a different `httpProxy` is set, the request is answered
+with 400 unless it contains the password again or removes the credentials.
+
+Do not put credentials into the URL (`https://user:password@host/`): MegaRepo does not
+use them for the login, and leaves them out of responses, logs and audit entries.
+
+#### Exporting and importing repositories
+
+**Export YAML** on the repository list (`GET /api/v1/admin/export-repos`, administrators
+only) writes name, format, type, upstream URL and group members of every repository. The
+file can be imported again with **Import** (`POST /api/v1/admin/import-repos`), which
+creates the repositories that do not exist yet and leaves existing ones alone.
+
+The export contains no credentials, because such a file is easily mailed or checked in. A
+comment at the top names the repositories that have some, so you know where to enter them
+again after an import into another instance. To move an installation including its
+credentials, use a [database backup](backup-restore.md).
+
 ### NuGet
 
 MegaRepo implements the **NuGet V3 protocol** (service index, flat container, registrations, search). The legacy V2/OData API is not provided — only the push endpoint uses the traditional `api/v2/package` path, as all NuGet clients do.

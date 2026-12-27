@@ -63,6 +63,19 @@ class BlobStoreControllerTest {
     }
 
     @Test
+    void listBlobStores_doesNotExposeTheS3SecretKey() throws Exception {
+        var store = createBlobStoreEntity("s3-store", "S3");
+        store.setConfig(Map.of("bucket", "artifacts", "accessKeyId", "AKIA1", "secretAccessKey", "s3cret"));
+        when(blobStoreJpaRepository.findAll()).thenReturn(List.of(store));
+
+        mockMvc.perform(get("/api/v1/blobstores"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].config.accessKeyId").value("AKIA1"))
+                .andExpect(jsonPath("$[0].config.secretAccessKey").doesNotExist())
+                .andExpect(jsonPath("$[0].config.secretAccessKeySet").value(true));
+    }
+
+    @Test
     void listBlobStores_empty() throws Exception {
         when(blobStoreJpaRepository.findAll()).thenReturn(List.of());
 

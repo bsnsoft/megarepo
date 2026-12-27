@@ -67,7 +67,6 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ResponseEntity<ErrorResponse> handleMethodArgumentNotValid(MethodArgumentNotValidException ex) {
-        log.warn("Method argument not valid: {}", ex.getMessage());
         Map<String, List<String>> fieldErrors = new LinkedHashMap<>();
         ex.getBindingResult().getFieldErrors().forEach(error -> fieldErrors
                 .computeIfAbsent(error.getField(), k -> new ArrayList<>())
@@ -76,6 +75,8 @@ public class GlobalExceptionHandler {
                 .map(e -> e.getKey() + ": " + String.join(", ", e.getValue()))
                 .reduce((a, b) -> a + "; " + b)
                 .orElse("Validation failed");
+        // Not ex.getMessage(): it quotes the rejected values, passwords included.
+        log.warn("Method argument not valid: {}", summary);
         return ResponseEntity.status(HttpStatus.BAD_REQUEST)
                 .body(new ErrorResponse(
                         HttpStatus.BAD_REQUEST.value(), "Bad Request", summary, Instant.now(), fieldErrors));

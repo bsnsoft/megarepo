@@ -93,6 +93,54 @@ class OutboundProxyAuthIntegrationTest {
     }
 
     @Test
+    void perRepositoryProxy_authenticatesWithItsCredentials() throws Exception {
+        RemoteHttpClient client = clientWith(OutboundProxyProperties.disabled());
+
+        RemoteHttpClient.RemoteResponse response = client.fetchViaProxy(
+                "http://upstream.invalid/org/example/artifact-1.0.jar",
+                Map.of(),
+                new RemoteHttpClient.HttpProxyConfig("127.0.0.1", proxy.port(), USERNAME, PASSWORD));
+
+        assertEquals(200, response.statusCode());
+        assertEquals(1, proxy.authorizedRequests.get());
+    }
+
+    /**
+     * The upstream is whatever the repository points at. If it could ask for the
+     * credentials of the HTTP proxy in between, a repository pointed at a foreign server
+     * would hand them over.
+     */
+    @Test
+    void perRepositoryProxyCredentials_areNotGivenToAnUpstreamThatAsksForThem() throws Exception {
+        List<String> authorizationHeaders = new CopyOnWriteArrayList<>();
+        // Plays the proxy and, behind it, an upstream that answers with a Basic challenge.
+        HttpServer challenging = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        challenging.createContext("/", exchange -> {
+            String authorization = exchange.getRequestHeaders().getFirst("Authorization");
+            if (authorization != null) {
+                authorizationHeaders.add(authorization);
+            }
+            exchange.getResponseHeaders().add("WWW-Authenticate", "Basic realm=\"upstream\"");
+            exchange.sendResponseHeaders(401, -1);
+            exchange.close();
+        });
+        challenging.start();
+        try {
+            clientWith(OutboundProxyProperties.disabled()).fetchViaProxy(
+                    "http://upstream.invalid/artifact",
+                    Map.of(),
+                    new RemoteHttpClient.HttpProxyConfig(
+                            "127.0.0.1", challenging.getAddress().getPort(), USERNAME, PASSWORD));
+        } catch (IOException expected) {
+            // The JDK client reports an unanswered challenge as an exception.
+        } finally {
+            challenging.stop(0);
+        }
+
+        assertEquals(List.of(), authorizationHeaders);
+    }
+
+    @Test
     void fetchWithoutCredentials_surfaces407ToCaller() throws Exception {
         var props = new OutboundProxyProperties(
                 true, "127.0.0.1", proxy.port(), null, null, List.of());

@@ -39,10 +39,22 @@ spring:
       # Jackson 2 (com.fasterxml) and its ObjectMapper bean (spring-boot-jackson2), so
       # REST responses keep being written by that mapper, exactly as before Boot 4.
       preferred-json-mapper: jackson2
+  mvc:
+    formcontent:
+      filter:
+        # Off: the filter parses the body of a PUT, PATCH or DELETE labelled
+        # application/x-www-form-urlencoded, which is the label curl --data-binary
+        # puts on every file. The upload was drained before the format handler read
+        # it and stored empty. No endpoint takes a form on these methods; POST forms
+        # are read by the servlet container and do not depend on the filter.
+        enabled: false
   servlet:
     multipart:
       max-file-size: 1GB
       max-request-size: 1GB
+      # Parse a multipart body only when a handler asks for its parts. Otherwise a
+      # handler that stores the request body as it is finds it already consumed.
+      resolve-lazily: true
 
 server:
   port: 8080
