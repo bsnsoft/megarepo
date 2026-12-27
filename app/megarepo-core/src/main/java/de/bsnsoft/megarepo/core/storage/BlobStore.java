@@ -30,10 +30,6 @@ public interface BlobStore {
         return write(BlobContent.of(data), headers.getOrDefault("Content-Type", "application/octet-stream")).ref();
     }
 
-    default BlobRef store(InputStream data, long size, Map<String, String> headers) {
-        return store(data, headers);
-    }
-
     Optional<Blob> get(BlobRef ref);
 
     boolean exists(BlobRef ref);

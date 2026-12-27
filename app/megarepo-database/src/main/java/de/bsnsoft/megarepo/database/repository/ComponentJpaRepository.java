@@ -1,6 +1,5 @@
 package de.bsnsoft.megarepo.database.repository;
 
-import de.bsnsoft.megarepo.core.exception.MegaRepoException;
 import de.bsnsoft.megarepo.database.entity.ComponentEntity;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -20,55 +19,6 @@ public interface ComponentJpaRepository extends JpaRepository<ComponentEntity, U
 
     Optional<ComponentEntity> findByRepositoryIdAndNamespaceAndNameAndVersion(
             UUID repositoryId, String namespace, String name, String version);
-
-    /**
-     * The component with these coordinates, created if there is none yet. Safe to
-     * call from any number of requests at once: they all get the same row.
-     *
-     * <p>Use this instead of a lookup followed by {@code save}. The files of a new
-     * version are typically requested together — POM and JAR, the wheels of a
-     * release — and with lookup-then-save every one of those requests misses the
-     * lookup and inserts.
-     *
-     * <p>The retry covers a component that is deleted (cleanup, management API)
-     * between the insert that gave way to it and the read that follows.
-     */
-    default ComponentEntity findOrCreate(
-            UUID repositoryId, String format, String namespace, String name, String version) {
-        for (int attempt = 0; attempt < 3; attempt++) {
-            Optional<ComponentEntity> existing =
-                    findByRepositoryIdAndNamespaceAndNameAndVersion(repositoryId, namespace, name, version);
-            if (existing.isPresent()) {
-                return existing.get();
-            }
-            insertIfAbsent(repositoryId, format, namespace, name, version);
-        }
-        return findByRepositoryIdAndNamespaceAndNameAndVersion(repositoryId, namespace, name, version)
-                .orElseThrow(() -> new MegaRepoException(
-                        "Component %s:%s:%s was deleted repeatedly while it was being created"
-                                .formatted(namespace, name, version)));
-    }
-
-    /**
-     * Inserts the component unless its coordinates are taken, and reports whether
-     * it did. A concurrent insert of the same coordinates is waited for, not
-     * reported as an error. Callers want {@link #findOrCreate}.
-     *
-     * @return 1 if the row was inserted, 0 if the coordinates already existed
-     */
-    @Transactional
-    @Modifying
-    @Query(nativeQuery = true, value = """
-            INSERT INTO components (repository_id, format, namespace, name, version)
-            VALUES (:repositoryId, :format, CAST(:namespace AS varchar), :name, :version)
-            ON CONFLICT DO NOTHING
-            """)
-    int insertIfAbsent(
-            @Param("repositoryId") UUID repositoryId,
-            @Param("format") String format,
-            @Param("namespace") String namespace,
-            @Param("name") String name,
-            @Param("version") String version);
 
     Page<ComponentEntity> findByRepositoryId(UUID repositoryId, Pageable pageable);
 

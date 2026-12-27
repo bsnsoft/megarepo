@@ -13,6 +13,7 @@ import de.bsnsoft.megarepo.repository.firewall.UploadBlockedException;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.dao.CannotAcquireLockException;
 
@@ -192,6 +193,36 @@ class AssetStoreTest extends AssetDatabaseTest {
         assertThat(assets.count()).isEqualTo(1);
         assertThat(marked()).hasSize((int) created - 1);
         assertConsistent();
+    }
+
+    /** The wheels of a release are requested together. PostgreSQL calls two rows without a namespace different. */
+    @ParameterizedTest(name = "namespace {0}")
+    @NullSource
+    @ValueSource(strings = "com.example")
+    @DisplayName("files of a new version that arrive together get one component, with and without a namespace")
+    void sameNewComponentAtOnce(String namespace) {
+        int uploads = 20;
+        try (var threads = Executors.newFixedThreadPool(uploads)) {
+            for (int round = 0; round < 10; round++) {
+                var coordinates = new ComponentCoordinates(namespace, "numpy", "1.0." + round, Map.of());
+                var start = new CountDownLatch(uploads);
+                List<CompletableFuture<?>> clients = new ArrayList<>();
+                for (int i = 0; i < uploads; i++) {
+                    String path = "file-" + round + "-" + i;
+                    clients.add(CompletableFuture.runAsync(() -> store.record(upload(path, out -> {
+                        start.countDown();
+                        awaitQuietly(start);
+                    }).component(coordinates)), threads));
+                }
+                clients.forEach(CompletableFuture::join);
+            }
+        }
+
+        assertThat(jdbc.queryForList(
+                        "SELECT count(*) FROM assets JOIN components c ON c.id = component_id GROUP BY c.id",
+                        Integer.class))
+                .hasSize(10).containsOnly(uploads);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM components", Integer.class)).isEqualTo(10);
     }
 
     @Test
