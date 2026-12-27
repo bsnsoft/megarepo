@@ -1,6 +1,7 @@
 package de.bsnsoft.megarepo.database.repository;
 
 import de.bsnsoft.megarepo.database.entity.AssetEntity;
+import org.springframework.data.domain.Limit;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -52,6 +53,31 @@ public interface AssetJpaRepository extends JpaRepository<AssetEntity, UUID> {
     @Query("SELECT COALESCE(SUM(a.size), 0) FROM AssetEntity a WHERE a.repositoryId IN "
             + "(SELECT r.id FROM RepositoryEntity r WHERE r.blobStoreName = :blobStoreName)")
     long sumSizeByBlobStoreName(@Param("blobStoreName") String blobStoreName);
+
+    /** The first assets of a repository in path order; continue with {@link #findNextByPath}. */
+    List<AssetEntity> findByRepositoryIdOrderByPath(UUID repositoryId, Limit limit);
+
+    /**
+     * The assets that follow {@code path}. Unlike numbered pages, this visits every asset
+     * even if some of those already seen are deleted on the way.
+     */
+    @Query("SELECT a FROM AssetEntity a WHERE a.repositoryId = :repositoryId AND a.path > :path ORDER BY a.path")
+    List<AssetEntity> findNextByPath(
+            @Param("repositoryId") UUID repositoryId, @Param("path") String path, Limit limit);
+
+    /** Whether any asset, in whatever repository, still uses this blob. */
+    boolean existsByBlobRef(String blobRef);
+
+    /**
+     * Deletes an asset if it still has the content the caller has seen. If somebody has
+     * uploaded a new version in the meantime, it is left alone.
+     *
+     * @return 1 if the asset was deleted, 0 if not
+     */
+    @Modifying
+    @Transactional
+    @Query("DELETE FROM AssetEntity a WHERE a.id = :id AND a.blobRef IS NOT DISTINCT FROM :blobRef")
+    int deleteIfUnchanged(@Param("id") UUID id, @Param("blobRef") String blobRef);
 
     /**
      * Notes that assets were downloaded, at most once a day for each of them.
