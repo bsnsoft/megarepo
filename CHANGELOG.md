@@ -1,6 +1,225 @@
 # Changelog
 
-## Unreleased
+## 0.11.0 (2026-12-27)
+
+Before upgrading, read [Breaking Changes](docs/upgrade-guide.md#breaking-changes) in the upgrade guide.
+
+### Security
+- **Upstream passwords stay with the upstream** — when the PyPI or NuGet metadata of an
+  upstream linked to another server, that server received the login of the proxy repository.
+  It is now sent only to the server in the remote URL, also when the upstream redirects,
+  whatever Java version MegaRepo runs on. See the
+  [upgrade guide](docs/upgrade-guide.md#upstream-logins-stay-with-the-upstream) if your
+  upstream uses more than one address.
+- **New installations ask hosted repositories before proxies** — in the default groups the
+  proxy came first, so a package published to a public registry under the name of an
+  internal one was delivered instead of it (dependency confusion). The groups of a new
+  installation and the presets have the hosted repositories first now. **Existing groups
+  are not changed**: every start logs a warning for each group with a proxy before a hosted
+  repository, the web UI points it out while you edit the members and can reorder them, and
+  the [upgrade guide](docs/upgrade-guide.md#hosted-repositories-first-in-groups) explains
+  how to switch and what changes for packages that exist on both sides.
+- **An uploaded page cannot take over a session** — artifacts are served from the same
+  origin as the web UI. A script in an uploaded HTML file could therefore read the
+  session token of whoever opened the file, including an administrator. Everything
+  under `/repository/` and `/v2/` is now sandboxed in the browser. Hosted HTML
+  documentation still works, scripts included, but no longer shares cookies or storage
+  with the web UI.
+- **No more default credentials** — new installations no longer start with
+  `admin` / `admin123`. `admin` gets the password from
+  `megarepo.security.default-admin-password` (`MEGAREPO_ADMIN_PASSWORD` in
+  `docker-compose.prod.yml`), which earlier versions accepted and ignored, or a
+  random one in `<data-directory>/admin.password`. The JWT signing secret no longer
+  falls back to a value printed in the source, with which anyone could sign an
+  administrator token; without a setting, or with one of the documented placeholders,
+  a random secret is generated and kept in the database. The account `anonymous`,
+  which had the same password, can no longer log in. **Upgrading locks nobody out:**
+  a password you have chosen is never touched, and `admin123` keeps working where it
+  is still in use, with a warning on every start and a web UI that insists on a new
+  one. Installations without a JWT secret of their own have to log in again once. See
+  [docs/upgrade-guide.md](docs/upgrade-guide.md#default-credentials-removed).
+- **Changing a password means changing it** — an account with the status
+  `CHANGE_PASSWORD` cannot use the web UI before it has a new password; until now the
+  status was only displayed. The API and Basic Auth stay open for it. The server
+  refuses the current password and `admin123` as a new password.
+- **Upstream passwords are no longer readable** — `GET /api/v1/repositories` returned
+  the passwords of proxy upstreams and per-repository HTTP proxies in plain text to
+  every signed-in account. They are write-only now, like the password of the outbound
+  proxy: responses contain `passwordSet: true` instead. On update, a missing or empty
+  `password` keeps the stored one and an empty `username` removes the credentials (see
+  *Upstream credentials* in the admin guide). The edit page of the web UI works the
+  same way. **If other people have accounts on your instance, change the upstream
+  passwords after the update**, they may have been read.
+- **A stored upstream password stays with its server** — every signed-in account can
+  update a repository, and could have pointed it at a server of its own to receive the
+  password. If the scheme, host or port of the upstream URL changes, or another HTTP
+  proxy is set, the password has to be entered again; otherwise the update is answered
+  with 400. The password of a per-repository HTTP proxy is now sent to that proxy only,
+  no longer to an upstream that asks for a login.
+- **Credentials kept out of other places** — `GET /api/v1/blobstores` no longer returns
+  the S3 `secretAccessKey`; credentials written into an upstream URL are left out of
+  responses, the YAML export, audit entries and logs; and a rejected request no longer
+  writes the rejected value, which could be a password, to the log. The YAML export never
+  contained the credential fields; it now names the repositories that need them again
+  after an import.
+- **LDAP: an empty password is never accepted** — a login with an empty password
+  (possible over HTTP Basic and the Docker token endpoint) was passed on to the
+  directory as a bind. Directories such as Active Directory answer a bind with a DN
+  and no password with success, so every LDAP user could be impersonated. MegaRepo
+  now rejects an empty password before it contacts a server.
+- **LDAP: a directory entry can no longer take over a local account** — when the
+  local password did not match, MegaRepo asked the directory as well. An LDAP entry
+  named `admin` could sign in as the local administrator, keep its roles and turn
+  the account into an LDAP account, which also locked the local password out. Local
+  accounts are now checked against their local password only; LDAP is used for
+  accounts that came from LDAP and for names MegaRepo does not know yet. Existing
+  LDAP accounts keep working. If you created a local account for someone who was
+  meant to sign in through LDAP, delete it; the next LDAP login creates it again.
+  Check **Security → Users** for accounts with source `ldap` that should be local:
+  they were converted by the old behaviour, and the update does not change them
+  back.
+- **Anonymous access only reads** — while it was on, which is the default, requests
+  without credentials could also upload, overwrite and delete artifacts in every
+  format, Docker included; while it was off, `/repository/**` still served downloads.
+  Uploading and deleting now always need an account, and downloads do when anonymous
+  access is off. The same goes for the ways around it: tokens issued to a guest by
+  `/v2/token` are good for pulling only and end when anonymous access is switched off,
+  the account `anonymous` cannot log in, and `POST /api/v1/security/auth/regenerate-token`
+  no longer hands a valid token to callers without credentials. Accounts are not
+  affected. Builds that publish without credentials need an account now, and it is worth
+  checking the audit log for earlier changes by `anonymous`:
+  [upgrade guide](docs/upgrade-guide.md#anonymous-access-only-reads).
+- **Docker clients log in with anonymous access on** — `/v2/` answered 200 to a client
+  without credentials, so `docker login` accepted any password and `docker push` never
+  sent one. It now answers 401 with the token endpoint. Pulling without `docker login`
+  still works.
+- **Fix for CVE-2026-114938 ("Java2Shell")** — the Docker image runs on Temurin
+  21.0.13.1, which fixes the flaw together with the other CVEs of the OpenJDK
+  advisory of 2026-11-17 (CVE-2026-114939 to CVE-2026-114947). The flaw is a heap
+  overflow in the JIT-compiled `java.util.Base64` decoder on x86-64 CPUs with
+  AVX-512 VBMI (Intel Ice Lake and newer, AMD Zen 4 and newer); MegaRepo decodes
+  untrusted Base64 before authentication (HTTP Basic). ARM64 hosts are not
+  affected. The interim image from 2026-11-18 started the JVM with
+  `-XX:-UseBASE64Intrinsics` instead; that flag is gone again. If you run the jar
+  outside the image on an older JDK, add the flag until your JDK has the fix
+  (OpenJDK 21.0.13.1 / 17.0.21.1 / 25.0.5.1 or newer).
+- **Dependency update (December 2026)** — pgjdbc 42.7.15 (security release,
+  CVE-2026-134841 to CVE-2026-134848, among them SQL injection through JDBC
+  escapes), Spring Boot 4.2.0 (Spring Framework 7.1.0, Spring Security 7.2.0,
+  Hibernate 7.4.15, Jackson 2.21.8, Logback 1.6.6), Flyway 12.11.0, springdoc
+  3.2.1, AWS SDK 2.59.9, Gradle 9.9.2. Web UI: react-router 7.18.7, Vitest 5.1.2.
+  The rebuilt image also carries current Alpine packages (OpenSSL, BusyBox,
+  GnuTLS, expat). The sample projects under `test-projects/` use current
+  versions of their dependencies (Guava, commons-lang3, requests, Flask).
+- **Dependency and platform update for open advisories (November 2026)** —
+  Spring Boot 3.5.16 → 4.1.2 (Spring Framework 7.0.10, Spring Security 7.1.2,
+  Tomcat 11.0.27, Hibernate 7.4, Flyway 12.4, Testcontainers 2.0.5, springdoc 3.2.0),
+  which closes the critical Spring MVC advisories CVE-2026-47884 and CVE-2026-47890
+  that have no fix on the 6.2 line. Jackson 2.21.7, Netty 4.2.19, HttpClient 5.6.5 /
+  HttpCore 5.4.4, Log4j API 2.25.5, Guava 33.8.0 and pgjdbc 42.7.14 come with it.
+  The Web UI moves to React 19, react-router 7.18, Vite 8, Vitest 5 and
+  TypeScript 7, clearing the open react-router, Vite, Vitest/tinypool, undici,
+  postcss, nanoid and browserslist advisories. Gradle 9.9.1. JSON on the REST API
+  is still written by Jackson 2 with the same settings as before
+  (`spring.http.converters.preferred-json-mapper: jackson2`); moving to Jackson 3
+  is a separate step.
+Three authorization gaps of the same class, all present since the first public
+release (the NVD firewall API since 0.10.0-beta). They share one cause: MegaRepo
+expresses authorization only as filter-chain matchers, and the chain ends with
+`/api/v1/**` merely `authenticated()` — so a controller without its own matcher
+was silently open to **every** signed-in account, including the read-only
+`nx-viewer` role that is also the LDAP default when no group mapping applies.
+Operators who ran an affected version should assume any account could reach these
+endpoints and rotate accordingly.
+
+- **Privilege escalation through user administration** — `POST` and
+  `PUT /api/v1/security/users` accepted a free-form `roles` list from any
+  signed-in account, so a read-only user could grant themselves `nx-admin` and
+  defeat every other role check in the product. Role administration, anonymous
+  access, LDAP, SSL and system settings were writable the same way, and
+  `PUT /api/v1/security/users/{id}/change-password` was open to every account.
+  User, role and system administration now require `nx-admin`, and `UserService`
+  refuses a role change from a non-administrator as a second line of defence.
+  (osTicket #155155)
+- **NVD firewall administration was open to every signed-in account** —
+  `/api/v1/security/nvd-firewall` returned the configured NVD API key in
+  cleartext, let the firewall be switched off with a `PUT`, and let the whitelist
+  be written. Now `nx-admin`. Rotate the API key if an affected version was
+  reachable by non-administrators. (osTicket #155155)
+- **The build now refuses an endpoint nobody decided about** — every HTTP
+  endpoint is enumerated out of Spring's handler mapping and checked against an
+  inventory that records, per endpoint, who may call it and why. An endpoint that
+  is merely swept up by the blanket `/api/v1/**` rule counts as undecided and has
+  to say so in as many words. A new controller therefore costs one deliberate
+  line — or the build fails, naming the class. This is what closes the class of
+  bug the three findings above belong to. (osTicket #155155)
+- **Operational administration and artifact deletion required no privilege** —
+  running a scheduled task (which includes cleanup, and therefore deletes
+  artifacts), reading blob stores (whose `GET` returned the S3
+  `secretAccessKey`), editing cleanup policies and routing rules, invalidating
+  caches, editing the blacklist, reading audit and activity logs, and `DELETE` on
+  repositories, components and assets are all `nx-admin` now. Creating and
+  updating repositories, uploading, searching, metrics and the remaining read
+  endpoints were deliberately left as they were, because documented provisioning
+  scripts and CI identities use them without administrator rights. (osTicket
+  #155155)
+
+### Added
+- **Repository firewall, phase 1: identity, sources and audit mode** — components
+  are identified by package URL (purl) instead of a CPE product name guessed from
+  the artifact name, with a version scheme per ecosystem (Maven, npm, PyPI, NuGet,
+  Docker, raw) so "1.0.0-beta" and "1.0.0" are ordered the way the ecosystem
+  orders them. Advisories come from NVD, OSV and GHSA. A new **AUDIT mode**
+  records what enforcement *would* do without blocking anything, and a comparison
+  report shows CPE-based against purl-based matching on the existing data, so an
+  operator can see the difference before switching. All enforcement sits behind a
+  global master switch that is off by default. (osTicket #155155)
+- **Repository firewall, phase 2: quarantine, rules, exemptions and upload
+  enforcement** — a blocked component now enters a quarantine state machine and is
+  released automatically once it stops matching (rather than staying blocked until
+  someone notices). Five rule types were added on top of the vulnerability check:
+  minimum age, unknown component, license, typosquatting and namespace confusion.
+  Exemptions carry a scope and an expiry and have a request flow, so an override
+  is a dated decision instead of a permanent hole. Uploads are evaluated, not just
+  downloads, and the firewall has its own UI. (osTicket #155155)
+- **Repository copy button copies the full URL** — the copy action on the
+  repositories list now puts the absolute URL (scheme + host +
+  `/repository/<name>`) on the clipboard instead of just the path. (osTicket
+  #558135)
+- **Delete components and assets from the UI** — the component detail page has
+  delete buttons (with confirmation) for the whole component and for individual
+  assets. The management API (`DELETE /api/v1/components/{id}`,
+  `DELETE /api/v1/assets/{id}`) now removes the backing blob(s) from storage as
+  well as the database rows, and component deletion cascades to its assets
+  (previously these leaked blobs / orphaned assets). (osTicket #558135)
+- **Password-gated NuGet API key reveal (Account → NuGet API Key)** — the key is
+  now hidden behind a password prompt (Sonatype-style); revealing it re-verifies
+  the password server-side (`POST /api/v1/security/users/me/verify-password`).
+  The key is a bearer token (sent as `X-NuGet-ApiKey` or `Authorization: Bearer`)
+  — now stated plainly in the UI and admin guide. (osTicket #558135)
+- **Legacy NuGet V2 (OData) read support for hosted repositories** — `$metadata`,
+  `FindPackagesById()`, `Packages(Id='…',Version='…')` and `Search()` are served
+  as OData/Atom XML so older clients (V2 sources, legacy nuget.exe) can list,
+  inspect and download packages. Content is shared with V3 (the Atom entries link
+  to the V3 flat-container download); push is unchanged. Hosted-only; the full
+  OData query grammar (`$filter`/`$orderby`/…) and V2 proxying are out of scope.
+  (osTicket #558135)
+- **NuGet API key in the UI (Account → API Key)** — the personal access token
+  that doubles as the `dotnet nuget push --api-key` value (and the npm/Maven
+  bearer token) is now surfaced on the Account page: view (masked, with
+  show/copy) and **Reset** to regenerate it
+  (`POST /api/v1/security/auth/regenerate-token`). Note: tokens are stateless
+  JWTs, so a reset does not retroactively invalidate the old key before it
+  expires — a persistent, individually revocable personal-access-token model is
+  planned. (osTicket #117649)
+- **Outbound proxy configurable in the UI (System → HTTP)** — the global forward
+  proxy (`enabled/host/port/username/password/non-proxy-hosts`) can now be set at
+  runtime in the web UI and takes effect immediately without a restart. The
+  deployment-side `megarepo.outbound-proxy.*` (Helm/env) configuration remains
+  the fallback and is used until the UI is configured. The proxy password is
+  write-only (never returned to the browser; blank on save keeps the stored
+  value). New table `outbound_proxy_settings` (migration `V10`). (osTicket
+  #117649)
 
 ### Changed
 - **The write policy of hosted repositories is applied** — `ALLOW`, `ALLOW_ONCE` and
@@ -22,6 +241,13 @@
   enforcement, expect uploads to be blocked that were accepted until now.** Nothing
   changes while the firewall is off, which is the default. A refused upload no longer
   removes the artifact it would have replaced, and npm prints the reason.
+- **MegaRepo refuses to start on a database of a newer version** and says how to go on.
+  An older image used to start after a failed upgrade and work with tables it does not
+  know. This protects from 0.11.0 on; earlier versions only log a warning.
+- **A fixed version instead of `latest`** — `docker-compose.prod.yml` runs the version in
+  `MEGAREPO_VERSION` (`.env`), the Helm chart the release it belongs to. With `latest`,
+  any pull or rescheduled pod could install a new version and migrate the database
+  without a backup.
 
 ### Fixed
 - **npm packages from hosted repositories bring their dependencies** — the package
@@ -48,8 +274,6 @@
 - **Tasks run in the background** — `POST /api/v1/tasks/{id}/run` answers at once instead of
   when the task has ended, and with `409` if it is running already. The tasks page follows a
   running task and shows why the last run failed.
-
-### Fixed
 - **Docker: deleting one image could damage others** — tags of the same image, and images
   that share a layer, use the same file. Deleting one of them deleted the file for all, so
   after `latest` was deleted, `1.4.2` could not be pulled either. A file is now deleted with
@@ -223,254 +447,6 @@
   to be created by hand. That still works if the value is empty.
 - **Documented API calls** — the examples for creating Maven repositories, users and
   roles in the admin and the migration guide were rejected with 400.
-
-### Changed
-- **MegaRepo refuses to start on a database of a newer version** and says how to go on.
-  An older image used to start after a failed upgrade and work with tables it does not
-  know. This protects from 0.11.0 on; earlier versions only log a warning.
-- **A fixed version instead of `latest`** — `docker-compose.prod.yml` runs the version in
-  `MEGAREPO_VERSION` (`.env`), the Helm chart the release it belongs to. With `latest`,
-  any pull or rescheduled pod could install a new version and migrate the database
-  without a backup.
-
-### Removed
-- **Settings without effect** — remove them from your configuration if you have set them:
-  `megarepo.blob-stores.default-path` (`MEGAREPO_BLOB_STORES_DEFAULT_PATH`), which only the
-  health check read; `megarepo.security.jwt.refresh-token-expiry` (`auth.refreshTokenExpiry`
-  in the Helm chart), because MegaRepo issues no refresh tokens; and
-  `megarepo.firewall.quarantine.retention`, because decided quarantine entries are kept.
-
-### Security
-- **Upstream passwords stay with the upstream** — when the PyPI or NuGet metadata of an
-  upstream linked to another server, that server received the login of the proxy repository.
-  It is now sent only to the server in the remote URL, also when the upstream redirects,
-  whatever Java version MegaRepo runs on. See the
-  [upgrade guide](docs/upgrade-guide.md#upstream-logins-stay-with-the-upstream) if your
-  upstream uses more than one address.
-- **New installations ask hosted repositories before proxies** — in the default groups the
-  proxy came first, so a package published to a public registry under the name of an
-  internal one was delivered instead of it (dependency confusion). The groups of a new
-  installation and the presets have the hosted repositories first now. **Existing groups
-  are not changed**: every start logs a warning for each group with a proxy before a hosted
-  repository, the web UI points it out while you edit the members and can reorder them, and
-  the [upgrade guide](docs/upgrade-guide.md#hosted-repositories-first-in-groups) explains
-  how to switch and what changes for packages that exist on both sides.
-- **An uploaded page cannot take over a session** — artifacts are served from the same
-  origin as the web UI. A script in an uploaded HTML file could therefore read the
-  session token of whoever opened the file, including an administrator. Everything
-  under `/repository/` and `/v2/` is now sandboxed in the browser. Hosted HTML
-  documentation still works, scripts included, but no longer shares cookies or storage
-  with the web UI.
-- **No more default credentials** — new installations no longer start with
-  `admin` / `admin123`. `admin` gets the password from
-  `megarepo.security.default-admin-password` (`MEGAREPO_ADMIN_PASSWORD` in
-  `docker-compose.prod.yml`), which earlier versions accepted and ignored, or a
-  random one in `<data-directory>/admin.password`. The JWT signing secret no longer
-  falls back to a value printed in the source, with which anyone could sign an
-  administrator token; without a setting, or with one of the documented placeholders,
-  a random secret is generated and kept in the database. The account `anonymous`,
-  which had the same password, can no longer log in. **Upgrading locks nobody out:**
-  a password you have chosen is never touched, and `admin123` keeps working where it
-  is still in use, with a warning on every start and a web UI that insists on a new
-  one. Installations without a JWT secret of their own have to log in again once. See
-  [docs/upgrade-guide.md](docs/upgrade-guide.md#default-credentials-removed).
-- **Changing a password means changing it** — an account with the status
-  `CHANGE_PASSWORD` cannot use the web UI before it has a new password; until now the
-  status was only displayed. The API and Basic Auth stay open for it. The server
-  refuses the current password and `admin123` as a new password.
-- **Upstream passwords are no longer readable** — `GET /api/v1/repositories` returned
-  the passwords of proxy upstreams and per-repository HTTP proxies in plain text to
-  every signed-in account. They are write-only now, like the password of the outbound
-  proxy: responses contain `passwordSet: true` instead. On update, a missing or empty
-  `password` keeps the stored one and an empty `username` removes the credentials (see
-  *Upstream credentials* in the admin guide). The edit page of the web UI works the
-  same way. **If other people have accounts on your instance, change the upstream
-  passwords after the update**, they may have been read.
-- **A stored upstream password stays with its server** — every signed-in account can
-  update a repository, and could have pointed it at a server of its own to receive the
-  password. If the scheme, host or port of the upstream URL changes, or another HTTP
-  proxy is set, the password has to be entered again; otherwise the update is answered
-  with 400. The password of a per-repository HTTP proxy is now sent to that proxy only,
-  no longer to an upstream that asks for a login.
-- **Credentials kept out of other places** — `GET /api/v1/blobstores` no longer returns
-  the S3 `secretAccessKey`; credentials written into an upstream URL are left out of
-  responses, the YAML export, audit entries and logs; and a rejected request no longer
-  writes the rejected value, which could be a password, to the log. The YAML export never
-  contained the credential fields; it now names the repositories that need them again
-  after an import.
-- **LDAP: an empty password is never accepted** — a login with an empty password
-  (possible over HTTP Basic and the Docker token endpoint) was passed on to the
-  directory as a bind. Directories such as Active Directory answer a bind with a DN
-  and no password with success, so every LDAP user could be impersonated. MegaRepo
-  now rejects an empty password before it contacts a server.
-- **LDAP: a directory entry can no longer take over a local account** — when the
-  local password did not match, MegaRepo asked the directory as well. An LDAP entry
-  named `admin` could sign in as the local administrator, keep its roles and turn
-  the account into an LDAP account, which also locked the local password out. Local
-  accounts are now checked against their local password only; LDAP is used for
-  accounts that came from LDAP and for names MegaRepo does not know yet. Existing
-  LDAP accounts keep working. If you created a local account for someone who was
-  meant to sign in through LDAP, delete it; the next LDAP login creates it again.
-  Check **Security → Users** for accounts with source `ldap` that should be local:
-  they were converted by the old behaviour, and the update does not change them
-  back.
-- **Anonymous access only reads** — while it was on, which is the default, requests
-  without credentials could also upload, overwrite and delete artifacts in every
-  format, Docker included; while it was off, `/repository/**` still served downloads.
-  Uploading and deleting now always need an account, and downloads do when anonymous
-  access is off. The same goes for the ways around it: tokens issued to a guest by
-  `/v2/token` are good for pulling only and end when anonymous access is switched off,
-  the account `anonymous` cannot log in, and `POST /api/v1/security/auth/regenerate-token`
-  no longer hands a valid token to callers without credentials. Accounts are not
-  affected. Builds that publish without credentials need an account now, and it is worth
-  checking the audit log for earlier changes by `anonymous`:
-  [upgrade guide](docs/upgrade-guide.md#anonymous-access-only-reads).
-- **Docker clients log in with anonymous access on** — `/v2/` answered 200 to a client
-  without credentials, so `docker login` accepted any password and `docker push` never
-  sent one. It now answers 401 with the token endpoint. Pulling without `docker login`
-  still works.
-- **Fix for CVE-2026-114938 ("Java2Shell")** — the Docker image runs on Temurin
-  21.0.13.1, which fixes the flaw together with the other CVEs of the OpenJDK
-  advisory of 2026-11-17 (CVE-2026-114939 to CVE-2026-114947). The flaw is a heap
-  overflow in the JIT-compiled `java.util.Base64` decoder on x86-64 CPUs with
-  AVX-512 VBMI (Intel Ice Lake and newer, AMD Zen 4 and newer); MegaRepo decodes
-  untrusted Base64 before authentication (HTTP Basic). ARM64 hosts are not
-  affected. The interim image from 2026-11-18 started the JVM with
-  `-XX:-UseBASE64Intrinsics` instead; that flag is gone again. If you run the jar
-  outside the image on an older JDK, add the flag until your JDK has the fix
-  (OpenJDK 21.0.13.1 / 17.0.21.1 / 25.0.5.1 or newer).
-- **Dependency update (December 2026)** — pgjdbc 42.7.15 (security release,
-  CVE-2026-134841 to CVE-2026-134848, among them SQL injection through JDBC
-  escapes), Spring Boot 4.2.0 (Spring Framework 7.1.0, Spring Security 7.2.0,
-  Hibernate 7.4.15, Jackson 2.21.8, Logback 1.6.6), Flyway 12.11.0, springdoc
-  3.2.1, AWS SDK 2.59.9, Gradle 9.9.2. Web UI: react-router 7.18.7, Vitest 5.1.2.
-  The rebuilt image also carries current Alpine packages (OpenSSL, BusyBox,
-  GnuTLS, expat). The sample projects under `test-projects/` use current
-  versions of their dependencies (Guava, commons-lang3, requests, Flask).
-- **Dependency and platform update for open advisories (November 2026)** —
-  Spring Boot 3.5.16 → 4.1.2 (Spring Framework 7.0.10, Spring Security 7.1.2,
-  Tomcat 11.0.27, Hibernate 7.4, Flyway 12.4, Testcontainers 2.0.5, springdoc 3.2.0),
-  which closes the critical Spring MVC advisories CVE-2026-47884 and CVE-2026-47890
-  that have no fix on the 6.2 line. Jackson 2.21.7, Netty 4.2.19, HttpClient 5.6.5 /
-  HttpCore 5.4.4, Log4j API 2.25.5, Guava 33.8.0 and pgjdbc 42.7.14 come with it.
-  The Web UI moves to React 19, react-router 7.18, Vite 8, Vitest 5 and
-  TypeScript 7, clearing the open react-router, Vite, Vitest/tinypool, undici,
-  postcss, nanoid and browserslist advisories. Gradle 9.9.1. JSON on the REST API
-  is still written by Jackson 2 with the same settings as before
-  (`spring.http.converters.preferred-json-mapper: jackson2`); moving to Jackson 3
-  is a separate step.
-
-### Features
-- **Repository firewall, phase 1: identity, sources and audit mode** — components
-  are identified by package URL (purl) instead of a CPE product name guessed from
-  the artifact name, with a version scheme per ecosystem (Maven, npm, PyPI, NuGet,
-  Docker, raw) so "1.0.0-beta" and "1.0.0" are ordered the way the ecosystem
-  orders them. Advisories come from NVD, OSV and GHSA. A new **AUDIT mode**
-  records what enforcement *would* do without blocking anything, and a comparison
-  report shows CPE-based against purl-based matching on the existing data, so an
-  operator can see the difference before switching. All enforcement sits behind a
-  global master switch that is off by default. (osTicket #155155)
-- **Repository firewall, phase 2: quarantine, rules, exemptions and upload
-  enforcement** — a blocked component now enters a quarantine state machine and is
-  released automatically once it stops matching (rather than staying blocked until
-  someone notices). Five rule types were added on top of the vulnerability check:
-  minimum age, unknown component, license, typosquatting and namespace confusion.
-  Exemptions carry a scope and an expiry and have a request flow, so an override
-  is a dated decision instead of a permanent hole. Uploads are evaluated, not just
-  downloads, and the firewall has its own UI. (osTicket #155155)
-- **Repository copy button copies the full URL** — the copy action on the
-  repositories list now puts the absolute URL (scheme + host +
-  `/repository/<name>`) on the clipboard instead of just the path. (osTicket
-  #558135)
-- **Delete components and assets from the UI** — the component detail page has
-  delete buttons (with confirmation) for the whole component and for individual
-  assets. The management API (`DELETE /api/v1/components/{id}`,
-  `DELETE /api/v1/assets/{id}`) now removes the backing blob(s) from storage as
-  well as the database rows, and component deletion cascades to its assets
-  (previously these leaked blobs / orphaned assets). (osTicket #558135)
-- **Password-gated NuGet API key reveal (Account → NuGet API Key)** — the key is
-  now hidden behind a password prompt (Sonatype-style); revealing it re-verifies
-  the password server-side (`POST /api/v1/security/users/me/verify-password`).
-  The key is a bearer token (sent as `X-NuGet-ApiKey` or `Authorization: Bearer`)
-  — now stated plainly in the UI and admin guide. (osTicket #558135)
-- **Legacy NuGet V2 (OData) read support for hosted repositories** — `$metadata`,
-  `FindPackagesById()`, `Packages(Id='…',Version='…')` and `Search()` are served
-  as OData/Atom XML so older clients (V2 sources, legacy nuget.exe) can list,
-  inspect and download packages. Content is shared with V3 (the Atom entries link
-  to the V3 flat-container download); push is unchanged. Hosted-only; the full
-  OData query grammar (`$filter`/`$orderby`/…) and V2 proxying are out of scope.
-  (osTicket #558135)
-- **NuGet API key in the UI (Account → API Key)** — the personal access token
-  that doubles as the `dotnet nuget push --api-key` value (and the npm/Maven
-  bearer token) is now surfaced on the Account page: view (masked, with
-  show/copy) and **Reset** to regenerate it
-  (`POST /api/v1/security/auth/regenerate-token`). Note: tokens are stateless
-  JWTs, so a reset does not retroactively invalidate the old key before it
-  expires — a persistent, individually revocable personal-access-token model is
-  planned. (osTicket #117649)
-- **Outbound proxy configurable in the UI (System → HTTP)** — the global forward
-  proxy (`enabled/host/port/username/password/non-proxy-hosts`) can now be set at
-  runtime in the web UI and takes effect immediately without a restart. The
-  deployment-side `megarepo.outbound-proxy.*` (Helm/env) configuration remains
-  the fallback and is used until the UI is configured. The proxy password is
-  write-only (never returned to the browser; blank on save keeps the stored
-  value). New table `outbound_proxy_settings` (migration `V10`). (osTicket
-  #117649)
-
-### Security
-Three authorization gaps of the same class, all present since the first public
-release (the NVD firewall API since 0.10.0-beta). They share one cause: MegaRepo
-expresses authorization only as filter-chain matchers, and the chain ends with
-`/api/v1/**` merely `authenticated()` — so a controller without its own matcher
-was silently open to **every** signed-in account, including the read-only
-`nx-viewer` role that is also the LDAP default when no group mapping applies.
-Operators who ran an affected version should assume any account could reach these
-endpoints and rotate accordingly.
-
-- **Privilege escalation through user administration** — `POST` and
-  `PUT /api/v1/security/users` accepted a free-form `roles` list from any
-  signed-in account, so a read-only user could grant themselves `nx-admin` and
-  defeat every other role check in the product. Role administration, anonymous
-  access, LDAP, SSL and system settings were writable the same way, and
-  `PUT /api/v1/security/users/{id}/change-password` was open to every account.
-  User, role and system administration now require `nx-admin`, and `UserService`
-  refuses a role change from a non-administrator as a second line of defence.
-  (osTicket #155155)
-- **NVD firewall administration was open to every signed-in account** —
-  `/api/v1/security/nvd-firewall` returned the configured NVD API key in
-  cleartext, let the firewall be switched off with a `PUT`, and let the whitelist
-  be written. Now `nx-admin`. Rotate the API key if an affected version was
-  reachable by non-administrators. (osTicket #155155)
-- **The build now refuses an endpoint nobody decided about** — every HTTP
-  endpoint is enumerated out of Spring's handler mapping and checked against an
-  inventory that records, per endpoint, who may call it and why. An endpoint that
-  is merely swept up by the blanket `/api/v1/**` rule counts as undecided and has
-  to say so in as many words. A new controller therefore costs one deliberate
-  line — or the build fails, naming the class. This is what closes the class of
-  bug the three findings above belong to. (osTicket #155155)
-- **Operational administration and artifact deletion required no privilege** —
-  running a scheduled task (which includes cleanup, and therefore deletes
-  artifacts), reading blob stores (whose `GET` returned the S3
-  `secretAccessKey`), editing cleanup policies and routing rules, invalidating
-  caches, editing the blacklist, reading audit and activity logs, and `DELETE` on
-  repositories, components and assets are all `nx-admin` now. Creating and
-  updating repositories, uploading, searching, metrics and the remaining read
-  endpoints were deliberately left as they were, because documented provisioning
-  scripts and CI identities use them without administrator rights. (osTicket
-  #155155)
-
-### UI
-- **Screens and controls follow the server's rules** — the operational screens
-  that became administrator-only (tasks, blob stores, cleanup policies, routing
-  rules, audit log) are no longer offered to accounts that cannot use them, and
-  the delete controls for repositories, components and assets are hidden the same
-  way. The repository screens themselves stay open, because creating and updating
-  a repository is deliberately still open on the server. The blob store picker on
-  the create screen falls back to a name field for non-administrators instead of
-  a select that silently lists nothing. This is presentation only — the server
-  enforces every one of these rules for itself. (osTicket #155155)
-
-### Fixed
 - **Scheduled tasks seeded at installation never ran** — the seeded tasks
   (including the NVD firewall sync and the cleanup tasks) were written without a
   `next_run`, and the scheduler only considers tasks that have one. They were
@@ -530,6 +506,24 @@ endpoints and rotate accordingly.
   endpoint is `/api/v1/security/auth/login` and the response field is `token`,
   so anyone following the guides — a migrator most of all — got a 404 on their
   first step.
+
+### UI
+- **Screens and controls follow the server's rules** — the operational screens
+  that became administrator-only (tasks, blob stores, cleanup policies, routing
+  rules, audit log) are no longer offered to accounts that cannot use them, and
+  the delete controls for repositories, components and assets are hidden the same
+  way. The repository screens themselves stay open, because creating and updating
+  a repository is deliberately still open on the server. The blob store picker on
+  the create screen falls back to a name field for non-administrators instead of
+  a select that silently lists nothing. This is presentation only — the server
+  enforces every one of these rules for itself. (osTicket #155155)
+
+### Removed
+- **Settings without effect** — remove them from your configuration if you have set them:
+  `megarepo.blob-stores.default-path` (`MEGAREPO_BLOB_STORES_DEFAULT_PATH`), which only the
+  health check read; `megarepo.security.jwt.refresh-token-expiry` (`auth.refreshTokenExpiry`
+  in the Helm chart), because MegaRepo issues no refresh tokens; and
+  `megarepo.firewall.quarantine.retention`, because decided quarantine entries are kept.
 
 ## 0.8 (2026-03-29)
 
