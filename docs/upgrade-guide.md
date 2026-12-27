@@ -185,6 +185,9 @@ happened to the account, and could be renewed for ever. Now:
   `megarepo.security.jwt.max-session`.
 - An LDAP account with the status `DISABLED` stays locked out. Its next login used to make it
   active again.
+- **Sessions of LDAP accounts are renewed only if the directory still knows the account**, and with the
+  roles its groups give then. If the directory does not answer, that ends 24 hours after its last
+  answer. See [Roles From LDAP Groups](admin-guide.md#roles-from-ldap-groups).
 
 Tokens issued before the upgrade keep working until they expire.
 

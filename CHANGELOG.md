@@ -66,7 +66,8 @@
   kept its old roles, `nx-admin` included. Roles assigned by hand are now told apart and
   stay; a login used to delete them. Roles from before the upgrade are kept if in doubt,
   and the log names them, see the
-  [upgrade guide](docs/upgrade-guide.md#ldap-groups-also-take-roles-away).
+  [upgrade guide](docs/upgrade-guide.md#ldap-groups-also-take-roles-away). The directory is also
+  asked before a session is renewed, so an open one does not keep a role for up to 30 days.
 - **The NVD API key is no longer readable** — the API returned it to administrators.
 
 ### Fixed

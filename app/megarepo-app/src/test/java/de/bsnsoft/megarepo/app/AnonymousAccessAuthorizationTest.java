@@ -41,6 +41,7 @@ import de.bsnsoft.megarepo.security.auth.JwtAuthenticationFilter;
 import de.bsnsoft.megarepo.security.auth.JwtTokenProvider;
 import de.bsnsoft.megarepo.security.auth.ratelimit.LoginRateLimitFilter;
 import de.bsnsoft.megarepo.security.auth.ratelimit.LoginRateLimiter;
+import de.bsnsoft.megarepo.security.ldap.DirectorySessions;
 import de.bsnsoft.megarepo.security.rbac.AccessData;
 import de.bsnsoft.megarepo.security.rbac.Account;
 import de.bsnsoft.megarepo.security.rbac.RepositoryAuthorization;
@@ -524,7 +525,7 @@ class AnonymousAccessAuthorizationTest {
 
         @Bean
         AccessTokens accessTokens(JwtTokenProvider tokenProvider, AccessData accessData) {
-            return new AccessTokens(tokenProvider, accessData, Duration.ofDays(30));
+            return new AccessTokens(tokenProvider, accessData, mock(DirectorySessions.class), Duration.ofDays(30));
         }
 
         /**

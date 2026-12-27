@@ -15,6 +15,7 @@ import java.time.Instant;
 import java.util.Date;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 
 @Component
 public class JwtTokenProvider {
@@ -22,6 +23,8 @@ public class JwtTokenProvider {
     private static final String GUEST_TYPE = "guest";
     private static final String STAMP = "stamp";
     private static final String LOGIN_TIME = "auth_time";
+    private static final String DIRECTORY = "dir";
+    private static final String DIRECTORY_TIME = "dir_time";
 
     /**
      * What a token says about an account. Whether that is still true is up to
@@ -29,8 +32,10 @@ public class JwtTokenProvider {
      *
      * @param stamp see {@code UserEntity.getTokenStamp}; {@code null} for an account without one
      * @param loggedInAt when its owner last presented a password
+     * @param directory when the directory of the account last said that it exists; {@code null}
+     *     for an account of MegaRepo, and in tokens from before 0.12.0
      */
-    record AccessToken(String userId, String stamp, Instant loggedInAt) {}
+    record AccessToken(String userId, String stamp, Instant loggedInAt, DirectoryCheck directory) {}
 
     private final SecretKey signingKey;
     private final Duration accessTokenExpiry;
@@ -51,14 +56,24 @@ public class JwtTokenProvider {
      * A token for an account. The roles in it are for the web UI, which decides by them what to
      * show; the server never reads them back.
      *
+     * @param directory see {@link AccessToken}
      * @param validUntil the latest expiry, if that is before the configured lifetime ends
      */
     String generateAccessToken(
-            String userId, Set<String> roles, String stamp, Instant loggedInAt, Instant validUntil) {
+            String userId,
+            Set<String> roles,
+            String stamp,
+            Instant loggedInAt,
+            DirectoryCheck directory,
+            Instant validUntil) {
         Instant now = Instant.now();
         Instant expiry = now.plus(accessTokenExpiry);
-        return Jwts.builder()
-                .subject(userId)
+        var token = Jwts.builder();
+        if (directory != null) {
+            token.claim(DIRECTORY, directory.server() == null ? null : directory.server().toString())
+                    .claim(DIRECTORY_TIME, directory.at().getEpochSecond());
+        }
+        return token.subject(userId)
                 .claim("roles", String.join(",", roles))
                 .claim("type", "access")
                 .claim(STAMP, stamp)
@@ -117,7 +132,17 @@ public class JwtTokenProvider {
         Long loginTime = claims.get(LOGIN_TIME, Long.class);
         Instant loggedInAt =
                 loginTime != null ? Instant.ofEpochSecond(loginTime) : claims.getIssuedAt().toInstant();
-        return Optional.of(new AccessToken(claims.getSubject(), claims.get(STAMP, String.class), loggedInAt));
+        return Optional.of(new AccessToken(
+                claims.getSubject(), claims.get(STAMP, String.class), loggedInAt, directoryCheck(claims)));
+    }
+
+    private static DirectoryCheck directoryCheck(Claims claims) {
+        Long time = claims.get(DIRECTORY_TIME, Long.class);
+        if (time == null) {
+            return null;
+        }
+        String server = claims.get(DIRECTORY, String.class);
+        return new DirectoryCheck(server == null ? null : UUID.fromString(server), Instant.ofEpochSecond(time));
     }
 
     private Claims parseClaims(String token) {

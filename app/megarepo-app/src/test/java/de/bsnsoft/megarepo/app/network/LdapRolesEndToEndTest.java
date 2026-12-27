@@ -1,7 +1,9 @@
 package de.bsnsoft.megarepo.app.network;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import de.bsnsoft.megarepo.app.hosted.HostedRepositoryTestBase;
+import de.bsnsoft.megarepo.security.ldap.LdapAuthenticationService.Standing;
 import de.bsnsoft.megarepo.security.ldap.LdapAuthenticationService;
 import de.bsnsoft.megarepo.security.ldap.LdapUserInfo;
 import org.junit.jupiter.api.BeforeEach;
@@ -23,9 +25,11 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
+import javax.naming.CommunicationException;
 import org.springframework.test.context.TestPropertySource;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.when;
 
 /** Logins of directory accounts against a real database, with roles from their groups and by hand. */
@@ -117,6 +121,55 @@ class LdapRolesEndToEndTest extends HostedRepositoryTestBase {
 
         assertThat(as(session, "/api/v1/security/roles")).isEqualTo(403);
         assertThat(as(session, "/api/v1/repositories")).as("still an account").isEqualTo(200);
+    }
+
+    /** @return the new token, or the status if there is none */
+    private String renew(String token) throws Exception {
+        HttpRequest request = HttpRequest.newBuilder(URI.create(url("/api/v1/security/auth/refresh")))
+                .header("Authorization", "Bearer " + token).POST(HttpRequest.BodyPublishers.noBody()).build();
+        try (HttpClient http = HttpClient.newHttpClient()) {
+            HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
+            return response.statusCode() == 200
+                    ? new ObjectMapper().readTree(response.body()).path("token").asText()
+                    : String.valueOf(response.statusCode());
+        }
+    }
+
+    @Test
+    @DisplayName("renewing a session asks for the groups, and takes a role away that they no longer give")
+    void renewedSession() throws Exception {
+        String token = login("sessions", Set.of("nx-admin", "ci-developer"));
+        when(directory.lookUp("sessions", SERVER)).thenReturn(new Standing(true, Set.of("ci-developer"), SERVER));
+
+        String renewed = renew(token);
+
+        assertThat(rolesOf("sessions")).containsExactly("ci-developer");
+        for (String session : List.of(token, renewed)) {
+            assertThat(as("Bearer " + session, "/api/v1/security/roles")).isEqualTo(403);
+            assertThat(as("Bearer " + session, "/api/v1/repositories")).isEqualTo(200);
+        }
+
+        when(directory.lookUp("sessions", SERVER)).thenThrow(new CommunicationException("no route to host"));
+        renewed = renew(renewed);
+        assertThat(as("Bearer " + renewed, "/api/v1/repositories")).as("not reachable for a while").isEqualTo(200);
+
+        doReturn(new Standing(false, Set.of(), SERVER)).when(directory).lookUp("sessions", SERVER);
+        assertThat(renew(renewed)).as("not in the directory any more").isEqualTo("401");
+        assertThat(rolesOf("sessions")).containsExactly("nx-viewer");
+    }
+
+    @Test
+    @DisplayName("roles assigned by hand survive the renewal of a session")
+    void renewedSessionWithRolesByHand() throws Exception {
+        String token = login("by-hand", Set.of("nx-admin"));
+        assign("by-hand", "nx-admin", "ci-developer");
+        when(directory.lookUp("by-hand", SERVER)).thenReturn(new Standing(true, Set.of(), SERVER));
+        renew(token);
+        assertThat(rolesOf("by-hand")).containsExactly("ci-developer", "nx-viewer");
+
+        when(directory.lookUp("by-hand", SERVER)).thenReturn(new Standing(true, null, SERVER));
+        renew(token);
+        assertThat(rolesOf("by-hand")).as("groups are not mapped").containsExactly("ci-developer", "nx-viewer");
     }
 
     @Test

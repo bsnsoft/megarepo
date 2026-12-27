@@ -737,10 +737,20 @@ Roles you assign in MegaRepo are kept beside those:
 `externalRoles`. Taking such a role away in MegaRepo lasts until the next login; remove the
 account from the group instead. While the mapping is switched off, logins change no roles.
 
-MegaRepo asks the directory at a login with name and password, not in between. A role that such a
-login takes away is gone for all sessions and tokens of the account at once. If somebody has to
-lose access before they log in again, lock the account in MegaRepo: a session or token can
-otherwise be renewed for up to 30 days.
+MegaRepo asks the directory when somebody logs in with name and password, and when a session or token
+is renewed; an open web UI does that every 15 minutes. A role that is taken away then is gone for all
+sessions and tokens of the account at once. For the renewal MegaRepo looks the account up as it does
+before a login, with the user name and password in the settings of the LDAP server, if there are any.
+
+- **The account is no longer in the directory:** it loses the roles of its groups, and its sessions
+  are not renewed.
+- **The directory does not answer:** sessions go on, but only until 24 hours after it last confirmed
+  the account. Then the password is needed.
+- **The account is only disabled in the directory** but still there with its groups: nobody can log
+  in with it, but MegaRepo does not see that when it renews a session.
+
+A token that is not renewed is valid until it expires, for 12 hours unless configured otherwise. If
+somebody has to lose access at once, lock the account in MegaRepo.
 
 ### Creating Users via API
 

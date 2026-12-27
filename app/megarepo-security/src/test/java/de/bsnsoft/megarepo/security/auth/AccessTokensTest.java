@@ -1,6 +1,8 @@
 package de.bsnsoft.megarepo.security.auth;
 
 import de.bsnsoft.megarepo.database.entity.UserEntity;
+import de.bsnsoft.megarepo.security.ldap.DirectorySessions.Answer;
+import de.bsnsoft.megarepo.security.ldap.DirectorySessions;
 import de.bsnsoft.megarepo.security.rbac.AccessChangedEvent;
 import de.bsnsoft.megarepo.security.rbac.AccessData;
 import de.bsnsoft.megarepo.security.rbac.AccessFixture;
@@ -19,8 +21,13 @@ import java.util.Date;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 /** A token is worth what the account it was issued for is worth now. */
 class AccessTokensTest {
@@ -31,7 +38,8 @@ class AccessTokensTest {
     private final AccessFixture tables = new AccessFixture();
     private final AccessData accessData = tables.accessData();
     private final JwtTokenProvider provider = new JwtTokenProvider(SECRET, Duration.ofHours(12));
-    private final AccessTokens tokens = new AccessTokens(provider, accessData, MAX_SESSION);
+    private final DirectorySessions directory = mock(DirectorySessions.class);
+    private final AccessTokens tokens = new AccessTokens(provider, accessData, directory, MAX_SESSION);
 
     @Test
     @DisplayName("the roles are those the account has now, not those from the login")
@@ -96,7 +104,7 @@ class AccessTokensTest {
         tables.user("alice", "nx-viewer");
         Instant almostOver = Instant.now().minus(MAX_SESSION).plusSeconds(600);
         String token = provider.generateAccessToken(
-                "alice", Set.of(), stamp("alice"), almostOver, Instant.now().plusSeconds(3600));
+                "alice", Set.of(), stamp("alice"), almostOver, null, Instant.now().plusSeconds(3600));
 
         String renewed = tokens.issueFor(tokens.authenticate(token).orElseThrow()).orElseThrow();
         assertThat(expiry(renewed)).as("not beyond the end of the session")
@@ -105,10 +113,90 @@ class AccessTokensTest {
                 .isEqualTo(almostOver.getEpochSecond());
 
         String over = provider.generateAccessToken("alice", Set.of(), stamp("alice"),
-                Instant.now().minus(MAX_SESSION).minusSeconds(1), Instant.now().plusSeconds(3600));
+                Instant.now().minus(MAX_SESSION).minusSeconds(1), null, Instant.now().plusSeconds(3600));
         Authentication caller = tokens.authenticate(over).orElseThrow();
         assertThat(tokens.issueFor(caller)).isEmpty();
         assertThat(tokens.issueFor(callerNamed("alice"))).as("with the password").isPresent();
+    }
+
+    private static final UUID SERVER = UUID.randomUUID();
+
+    /** The session of an account from a directory that logged in and was last looked up so long ago. */
+    private Authentication sessionOf(String userId, Duration login, DirectoryCheck lastCheck) {
+        tables.user(userId, "nx-publisher").setSource("ldap");
+        accessData.forget(new AccessChangedEvent());
+        Instant now = Instant.now();
+        return tokens.authenticate(provider.generateAccessToken(userId, Set.of(), stamp(userId),
+                now.minus(login), lastCheck, now.plusSeconds(3600))).orElseThrow();
+    }
+
+    private static DirectoryCheck checked(Duration ago) {
+        return new DirectoryCheck(SERVER, Instant.ofEpochSecond(Instant.now().minus(ago).getEpochSecond()));
+    }
+
+    @Test
+    @DisplayName("an account from a directory is looked up there before its session goes on")
+    void directoryConfirms() {
+        Authentication caller = sessionOf("jdoe", Duration.ofDays(20), checked(Duration.ofDays(3)));
+        when(directory.ask("jdoe", SERVER)).thenAnswer(call -> {
+            tables.user("jdoe", "nx-viewer").setSource("ldap");
+            return new Answer.Confirmed(checked(Duration.ZERO));
+        });
+
+        // The fixture makes a new account of it, with a stamp of its own.
+        String renewed = tokens.issueFor(caller).orElseThrow();
+        assertThat(provider.readAccessToken(renewed).orElseThrow().directory().at())
+                .isAfter(Instant.now().minusSeconds(10));
+        assertThat(expiry(renewed)).isAfter(Instant.now().plus(Duration.ofHours(11)));
+        assertThat(authorities(renewed)).as("the roles it has now").containsExactly("ROLE_nx-viewer");
+    }
+
+    @Test
+    @DisplayName("a session ends if the directory does not know the account any more")
+    void directoryHasNoSuchAccount() {
+        Authentication caller = sessionOf("jdoe", Duration.ofMinutes(5), checked(Duration.ofMinutes(5)));
+        when(directory.ask("jdoe", SERVER)).thenReturn(new Answer.Gone());
+
+        assertThat(tokens.issueFor(caller)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("without an answer a session goes on until 24 hours after the last one")
+    void directoryDoesNotAnswer() {
+        when(directory.ask(any(), any())).thenReturn(new Answer.Unknown());
+
+        String renewed = tokens.issueFor(sessionOf("jdoe", Duration.ofDays(2), checked(Duration.ofHours(23)))).orElseThrow();
+        assertThat(expiry(renewed)).isBetween(Instant.now().plusSeconds(3500), Instant.now().plusSeconds(3601));
+        assertThat(provider.readAccessToken(renewed).orElseThrow().directory().at())
+                .as("not a new answer").isBefore(Instant.now().minus(Duration.ofHours(22)));
+
+        assertThat(tokens.issueFor(sessionOf("jdoe", Duration.ofDays(2), checked(Duration.ofHours(24))))).isEmpty();
+    }
+
+    @Test
+    @DisplayName("for a token from before the update the login counts as the last answer")
+    void directoryAndAnOldToken() {
+        when(directory.ask("jdoe", null)).thenReturn(new Answer.Unknown());
+
+        assertThat(tokens.issueFor(sessionOf("jdoe", Duration.ofHours(23), null))).isPresent();
+        assertThat(tokens.issueFor(sessionOf("jdoe", Duration.ofHours(25), null))).isEmpty();
+    }
+
+    @Test
+    @DisplayName("a login does not ask again, and says when the directory was asked")
+    void directoryAtTheLogin() {
+        tables.user("jdoe", "nx-viewer").setSource("ldap");
+        var caller = new UsernamePasswordAuthenticationToken("jdoe", null, List.of());
+        DirectoryCheck check = checked(Duration.ofSeconds(40));
+        caller.setDetails(check);
+
+        String token = tokens.issueFor(caller).orElseThrow();
+
+        assertThat(provider.readAccessToken(token).orElseThrow().directory()).isEqualTo(check);
+        verifyNoInteractions(directory);
+        tables.user("alice", "nx-viewer");
+        tokens.issueFor(tokens.authenticate(login("alice")).orElseThrow()).orElseThrow();
+        verifyNoInteractions(directory);
     }
 
     /** What versions before 0.12.0 issued, for an account that existed before the update. */

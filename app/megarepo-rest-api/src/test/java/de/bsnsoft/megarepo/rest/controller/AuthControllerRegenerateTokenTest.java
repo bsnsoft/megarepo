@@ -6,6 +6,7 @@ import de.bsnsoft.megarepo.rest.advice.GlobalExceptionHandler;
 import de.bsnsoft.megarepo.rest.dto.security.TokenResponse;
 import de.bsnsoft.megarepo.security.auth.AccessTokens;
 import de.bsnsoft.megarepo.security.auth.JwtTokenProvider;
+import de.bsnsoft.megarepo.security.ldap.DirectorySessions;
 import de.bsnsoft.megarepo.security.rbac.AccessData;
 import de.bsnsoft.megarepo.security.rbac.Account;
 import org.junit.jupiter.api.AfterEach;
@@ -51,6 +52,7 @@ class AuthControllerRegenerateTokenTest {
         accessTokens = new AccessTokens(
                 new JwtTokenProvider("test-secret-that-is-long-enough-to-sign-hs256", Duration.ofHours(12)),
                 accessData,
+                mock(DirectorySessions.class),
                 Duration.ofDays(30));
         var controller = new AuthController(
                 mock(AuthenticationProvider.class), accessTokens);

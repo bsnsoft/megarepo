@@ -102,6 +102,12 @@ class DirectoryRoles {
         return saved;
     }
 
+    /** The same for an account that keeps its session: nothing about it changes but its roles. */
+    @Transactional
+    public void update(String userId, Set<String> groups) {
+        users.findById(userId).ifPresent(user -> save(user, false, groups));
+    }
+
     private static void reportUnexplained(
             String userId, Map<String, Boolean> before, Set<String> now, Set<String> byHand) {
         var unexplained = new TreeSet<String>();
