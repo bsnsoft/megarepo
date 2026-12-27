@@ -41,7 +41,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -128,10 +127,7 @@ class RawRequestHandlerTest {
 
         ComponentEntity component = new ComponentEntity();
         component.setId(UUID.randomUUID());
-        when(componentRepository.findByRepositoryIdAndNamespaceAndNameAndVersion(
-                        eq(REPO_ID), eq("docs"), eq("readme.txt"), eq("1")))
-                .thenReturn(Optional.empty());
-        when(componentRepository.save(any(ComponentEntity.class))).thenReturn(component);
+        when(componentRepository.findOrCreate(REPO_ID, "raw", "docs", "readme.txt", "1")).thenReturn(component);
 
         when(assetRepository.findByRepositoryIdAndPath(REPO_ID, "docs/readme.txt"))
                 .thenReturn(Optional.empty());
@@ -148,6 +144,7 @@ class RawRequestHandlerTest {
         assertEquals("raw", savedAsset.getFormat());
         assertEquals("docs/readme.txt", savedAsset.getPath());
         assertEquals("text/plain", savedAsset.getContentType());
+        assertEquals(component.getId(), savedAsset.getComponentId());
     }
 
     @Test

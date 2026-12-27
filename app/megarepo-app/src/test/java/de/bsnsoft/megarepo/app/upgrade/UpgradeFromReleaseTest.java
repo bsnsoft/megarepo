@@ -140,7 +140,7 @@ class UpgradeFromReleaseTest {
         rowsBefore.forEach((table, rows) -> assertThat(rowsAfter)
                 .as("rows of table %s", table)
                 .hasEntrySatisfying(table, now -> assertThat(now).isGreaterThanOrEqualTo(rows)));
-        assertThat(output).doesNotContain("cannot be downloaded", "instead of");
+        assertThat(output).doesNotContain("cannot be downloaded", "are not in the data directory");
     }
 
     @Test

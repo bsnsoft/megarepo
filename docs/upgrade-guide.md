@@ -120,6 +120,7 @@ and work with tables whose rules they do not know. Stop them and restore the bac
 | V19 | Tasks for quarantine, exemption expiry and component facts | 0.11.0 |
 | V20 | Table for generated secrets (JWT signing secret) | 0.11.0 |
 | V21 | Retire the published password hashes of V2/V3: `anonymous` can no longer log in with a password; `admin` is unchanged on existing installations | 0.11.0 |
+| V22 | Unique component coordinates also without a namespace; merges duplicate components created by concurrent downloads (assets are kept) | 0.11.0 |
 | V23 | npm dist-tags; write policy of existing hosted repositories set to what they do today | 0.11.0 |
 | V24 | Lock for background tasks; task that deletes old audit log entries; index on `assets.blob_ref`; repair of user accounts with a status the login does not understand | 0.11.0 |
 | V25 | Switch for repository permissions, off on existing installations; roles `nx-publisher` and `nx-repository-manager`; column `users.token_stamp` | 0.12.0 |
@@ -130,6 +131,9 @@ release with the migration; if you ran `latest` in between, you may have it alre
 
 A migration never changes once it is released: Flyway compares checksums and refuses to
 start if one differs.
+
+V22 rebuilds the unique index of the `components` table. That takes about ten seconds
+per million components, during which MegaRepo is still starting up.
 
 ## Version Compatibility
 
@@ -384,6 +388,90 @@ ORDER BY timestamp;
 **Run it before the upgrade, or within 24 hours after it.** From then on, audit log
 entries older than 180 days are deleted, and with them the traces this query looks for;
 see [above](#audit-log-entries-are-deleted-after-180-days).
+
+### Hosted Repositories First in Groups
+
+*Since 0.11.0.* The first member of a group that has a package delivers it. MegaRepo used
+to create its default groups (`maven-public`, `npm-public`, `pypi-public`, `nuget-public`,
+`docker-public`) with the proxy in front. In that order, somebody who publishes a package to
+npmjs.org or pypi.org under the name of one of your internal packages gets it into your
+builds. This is known as dependency confusion.
+
+New installations have the hosted repositories first. **Your existing groups are not
+changed**, because the order also decides what builds get today. Instead every start logs
+one warning per group:
+
+```
+Group 'npm-public' asks a proxy before the hosted npm-hosted: a public package with the name of an internal one is delivered instead of it. …
+```
+
+To switch a group, open it in the web UI, choose *Edit Members*, then *Move hosted
+repositories to the top*, and save. Or through the API, with all members in the new order:
+
+```bash
+curl -u admin:PASSWORD -X PUT -H 'Content-Type: application/json' \
+  -d '["npm-hosted", "npm-proxy"]' \
+  http://megarepo.example.com:8080/api/v1/repositories/npm-public/members
+```
+
+It takes effect with the next request; clients keep their URL. Before you switch, find out
+which packages exist on both sides, because for these the answer changes:
+
+```sql
+SELECT DISTINCT h.format, h.namespace, h.name
+FROM components h JOIN repositories hr ON hr.id = h.repository_id AND hr.type = 'HOSTED'
+JOIN components p ON p.format = h.format AND p.name = h.name
+  AND p.namespace IS NOT DISTINCT FROM h.namespace
+JOIN repositories pr ON pr.id = p.repository_id AND pr.type = 'PROXY';
+```
+
+The query knows the public packages that somebody has already downloaded through a proxy.
+A hit is either a name that is taken in the public registry, which is the very case the new
+order protects against, or a copy of a public package in your hosted repository. In the
+second case npm, pip and NuGet clients see
+[only the versions of the hosted repository](#the-same-package-in-two-members-of-a-group)
+after the switch: upload the missing versions there, or remove the copy.
+
+### The Same Package in Two Members of a Group
+
+What a client sees if two members have the same package under different versions:
+
+| Document | Contains |
+|---|---|
+| `maven-metadata.xml`, NuGet version lists | the versions of all members |
+| npm packument, PyPI index page, NuGet registrations and search | the versions of the first member that has the package |
+
+That has not changed in 0.11.0: npm, PyPI and NuGet registrations were never merged, the
+documents of the later members were fetched and then discarded. With all members reachable,
+a group with an unchanged order gives the same versions as before. Two cases differ:
+
+- **An earlier member does not have the package.** The first request for it used to get a
+  404 from the group, and the package of the later member only appeared with the second
+  request. Now the first request gets it.
+- **An earlier member is a proxy that cannot be asked.** The group used to answer with an
+  error. Now it delivers the document of the next member that has the package. If the proxy
+  would have had it as well, a build sees other versions than usual until the upstream is
+  back, or a version it needs is missing. Such a response carries
+  `X-MegaRepo-Incomplete: <members>`, is not cached, and the log has a warning. Lock files
+  (`package-lock.json`, hashes in `requirements.txt`) keep a build from silently taking
+  another version.
+
+### Upstream Logins Stay With the Upstream
+
+*Since 0.11.0.* The login of a proxy repository is sent to the server in its remote URL only.
+Before, every server that a PyPI index or a NuGet service index linked to received it as well.
+So did servers the upstream redirected to, such as a CDN, if MegaRepo ran on an older Java 21.
+
+You notice this only if the upstream knows itself under another address than the one you
+configured, for example a remote URL `http://nexus.internal:8081/…` and links to
+`https://nexus.example.com/…`. Downloads then fail with 502, and the log says:
+
+```
+https://nexus.example.com refuses access. The login of proxy repository 'nuget-private' was not sent there, because it is for the server in its remote URL. …
+```
+
+Set the remote URL to the address the upstream uses. If you suspect that a password has
+reached a server that should not know it, change it.
 
 ### Helm: Artifacts Were Not Stored on the Volume
 

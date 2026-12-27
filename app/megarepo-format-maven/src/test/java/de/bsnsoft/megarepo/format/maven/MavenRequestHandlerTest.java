@@ -21,6 +21,8 @@ import de.bsnsoft.megarepo.format.maven.metadata.MavenMetadataMerger;
 import de.bsnsoft.megarepo.format.maven.policy.LayoutValidator;
 import de.bsnsoft.megarepo.format.maven.policy.VersionPolicyEnforcer;
 import de.bsnsoft.megarepo.repository.firewall.FirewallUploadGate;
+import de.bsnsoft.megarepo.repository.proxy.ProxyCacheChecker;
+import de.bsnsoft.megarepo.repository.proxy.ProxyFetchService;
 import de.bsnsoft.megarepo.storage.BlobStoreManager;
 import jakarta.servlet.ReadListener;
 import jakarta.servlet.ServletInputStream;
@@ -31,11 +33,14 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -44,11 +49,14 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -369,6 +377,73 @@ class MavenRequestHandlerTest {
 
         // MVP: proxy just checks local cache, returns not found if missing
         assertInstanceOf(NotFoundResponse.class, response);
+    }
+
+    private static final String JAR = "com/example/app/1.0/app-1.0.jar";
+    private static final RepositoryConfig PROXY_REPO = new RepositoryConfig(
+            REPO_ID, "maven-central-proxy", "maven2", RepositoryType.PROXY, true, BLOB_STORE_NAME,
+            Map.of("proxy", Map.of("remoteUrl", "https://repo1.maven.org/maven2/", "contentMaxAge", 60)));
+
+    /** The row says "cached", the blob is gone. That is no reason to tell the client the artifact does not exist. */
+    @Test
+    void handleProxyGet_cachedBlobMissing_fetchesAgain() {
+        givenCachedJar(Instant.now(), Optional.empty());
+        var fresh = new ContentResponse(new ByteArrayInputStream(new byte[1]), "application/java-archive", 1,
+                Map.of(), Map.of());
+        givenUpstreamAnswers(fresh);
+
+        assertSame(fresh, handler.handleProxyGet(PROXY_REPO, JAR, request));
+    }
+
+    @Test
+    void handleProxyGet_upstreamUnavailable_servesExpiredCopy() {
+        givenCachedJar(Instant.now().minus(2, ChronoUnit.HOURS), Optional.of(blob()));
+        givenUpstreamAnswers(new FormatResponse.ErrorResponseWithHeaders(
+                503, "still being fetched", Map.of("Retry-After", "30"), null));
+
+        assertInstanceOf(ContentResponse.class, handler.handleProxyGet(PROXY_REPO, JAR, request));
+    }
+
+    @Test
+    void handleProxyGet_upstreamUnavailable_andExpiredCopyMissing_reportsTheUpstreamError() {
+        givenCachedJar(Instant.now().minus(2, ChronoUnit.HOURS), Optional.empty());
+        var upstreamError = new ErrorResponse(502, "upstream timeout");
+        givenUpstreamAnswers(upstreamError);
+
+        assertSame(upstreamError, handler.handleProxyGet(PROXY_REPO, JAR, request),
+                "a 404 here would be remembered by the client");
+    }
+
+    @Test
+    void mergeMetadata_closesTheMemberStreams() throws Exception {
+        InputStream member = spy(new ByteArrayInputStream("<metadata/>".getBytes()));
+        when(metadataGenerator.serializeToXml(any())).thenReturn("<metadata/>");
+
+        handler.mergeMetadata(HOSTED_REPO, "com/example/app/maven-metadata.xml",
+                List.of(new ContentResponse(member, "application/xml", 11, Map.of(), Map.of())));
+
+        verify(member).close();
+    }
+
+    private void givenCachedJar(Instant lastModified, Optional<Blob> blob) {
+        AssetEntity asset = createAssetEntity(JAR, "default@cached", "application/java-archive");
+        asset.setLastModified(lastModified);
+        when(checksumFileHandler.isChecksumPath(JAR)).thenReturn(false);
+        when(assetRepository.findByRepositoryIdAndPath(REPO_ID, JAR)).thenReturn(Optional.of(asset));
+        when(blobStoreManager.get(BLOB_STORE_NAME)).thenReturn(blobStore);
+        when(blobStore.get(new BlobRef("default", "cached"))).thenReturn(blob);
+        ReflectionTestUtils.setField(handler, "proxyCacheChecker", new ProxyCacheChecker());
+    }
+
+    private static Blob blob() {
+        return new Blob(new BlobRef("default", "cached"), new ByteArrayInputStream(new byte[1024]),
+                new BlobProperties(1024L, "application/java-archive", Map.of(), Instant.now(), Map.of()));
+    }
+
+    private void givenUpstreamAnswers(FormatResponse response) {
+        ProxyFetchService proxyFetchService = mock(ProxyFetchService.class);
+        when(proxyFetchService.fetchAndCache(eq(PROXY_REPO), eq(JAR), any())).thenReturn(Optional.of(response));
+        ReflectionTestUtils.setField(handler, "proxyFetchService", proxyFetchService);
     }
 
     @Test

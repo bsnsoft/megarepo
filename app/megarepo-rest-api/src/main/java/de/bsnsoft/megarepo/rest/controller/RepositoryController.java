@@ -14,6 +14,7 @@ import de.bsnsoft.megarepo.database.repository.BlobStoreJpaRepository;
 import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
 import de.bsnsoft.megarepo.database.repository.GroupMemberJpaRepository;
 import de.bsnsoft.megarepo.database.repository.RepositoryJpaRepository;
+import de.bsnsoft.megarepo.repository.proxy.UpstreamAvailability;
 import de.bsnsoft.megarepo.rest.dto.repository.CreateRepositoryRequest;
 import de.bsnsoft.megarepo.rest.dto.repository.RepositoryPermissionsXO;
 import de.bsnsoft.megarepo.rest.dto.repository.RepositoryXO;
@@ -50,6 +51,7 @@ public class RepositoryController {
     private final AssetJpaRepository assetJpaRepository;
     private final FormatRegistry formatRegistry;
     private final RepositoryAccess repositoryAccess;
+    private final UpstreamAvailability upstreamAvailability;
 
     public RepositoryController(
             RepositoryJpaRepository repositoryJpaRepository,
@@ -58,7 +60,8 @@ public class RepositoryController {
             ComponentJpaRepository componentJpaRepository,
             AssetJpaRepository assetJpaRepository,
             FormatRegistry formatRegistry,
-            RepositoryAccess repositoryAccess) {
+            RepositoryAccess repositoryAccess,
+            UpstreamAvailability upstreamAvailability) {
         this.repositoryJpaRepository = repositoryJpaRepository;
         this.blobStoreJpaRepository = blobStoreJpaRepository;
         this.groupMemberJpaRepository = groupMemberJpaRepository;
@@ -66,6 +69,7 @@ public class RepositoryController {
         this.assetJpaRepository = assetJpaRepository;
         this.formatRegistry = formatRegistry;
         this.repositoryAccess = repositoryAccess;
+        this.upstreamAvailability = upstreamAvailability;
     }
 
     @GetMapping
@@ -182,10 +186,9 @@ public class RepositoryController {
         }
 
         // Update attributes
-        var attrs = new java.util.HashMap<>(entity.getAttributes());
-        attrs.put("group", Map.of("memberNames", memberNames));
-        requireMayGroup(entity.getAttributes(), attrs);
-        entity.setAttributes(attrs);
+        var attributes = withMemberNames(entity.getAttributes(), memberNames);
+        requireMayGroup(entity.getAttributes(), attributes);
+        entity.setAttributes(attributes);
         entity.setUpdatedAt(Instant.now());
         repositoryJpaRepository.save(entity);
 
@@ -370,14 +373,25 @@ public class RepositoryController {
         }
     }
 
+    /** Replaces the member list and keeps the other settings of the group, such as {@code writableMember}. */
+    private static Map<String, Object> withMemberNames(Map<String, Object> attributes, List<String> memberNames) {
+        var group = new java.util.HashMap<String, Object>();
+        if (attributes.get("group") instanceof Map<?, ?> existing) {
+            existing.forEach((key, value) -> group.put(String.valueOf(key), value));
+        }
+        group.put("memberNames", memberNames);
+        var result = new java.util.HashMap<>(attributes);
+        result.put("group", group);
+        return result;
+    }
+
     private RepositoryXO toXO(RepositoryEntity entity, RepositoryAccess.Visibility visibility) {
         String url = "/repository/" + entity.getName();
 
         // For group repos, include member names in attributes
         var attrs = entity.getAttributes();
         if ("GROUP".equalsIgnoreCase(entity.getType())) {
-            attrs = new java.util.HashMap<>(attrs);
-            attrs.put("group", Map.of("memberNames", memberNames(entity, visibility)));
+            attrs = withMemberNames(attrs, memberNames(entity, visibility));
         }
 
         long componentCount = componentJpaRepository.countByRepositoryId(entity.getId());
@@ -395,6 +409,7 @@ public class RepositoryController {
                 componentCount,
                 assetCount,
                 totalSize,
+                upstreamAvailability.outageOf(entity.getName()).orElse(null),
                 permissions(entity));
     }
 

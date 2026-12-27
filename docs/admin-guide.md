@@ -315,9 +315,12 @@ the task to end; until it has, its state is `STOPPING`.
 megarepo:
   proxy:
     user-agent: MegaRepo/1.0
-    connect-timeout: 10s
-    read-timeout: 30s
+    connect-timeout: 5s
+    read-timeout: 30s            # longest silence, before and during the download
     retry-on-timeout: 1
+    coalesced-wait-timeout: 5m   # wait for an artifact another request is fetching
+    unreachable-pause: 30s       # skip an unreachable upstream, then one request tries again
+    group-wait-timeout: 10s      # how long a group waits for one proxy to start answering
 ```
 
 ### Running Behind a Corporate Proxy
@@ -396,6 +399,10 @@ Notes:
   never logged.
 - Per-repository HTTP proxy settings (repository attribute `proxy.httpProxy`)
   take precedence over the global outbound proxy for that repository.
+- **Two logins.** A repository can log in at its upstream while the forward proxy wants a
+  login of its own. The proxy password goes to the proxy only and the upstream password to
+  the upstream only. For `http://` upstreams the proxy can read the whole request, the
+  upstream login included; use `https://` upstreams.
 
 #### Configuring the proxy in the UI (System → HTTP)
 
@@ -468,20 +475,20 @@ On first run (empty database), MegaRepo automatically creates:
 | `maven-releases` | maven2 | hosted | -- |
 | `maven-snapshots` | maven2 | hosted | -- |
 | `maven-central` | maven2 | proxy | https://repo1.maven.org/maven2/ |
-| `maven-public` | maven2 | group | maven-central, maven-releases, maven-snapshots |
+| `maven-public` | maven2 | group | maven-releases, maven-snapshots, maven-central |
 | `npm-hosted` | npm | hosted | -- |
 | `npm-proxy` | npm | proxy | https://registry.npmjs.org/ |
-| `npm-public` | npm | group | npm-proxy, npm-hosted |
+| `npm-public` | npm | group | npm-hosted, npm-proxy |
 | `pypi-hosted` | pypi | hosted | -- |
 | `pypi-proxy` | pypi | proxy | https://pypi.org/simple/ |
-| `pypi-public` | pypi | group | pypi-proxy, pypi-hosted |
+| `pypi-public` | pypi | group | pypi-hosted, pypi-proxy |
 | `nuget-hosted` | nuget | hosted | -- |
 | `nuget-proxy` | nuget | proxy | https://api.nuget.org/v3/index.json |
-| `nuget-public` | nuget | group | nuget-proxy, nuget-hosted |
+| `nuget-public` | nuget | group | nuget-hosted, nuget-proxy |
 | `raw-hosted` | raw | hosted | -- |
 | `docker-hosted` | docker | hosted | -- |
 | `docker-hub-proxy` | docker | proxy | https://registry-1.docker.io/ |
-| `docker-public` | docker | group | docker-hub-proxy, docker-hosted |
+| `docker-public` | docker | group | docker-hosted, docker-hub-proxy |
 
 **Users:**
 
@@ -678,6 +685,38 @@ Docker clients can pull without `docker login` while anonymous access is on. `do
 - **Proxy**: caches artifacts fetched from a remote repository (Maven Central, npmjs.org, etc.). Subsequent requests are served from the local cache.
 - **Group**: merges multiple hosted and proxy repositories under one URL. Clients configure one URL; MegaRepo searches member repos in order. The metadata links to the group as well, so a client needs credentials for the group only.
 
+### How a Group Resolves a Request
+
+Members are asked in their configured order, and the first one that has the artifact
+answers. What happens at the others depends on why they do not:
+
+| A member … | The group … |
+|---|---|
+| does not have the artifact (404) | asks the next member |
+| is a proxy whose upstream fails, times out or is unreachable | asks the next member |
+| is a proxy whose upstream does not start to answer within `megarepo.proxy.group-wait-timeout` (10 seconds) | asks the next members, and returns to the proxy if none of them has the artifact. It then gets the full read timeout |
+| refuses it (repository firewall, proxy blacklist: 403) | stops and answers 403 |
+
+If no member has the artifact, the answer is **404** when every member could be asked and
+**502** when one could not. Build tools remember a 404, some of them for a day, so a group
+only sends it when it is certain.
+
+- **Order hosted repositories before proxies.** Otherwise a package that somebody publishes
+  to a public registry under the name of an internal one is delivered instead of it
+  (dependency confusion). It also means that internal artifacts are found without asking
+  the upstream: faster, also while the upstream is down, and without telling a public
+  registry the names of internal packages. The groups of a new installation are set up
+  this way. For others, MegaRepo logs a warning at every start, and the web UI points it
+  out while you edit the members. See the
+  [upgrade guide](upgrade-guide.md#hosted-repositories-first-in-groups) for how to switch.
+- **Metadata.** `maven-metadata.xml` and NuGet version lists are merged from all members. npm
+  packuments, PyPI index pages, NuGet registrations and NuGet search come from the first
+  member that has them. If a proxy could not be asked, the document is still served, with
+  the header `X-MegaRepo-Incomplete: <members>` and `Cache-Control: no-store`, and MegaRepo
+  logs a warning: it may be missing versions.
+- **Groups in groups** are resolved. An inner group stands for its members at its position,
+  a repository reachable twice is asked once, and groups that contain each other do no harm.
+
 ### Format-Native Endpoints
 
 Clients access repositories at their native protocol endpoints:
@@ -815,6 +854,13 @@ curl -X POST http://localhost:8080/api/v1/repositories \
 
 #### Upstream credentials
 
+The login is sent to the server in `remoteUrl` and to no other: same scheme, host and port,
+or `https` on port 443 instead of `http` on port 80. If the upstream redirects to another
+server, or its metadata links to one, as PyPI indexes and NuGet service indexes may, that
+request goes without the login. If such a server refuses access, the log names it. If it is
+the same server under another name, use that address as `remoteUrl`.
+
+
 If the upstream needs a login, add `username` and `password` to `attributes.proxy`
 (or fill in **Upstream Authentication** when you edit the repository in the web UI).
 The same two fields in `attributes.proxy.httpProxy` are for the HTTP proxy of a single
@@ -911,7 +957,7 @@ Notes:
 
 - All flat-container paths are **lowercase** (`v3-flatcontainer/{id}/{version}/…`), matching the dotnet client's URL construction. Mixed-case requests are tolerated and normalized.
 - Proxy repositories are configured with the upstream **service index URL** as remote URL (default `https://api.nuget.org/v3/index.json`). The upstream resource map is cached using the repository's metadata TTL; packages and version lists are cached like every other proxy format.
-- Group repositories serve their own service index and merge member version lists; package downloads are answered by the first member that has the package.
+- Group repositories serve their own service index and merge member version lists; package downloads, registrations and search are answered by the first member that has the package.
 
 #### Legacy NuGet V2 (OData) clients
 
@@ -1019,9 +1065,48 @@ script and for what to do about the results.
 
 Proxy repositories cache remote artifacts locally. Cached artifacts are stored in the configured blob store. MegaRepo includes a scheduled task to purge negative cache entries every 15 minutes (configurable). The proxy connects with:
 
-- Connect timeout: 10s (configurable via `megarepo.proxy.connect-timeout`)
-- Read timeout: 30s (configurable via `megarepo.proxy.read-timeout`)
-- 1 retry on timeout (configurable via `megarepo.proxy.retry-on-timeout`)
+- Connect timeout: 5s (configurable via `megarepo.proxy.connect-timeout`). A connection
+  attempt that times out is not repeated.
+- Read timeout: 30s (configurable via `megarepo.proxy.read-timeout`). This is the longest
+  silence MegaRepo accepts from an upstream, until the response starts and between any two
+  pieces of the body. It does not limit how long a large download takes.
+- 1 retry on timeout (configurable via `megarepo.proxy.retry-on-timeout`), for the time until
+  the response starts
+
+Artifacts are streamed from the upstream into the blob store and served from there; they are
+never held in memory. A transfer that breaks off is not cached. An S3 blob store needs the
+size of an object before the upload, so the content passes through a temporary file: provide
+enough space for the largest artifacts in the JVM's temporary directory
+(`-Djava.io.tmpdir`, `/tmp` by default).
+
+#### When an Upstream Cannot Be Reached
+
+After a failed connection or a timeout, MegaRepo skips that upstream for
+`megarepo.proxy.unreachable-pause` (30 seconds) instead of letting every request wait for the
+same timeout. After that, a single request tries it again while the others go on skipping it.
+Any answer ends the outage, including 401, 403, 404, 429 and 5xx: the upstream is there.
+
+During an outage
+
+- cached artifacts and metadata are served, also after they have expired;
+- a group goes straight to its next member;
+- everything else gets **502** at once, with the reason and the time of the next try in the
+  body: `The upstream of proxy repository 'maven-central' is unavailable: it does not accept
+  connections (timeout). Next try in 21 s.`
+
+The log has a warning when an outage begins and an entry when it ends. The page of the
+repository in the web UI shows the reason next to the status, and there are
+[metrics](monitoring.md#custom-megarepo-metrics). Each instance finds out for itself, and a
+restart or a change of the repository's proxy settings starts from scratch.
+
+For a single repository, set `attributes.proxy.unreachablePauseSeconds` through the REST API;
+`0` turns the pause off. Docker proxies use their own connection and are not covered.
+
+#### Requests for the Same Artifact
+
+Requests for an artifact that is already being fetched wait for that fetch instead of
+starting their own. After `megarepo.proxy.coalesced-wait-timeout` (5 minutes) they are
+answered with 503 and `Retry-After`.
 
 ### Repository Firewall — CPE vs. purl comparison report
 

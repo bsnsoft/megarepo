@@ -241,8 +241,11 @@ MegaRepo is configured via `application.yml` or environment variables. Key prope
 | `megarepo.security.jwt.access-token-expiry`  | `12h`                   | UI session token lifetime            |
 | `megarepo.security.jwt.max-session`       | `30d`                      | How long tokens can be renewed after a login |
 | `megarepo.security.default-admin-password`| (generated)                | Initial admin password. If empty, a random one is written to `<data-directory>/admin.password` |
-| `megarepo.proxy.connect-timeout`          | `10s`                      | Proxy repository connect timeout     |
-| `megarepo.proxy.read-timeout`             | `30s`                      | Proxy repository read timeout        |
+| `megarepo.proxy.connect-timeout`          | `5s`                       | Proxy repository connect timeout     |
+| `megarepo.proxy.read-timeout`             | `30s`                      | Longest silence tolerated from an upstream, before and during the download |
+| `megarepo.proxy.coalesced-wait-timeout`   | `5m`                       | How long requests wait for an artifact another request is already fetching |
+| `megarepo.proxy.unreachable-pause`        | `30s`                      | How long an upstream that cannot be reached is skipped before one request tries it again; `0` asks it every time |
+| `megarepo.proxy.group-wait-timeout`       | `10s`                      | How long a group waits for a proxy to start answering while it has other members to ask; `0` waits as long as the proxy |
 | `megarepo.outbound-proxy.enabled`         | `false`                    | Route upstream traffic through a corporate forward proxy |
 | `megarepo.outbound-proxy.host` / `.port`  | – / `3128`                 | Forward proxy address                |
 | `megarepo.outbound-proxy.username` / `.password` | –                   | Proxy authentication (Basic)         |

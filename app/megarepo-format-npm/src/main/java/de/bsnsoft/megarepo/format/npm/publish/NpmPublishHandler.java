@@ -375,21 +375,7 @@ public class NpmPublishHandler {
 
     private ComponentEntity findOrCreateComponent(
             RepositoryConfig repo, String namespace, String name, String version) {
-        return componentRepository
-                .findByRepositoryIdAndNamespaceAndNameAndVersion(repo.id(), namespace, name, version)
-                .orElseGet(() -> {
-                    var component = new ComponentEntity();
-                    component.setRepositoryId(repo.id());
-                    component.setFormat(FORMAT);
-                    component.setNamespace(namespace);
-                    component.setName(name);
-                    component.setVersion(version);
-
-                    Instant now = Instant.now();
-                    component.setCreatedAt(now);
-                    component.setUpdatedAt(now);
-                    return componentRepository.save(component);
-                });
+        return componentRepository.findOrCreate(repo.id(), FORMAT, namespace, name, version);
     }
 
     /** What the tarball says beyond the manifest, or {@code null} if it cannot be read. */

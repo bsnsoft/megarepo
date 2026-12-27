@@ -40,8 +40,9 @@ class ForwardProxyLoginTest {
                     .redirectOutput(ProcessBuilder.Redirect.DISCARD)
                     .start();
             try {
-                assertThat(answerWith407(proxy)).startsWith("CONNECT upstream.example:443");
-                assertThat(answerWith407(proxy)).anyMatch(line -> line.startsWith("Proxy-Authorization: Basic "));
+                assertThat(answerWith407(proxy))
+                        .startsWith("CONNECT upstream.example:443")
+                        .anyMatch(line -> line.startsWith("Proxy-Authorization: Basic "));
             } finally {
                 process.destroy();
                 process.waitFor(10, TimeUnit.SECONDS);

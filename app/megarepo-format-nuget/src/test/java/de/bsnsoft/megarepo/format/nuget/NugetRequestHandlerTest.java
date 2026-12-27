@@ -19,10 +19,13 @@ import de.bsnsoft.megarepo.format.nuget.index.FlatContainerGenerator;
 import de.bsnsoft.megarepo.format.nuget.index.RegistrationGenerator;
 import de.bsnsoft.megarepo.format.nuget.index.ServiceIndexGenerator;
 import de.bsnsoft.megarepo.format.nuget.proxy.NugetProxyUrlRewriter;
+import de.bsnsoft.megarepo.format.nuget.proxy.UpstreamServiceIndexResolver;
 import de.bsnsoft.megarepo.format.nuget.push.MultipartNupkgExtractor;
 import de.bsnsoft.megarepo.format.nuget.push.NugetPushHandler;
 import de.bsnsoft.megarepo.format.nuget.search.NugetSearchService;
 import de.bsnsoft.megarepo.repository.firewall.FirewallUploadGate;
+import de.bsnsoft.megarepo.repository.proxy.ProxyCacheChecker;
+import de.bsnsoft.megarepo.repository.proxy.RemoteHttpClient;
 import de.bsnsoft.megarepo.storage.BlobStoreManager;
 import jakarta.servlet.http.HttpServletRequest;
 import org.junit.jupiter.api.BeforeEach;
@@ -30,6 +33,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -41,9 +45,13 @@ import java.util.Optional;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -131,6 +139,48 @@ class NugetRequestHandlerTest {
                 HOSTED, "v3-flatcontainer/My.Pkg/1.0.0/My.Pkg.1.0.0.nupkg", request);
 
         assertInstanceOf(ContentResponse.class, response);
+    }
+
+    @Test
+    void onlyTheServiceIndexAndVersionListsAreMergedInAGroup() {
+        assertFalse(handler.isFirstHitMetadata("index.json"));
+        assertFalse(handler.isFirstHitMetadata("v3-flatcontainer/my.pkg/index.json"));
+        assertTrue(handler.isFirstHitMetadata("v3/registrations/my.pkg/index.json"));
+        assertTrue(handler.isFirstHitMetadata("v3/search"));
+    }
+
+    /**
+     * Refreshing a cached registration used to delete the old document first. If storing the
+     * new one then failed, the package was gone until the cache entry expired.
+     */
+    @Test
+    void refreshedRegistration_replacesTheOldBlobOnlyAfterTheRowPointsToTheNewOne() throws IOException {
+        String path = "v3/registrations/my.pkg/index.json";
+        var proxy = new RepositoryConfig(REPO_ID, "nuget-proxy", "nuget", RepositoryType.PROXY, true, "default",
+                Map.of("proxy", Map.of("remoteUrl", "https://api.nuget.org/v3/index.json")));
+        var asset = new AssetEntity();
+        asset.setPath(path);
+        asset.setBlobRef("default@old");
+        asset.setLastModified(Instant.EPOCH);
+        when(assetRepository.findByRepositoryIdAndPath(REPO_ID, path)).thenReturn(Optional.of(asset));
+        when(blobStoreManager.get("default")).thenReturn(blobStore);
+        when(blobStore.store(any(), anyLong(), any())).thenReturn(new BlobRef("default", "new"));
+
+        var resolver = mock(UpstreamServiceIndexResolver.class);
+        when(resolver.resolve(proxy)).thenReturn(Optional.of(new UpstreamServiceIndexResolver.UpstreamResources(
+                "https://api.nuget.org/flat", "https://api.nuget.org/registration", null, null)));
+        when(resolver.fetchWithRepoAuth(eq(proxy), any())).thenReturn(new RemoteHttpClient.RemoteResponse(
+                200, new ByteArrayInputStream("{}".getBytes(StandardCharsets.UTF_8)), 2, "application/json"));
+        ReflectionTestUtils.setField(handler, "upstreamResolver", resolver);
+        ReflectionTestUtils.setField(handler, "proxyCacheChecker", new ProxyCacheChecker());
+
+        assertInstanceOf(ContentResponse.class, handler.handleProxyGet(proxy, path, request));
+
+        assertEquals("default@new", asset.getBlobRef());
+        var order = inOrder(blobStore, assetRepository);
+        order.verify(blobStore).store(any(), anyLong(), any());
+        order.verify(assetRepository).save(asset);
+        order.verify(blobStore).delete(new BlobRef("default", "old"));
     }
 
     @Test

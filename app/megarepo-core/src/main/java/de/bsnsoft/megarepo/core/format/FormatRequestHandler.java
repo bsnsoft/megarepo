@@ -20,5 +20,18 @@ public interface FormatRequestHandler {
 
     boolean isMetadataPath(String path);
 
+    /**
+     * Whether a group answers this metadata path from the first member that has
+     * it, instead of combining the documents of all members.
+     *
+     * <p>Members behind the one that answered are then not asked at all. That
+     * keeps an unreachable proxy at the end of a group from delaying a package
+     * that a hosted member already delivered, and it keeps the names of internal
+     * packages from being looked up at a public registry.
+     */
+    default boolean isFirstHitMetadata(String path) {
+        return false;
+    }
+
     Optional<FormatResponse> mergeMetadata(RepositoryConfig groupRepo, String path, List<FormatResponse> memberResponses);
 }

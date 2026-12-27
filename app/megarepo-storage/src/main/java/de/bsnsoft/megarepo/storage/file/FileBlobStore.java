@@ -11,9 +11,12 @@ import de.bsnsoft.megarepo.core.storage.BlobStore;
 import de.bsnsoft.megarepo.core.storage.BlobStoreMetrics;
 import de.bsnsoft.megarepo.core.storage.BlobStoreType;
 import de.bsnsoft.megarepo.storage.MultiDigestInputStream;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.io.BufferedInputStream;
 import java.io.FileInputStream;
+import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
@@ -28,6 +31,8 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
 
 public class FileBlobStore implements BlobStore {
+
+    private static final Logger log = LoggerFactory.getLogger(FileBlobStore.class);
 
     private final String name;
     private final ObjectMapper objectMapper;
@@ -130,13 +135,13 @@ public class FileBlobStore implements BlobStore {
     private BlobRef doStore(InputStream data, Map<String, String> headers) {
         String uuid = UUID.randomUUID().toString();
         Path dir = allocator.allocate();
+        Path bytesFile = dir.resolve(uuid + ".bytes");
+        Path tempFile = dir.resolve(uuid + ".bytes.tmp");
+        Path propertiesFile = dir.resolve(uuid + ".properties");
+        boolean stored = false;
 
         try {
             Files.createDirectories(dir);
-
-            Path bytesFile = dir.resolve(uuid + ".bytes");
-            Path tempFile = dir.resolve(uuid + ".bytes.tmp");
-            Path propertiesFile = dir.resolve(uuid + ".properties");
 
             // Wrap stream to compute digests
             MultiDigestInputStream digestStream = new MultiDigestInputStream(data);
@@ -156,6 +161,7 @@ public class FileBlobStore implements BlobStore {
                     size, contentType, checksums, Instant.now(), headers
             );
             objectMapper.writeValue(propertiesFile.toFile(), properties);
+            stored = true;
 
             // Update counters
             blobCount.incrementAndGet();
@@ -172,6 +178,24 @@ public class FileBlobStore implements BlobStore {
             throw new UncheckedIOException("Failed to store blob", e);
         } catch (NoSuchAlgorithmException e) {
             throw new RuntimeException("Missing digest algorithm", e);
+        } finally {
+            if (!stored) {
+                removeRemains(tempFile, bytesFile, propertiesFile);
+            }
+        }
+    }
+
+    /**
+     * A transfer that broke off must not leave its bytes behind. Nothing refers to
+     * them, so nobody would ever delete them.
+     */
+    private static void removeRemains(Path... files) {
+        for (Path file : files) {
+            try {
+                Files.deleteIfExists(file);
+            } catch (IOException e) {
+                log.warn("Could not remove {} after a failed store: {}", file, e.getMessage());
+            }
         }
     }
 
@@ -194,6 +218,13 @@ public class FileBlobStore implements BlobStore {
             BlobProperties properties = objectMapper.readValue(propertiesFile.toFile(), BlobProperties.class);
             InputStream inputStream = new BufferedInputStream(new FileInputStream(bytesFile.toFile()));
             return Optional.of(new Blob(ref, inputStream, properties));
+        } catch (FileNotFoundException e) {
+            if (Files.exists(bytesFile)) {
+                // There, but unreadable (permissions, lost properties file). That is a
+                // fault to report, not a blob that does not exist.
+                throw new UncheckedIOException("Failed to read blob", e);
+            }
+            return Optional.empty(); // deleted since the check above
         } catch (IOException e) {
             throw new UncheckedIOException("Failed to read blob", e);
         }

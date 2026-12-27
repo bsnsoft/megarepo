@@ -50,6 +50,9 @@ scrape_configs:
 | `megarepo_artifacts_uploads_total` | Counter | Files received from clients |
 | `megarepo_proxy_cache_hits_total` | Counter | Requests to a proxy repository answered from its cache |
 | `megarepo_proxy_cache_misses_total` | Counter | Files a proxy repository fetched from upstream, because they were not cached or had expired |
+| `megarepo_proxy_upstream_unavailable` | Gauge | By `repository`: 1 while requests skip the upstream of a proxy repository because it cannot be reached |
+| `megarepo_proxy_upstream_slow` | Gauge | By `repository`: 1 while groups ask the upstream only for what none of their other members has, because it took too long to answer |
+| `megarepo_proxy_upstream_skipped_total` | Counter | By `repository`: requests that did not go to an unreachable upstream |
 
 The counters start at 0 with every start of the application, and each instance counts its
 own requests.
@@ -60,6 +63,8 @@ own requests.
 - **Hits and misses** are counted per proxy repository that was asked, also when a group
   asked it. A file the upstream does not have is neither, and so is an expired copy that is
   served because the upstream cannot be reached.
+
+The upstream metrics of a repository appear with the first request to its upstream.
 
 ### JVM and Spring Boot Metrics (auto-provided)
 
@@ -241,6 +246,15 @@ groups:
         annotations:
           summary: "MegaRepo error rate above 1%"
           description: "HTTP 5xx error rate is {{ $value | humanizePercentage }} over the last 5 minutes."
+
+      - alert: MegaRepoUpstreamUnavailable
+        expr: megarepo_proxy_upstream_unavailable == 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Upstream of {{ $labels.repository }} is unavailable"
+          description: "Proxy repository {{ $labels.repository }} has been serving only cached artifacts for 5 minutes."
 
       - alert: MegaRepoSlowResponses
         expr: |

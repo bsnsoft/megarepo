@@ -5,6 +5,7 @@ import { useToast } from '../../components/Toast';
 import LoadingSpinner from '../../components/LoadingSpinner';
 import FormatBadge from '../../components/FormatBadge';
 import TypeBadge from '../../components/TypeBadge';
+import GroupOrderHint from '../../components/GroupOrderHint';
 import WritePolicyField from '../../components/WritePolicyField';
 import type { Repository, WritePolicy } from '../../types/api';
 
@@ -155,7 +156,10 @@ export default function RepositoryEditPage() {
     }
 
     if (repo.type.toLowerCase() === 'group') {
-      updatedAttributes['group'] = { memberNames: selectedMembers };
+      updatedAttributes['group'] = {
+        ...((updatedAttributes['group'] as Record<string, unknown>) || {}),
+        memberNames: selectedMembers,
+      };
     }
 
     try {
@@ -459,6 +463,11 @@ export default function RepositoryEditPage() {
                     </div>
                   </div>
                 )}
+                <GroupOrderHint
+                  members={selectedMembers}
+                  repositories={availableRepos}
+                  onReorder={setSelectedMembers}
+                />
               </div>
             )}
 
