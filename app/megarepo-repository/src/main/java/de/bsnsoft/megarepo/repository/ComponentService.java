@@ -24,16 +24,19 @@ public class ComponentService {
     private final ComponentJpaRepository componentJpaRepository;
     private final AssetJpaRepository assetJpaRepository;
     private final AssetService assetService;
+    private final ComponentAssetFinder componentAssetFinder;
     private final ApplicationEventPublisher eventPublisher;
 
     public ComponentService(
             ComponentJpaRepository componentJpaRepository,
             AssetJpaRepository assetJpaRepository,
             AssetService assetService,
+            ComponentAssetFinder componentAssetFinder,
             ApplicationEventPublisher eventPublisher) {
         this.componentJpaRepository = componentJpaRepository;
         this.assetJpaRepository = assetJpaRepository;
         this.assetService = assetService;
+        this.componentAssetFinder = componentAssetFinder;
         this.eventPublisher = eventPublisher;
     }
 
@@ -102,6 +105,12 @@ public class ComponentService {
             }
             // We always re-read page 0 because deletions shift the result set.
         } while (!batch.isEmpty());
+
+        // Without this an image would disappear from the component list only and could still be
+        // pulled. Its layers can belong to other tags as well: the garbage collection takes those.
+        componentAssetFinder
+                .unlinkedMainAsset(maybeComponent.get())
+                .ifPresent(asset -> assetService.deleteAsset(asset.getId()));
 
         componentJpaRepository.deleteById(componentId);
         return true;

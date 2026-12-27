@@ -17,6 +17,7 @@ import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
 
 import java.time.Instant;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -47,12 +48,36 @@ class ComponentServiceTest {
     @Mock
     private ApplicationEventPublisher eventPublisher;
 
+    private final Map<String, AssetEntity> tags = new HashMap<>();
+
+    /** A format whose assets do not name their component, like Docker. */
+    private final ComponentAssets imageAssets = new ComponentAssets() {
+        @Override
+        public String format() {
+            return "docker";
+        }
+
+        @Override
+        public Optional<AssetEntity> mainAsset(ComponentEntity component) {
+            return Optional.ofNullable(tags.get(component.getName() + ":" + component.getVersion()));
+        }
+
+        @Override
+        public List<AssetEntity> allAssets(ComponentEntity component) {
+            return mainAsset(component).stream().toList();
+        }
+    };
+
     private ComponentService service;
 
     @BeforeEach
     void setUp() {
         service = new ComponentService(
-                componentJpaRepository, assetJpaRepository, assetService, eventPublisher);
+                componentJpaRepository,
+                assetJpaRepository,
+                assetService,
+                new ComponentAssetFinder(assetJpaRepository, List.of(imageAssets)),
+                eventPublisher);
     }
 
     @Test
@@ -148,6 +173,26 @@ class ComponentServiceTest {
         verify(assetService).deleteAsset(a1.getId());
         verify(assetService).deleteAsset(a2.getId());
         verify(componentJpaRepository).deleteById(componentId);
+    }
+
+    @Test
+    void deletingAnImageDeletesItsTag() {
+        var image = new ComponentEntity();
+        image.setId(UUID.randomUUID());
+        image.setFormat("docker");
+        image.setName("app");
+        image.setVersion("1.0");
+        var tag = new AssetEntity();
+        tag.setId(UUID.randomUUID());
+        tags.put("app:1.0", tag);
+        when(componentJpaRepository.findById(image.getId())).thenReturn(Optional.of(image));
+        when(assetJpaRepository.findByComponentId(eq(image.getId()), any(Pageable.class)))
+                .thenReturn(new PageImpl<>(List.of()));
+
+        assertTrue(service.deleteComponentWithAssets(image.getId()));
+
+        verify(assetService).deleteAsset(tag.getId());
+        verify(componentJpaRepository).deleteById(image.getId());
     }
 
     @Test

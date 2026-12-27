@@ -2,6 +2,9 @@ package de.bsnsoft.megarepo.search;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+import java.util.UUID;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
@@ -39,9 +42,10 @@ class SearchQueryTest {
 
     @Test
     void allFieldsPreserved() {
-        var query = new SearchQuery("spring", "maven-central", "maven2", "org.springframework", "spring-core", "6.1.0", 25, null);
+        var repositories = List.of(UUID.randomUUID());
+        var query = new SearchQuery("spring", repositories, "maven2", "org.springframework", "spring-core", "6.1.0", 25, null);
         assertEquals("spring", query.keyword());
-        assertEquals("maven-central", query.repository());
+        assertEquals(repositories, query.repositoryIds());
         assertEquals("maven2", query.format());
         assertEquals("org.springframework", query.namespace());
         assertEquals("spring-core", query.name());

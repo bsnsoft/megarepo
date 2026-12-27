@@ -2,17 +2,13 @@ package de.bsnsoft.megarepo.rest.controller;
 
 import de.bsnsoft.megarepo.core.exception.NotFoundException;
 import de.bsnsoft.megarepo.core.exception.ValidationException;
-import de.bsnsoft.megarepo.database.entity.AssetEntity;
-import de.bsnsoft.megarepo.database.entity.ComponentEntity;
 import de.bsnsoft.megarepo.database.entity.GroupMemberEntity;
 import de.bsnsoft.megarepo.database.entity.RepositoryEntity;
-import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
 import de.bsnsoft.megarepo.database.repository.GroupMemberJpaRepository;
 import de.bsnsoft.megarepo.database.repository.RepositoryJpaRepository;
 import de.bsnsoft.megarepo.repository.ComponentService;
 import de.bsnsoft.megarepo.rest.dto.common.PageResponse;
-import de.bsnsoft.megarepo.rest.dto.component.AssetXO;
 import de.bsnsoft.megarepo.rest.dto.component.ComponentXO;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
@@ -37,23 +33,30 @@ public class ComponentController {
 
     private static final int PAGE_SIZE = 50;
 
+    /**
+     * The newest version of a component first. The id makes the order complete: with equal
+     * names alone, a page could repeat components of the one before and leave others out.
+     */
+    private static final Sort ORDER = Sort.by(
+            Sort.Order.asc("name"), Sort.Order.asc("namespace"), Sort.Order.desc("createdAt"), Sort.Order.asc("id"));
+
     private final ComponentJpaRepository componentJpaRepository;
-    private final AssetJpaRepository assetJpaRepository;
     private final RepositoryJpaRepository repositoryJpaRepository;
     private final GroupMemberJpaRepository groupMemberJpaRepository;
     private final ComponentService componentService;
+    private final ComponentViews componentViews;
 
     public ComponentController(
             ComponentJpaRepository componentJpaRepository,
-            AssetJpaRepository assetJpaRepository,
             RepositoryJpaRepository repositoryJpaRepository,
             GroupMemberJpaRepository groupMemberJpaRepository,
-            ComponentService componentService) {
+            ComponentService componentService,
+            ComponentViews componentViews) {
         this.componentJpaRepository = componentJpaRepository;
-        this.assetJpaRepository = assetJpaRepository;
         this.repositoryJpaRepository = repositoryJpaRepository;
         this.groupMemberJpaRepository = groupMemberJpaRepository;
         this.componentService = componentService;
+        this.componentViews = componentViews;
     }
 
     @GetMapping
@@ -74,16 +77,16 @@ public class ComponentController {
 
         var pageResult = hasFilter
                 ? componentJpaRepository.findByRepositoryIdAndFilter(
-                        repo.getId(), filter.trim(), PageRequest.of(page, PAGE_SIZE, Sort.by("name")))
+                        repo.getId(), filter.trim(), PageRequest.of(page, PAGE_SIZE, ORDER))
                 : componentJpaRepository.findByRepositoryId(
-                        repo.getId(), PageRequest.of(page, PAGE_SIZE, Sort.by("name")));
+                        repo.getId(), PageRequest.of(page, PAGE_SIZE, ORDER));
 
         var items = pageResult.getContent().stream()
-                .map(c -> toXO(c, repo))
+                .map(c -> componentViews.inList(c, repo))
                 .toList();
 
         String nextToken = pageResult.hasNext() ? encodePage(page + 1) : null;
-        return ResponseEntity.ok(new PageResponse<>(items, nextToken));
+        return ResponseEntity.ok(new PageResponse<>(items, nextToken, pageResult.getTotalElements()));
     }
 
     private ResponseEntity<PageResponse<ComponentXO>> listGroupComponents(
@@ -95,7 +98,7 @@ public class ComponentController {
                 .toList();
 
         if (memberRepoIds.isEmpty()) {
-            return ResponseEntity.ok(new PageResponse<>(List.of(), null));
+            return ResponseEntity.ok(new PageResponse<>(List.of(), null, 0L));
         }
 
         // Build a lookup map of repo ID -> repo entity for the member repos
@@ -104,19 +107,19 @@ public class ComponentController {
 
         var pageResult = filter != null
                 ? componentJpaRepository.findByRepositoryIdInAndFilter(
-                        memberRepoIds, filter, PageRequest.of(page, PAGE_SIZE, Sort.by("name")))
+                        memberRepoIds, filter, PageRequest.of(page, PAGE_SIZE, ORDER))
                 : componentJpaRepository.findByRepositoryIdIn(
-                        memberRepoIds, PageRequest.of(page, PAGE_SIZE, Sort.by("name")));
+                        memberRepoIds, PageRequest.of(page, PAGE_SIZE, ORDER));
 
         var items = pageResult.getContent().stream()
                 .map(c -> {
                     RepositoryEntity memberRepo = repoById.get(c.getRepositoryId());
-                    return toXO(c, memberRepo != null ? memberRepo : groupRepo);
+                    return componentViews.inList(c, memberRepo != null ? memberRepo : groupRepo);
                 })
                 .toList();
 
         String nextToken = pageResult.hasNext() ? encodePage(page + 1) : null;
-        return ResponseEntity.ok(new PageResponse<>(items, nextToken));
+        return ResponseEntity.ok(new PageResponse<>(items, nextToken, pageResult.getTotalElements()));
     }
 
     @GetMapping("/{id}")
@@ -129,7 +132,7 @@ public class ComponentController {
                 .findById(component.getRepositoryId())
                 .orElseThrow(() -> new NotFoundException("Repository not found for component: " + id));
 
-        return ResponseEntity.ok(toXO(component, repo));
+        return ResponseEntity.ok(componentViews.withAllAssets(component, repo));
     }
 
     @DeleteMapping("/{id}")
@@ -142,42 +145,6 @@ public class ComponentController {
             throw new NotFoundException("Component not found: " + id);
         }
         return ResponseEntity.noContent().build();
-    }
-
-    private ComponentXO toXO(ComponentEntity entity, RepositoryEntity repo) {
-        var assets = assetJpaRepository
-                .findByComponentId(entity.getId(), PageRequest.of(0, 100))
-                .getContent()
-                .stream()
-                .map(a -> toAssetXO(a, repo))
-                .toList();
-
-        return new ComponentXO(
-                entity.getId(),
-                repo.getName(),
-                entity.getFormat(),
-                entity.getNamespace(),
-                entity.getName(),
-                entity.getVersion(),
-                assets);
-    }
-
-    private AssetXO toAssetXO(AssetEntity asset, RepositoryEntity repo) {
-        String downloadUrl = "/repository/" + repo.getName() + "/" + asset.getPath();
-        return new AssetXO(
-                asset.getId(),
-                downloadUrl,
-                asset.getPath(),
-                repo.getName(),
-                asset.getFormat(),
-                asset.getChecksumMd5(),
-                asset.getChecksumSha1(),
-                asset.getChecksumSha256(),
-                asset.getChecksumSha512(),
-                asset.getContentType(),
-                asset.getLastModified(),
-                asset.getLastDownloaded(),
-                asset.getSize() != null ? asset.getSize() : 0L);
     }
 
     private int decodePage(String continuationToken) {

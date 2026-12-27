@@ -17,7 +17,10 @@ import de.bsnsoft.megarepo.database.repository.RepositoryJpaRepository;
 import de.bsnsoft.megarepo.repository.ActivityBroadcaster;
 import de.bsnsoft.megarepo.repository.AssetService;
 import de.bsnsoft.megarepo.repository.AuditService;
+import de.bsnsoft.megarepo.repository.ComponentAssetFinder;
 import de.bsnsoft.megarepo.repository.ComponentService;
+import de.bsnsoft.megarepo.search.SearchResult;
+import de.bsnsoft.megarepo.search.SearchService;
 import de.bsnsoft.megarepo.security.SecurityConfig;
 import de.bsnsoft.megarepo.security.auth.AnonymousAccessFilter;
 import de.bsnsoft.megarepo.security.auth.JwtAuthenticationFilter;
@@ -392,12 +395,17 @@ class ArtifactDeletionAuthorizationTest {
         @Bean
         ComponentController componentController(
                 ComponentJpaRepository componentRepo,
-                AssetJpaRepository assetRepo,
                 RepositoryJpaRepository repositoryRepo,
                 GroupMemberJpaRepository groupMemberRepo,
-                ComponentService componentService) {
+                ComponentService componentService,
+                ComponentViews componentViews) {
             return new ComponentController(
-                    componentRepo, assetRepo, repositoryRepo, groupMemberRepo, componentService);
+                    componentRepo, repositoryRepo, groupMemberRepo, componentService, componentViews);
+        }
+
+        @Bean
+        ComponentViews componentViews(AssetJpaRepository assetRepo) {
+            return new ComponentViews(new ComponentAssetFinder(assetRepo, List.of()));
         }
 
         @Bean
@@ -417,10 +425,12 @@ class ArtifactDeletionAuthorizationTest {
 
         @Bean
         SearchController searchController(
-                ComponentJpaRepository componentRepo,
-                AssetJpaRepository assetRepo,
-                RepositoryJpaRepository repositoryRepo) {
-            return new SearchController(componentRepo, assetRepo, repositoryRepo);
+                RepositoryJpaRepository repositoryRepo,
+                GroupMemberJpaRepository groupMemberRepo,
+                ComponentViews componentViews) {
+            SearchService searchService = mock(SearchService.class);
+            when(searchService.searchComponents(any())).thenReturn(new SearchResult<>(List.of(), null, 0));
+            return new SearchController(searchService, repositoryRepo, groupMemberRepo, componentViews);
         }
 
         @Bean
