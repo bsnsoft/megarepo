@@ -110,6 +110,29 @@ class RepositoryPermissionsEndToEndTest extends HostedRepositoryTestBase {
         assertThat(as("alice", "DELETE", "/api/v1/components/" + componentId("team-a"), null).status()).isEqualTo(204);
     }
 
+    /** The restriction is a list of repositories in the query, and an empty one must not mean "all". */
+    @Test
+    @DisplayName("whoever may read no repository finds nothing, whatever they search for")
+    void searchWithoutAnyRepository() {
+        createHosted("unseen", "raw", Map.of());
+        put("/repository/unseen/secret/plan.txt", "x");
+        createRole("no-repository", "nx-metrics-all");
+        createUser("nobody", "no-repository");
+        assertThat(as("nobody", "GET", "/api/v1/repositories", null).json()).isEmpty();
+
+        for (String query : List.of(
+                "", "q=plan", "format=raw", "group=secret", "name=plan.txt", "version=1", "repository=unseen",
+                "q=plan&repository=unseen&format=raw&group=secret&name=plan.txt&version=1")) {
+            assertThat(get("/api/v1/search?" + query).json().path("total").asInt()).as(query).isPositive();
+
+            Response answer = as("nobody", "GET", "/api/v1/search?" + query, null);
+            assertThat(answer.status()).as(query).isEqualTo(200);
+            assertThat(answer.json().path("items")).as(query).isEmpty();
+            assertThat(answer.json().path("total").asInt(-1)).as(query).isZero();
+            assertThat(answer.json().path("continuationToken").isNull()).as(query).isTrue();
+        }
+    }
+
     @Test
     @DisplayName("lists are cut to pages after what the caller may not see is left out")
     void pages() {
