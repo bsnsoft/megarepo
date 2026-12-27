@@ -763,6 +763,8 @@ are enough.
 - **Nobody can lock an account.** Other addresses are not affected. An address the account has
   logged in from during the last 90 days is not limited for this account at all, so somebody who
   guesses behind the same gateway does not stop your builds.
+- **Another spelling of the name is not another account.** `jdoe`, `JDoe` and `jdoe` with a space behind
+  it are counted together.
 - **Repeating the same wrong password counts once.** A forgotten job with an old password does no
   harm to others.
 - Right passwords never count, however many logins there are at the same time.

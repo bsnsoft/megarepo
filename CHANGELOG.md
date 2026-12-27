@@ -67,6 +67,9 @@ in the upgrade guide.
   of the LDAP groups. All versions with LDAP are affected. The name now comes from the directory. If
   somebody already has several accounts and one is locked, none can be used; the log names them at
   the start. See the [upgrade guide](docs/upgrade-guide.md#ldap-accounts-have-one-name).
+- **Another spelling of a name is not good for more guesses** — the limit for wrong passwords counted
+  names with spaces or accents separately, so it could be avoided for LDAP accounts. And an address where
+  the LDAP account `Admin` had logged in was not limited for the local account `admin` either.
 - **Upstreams cannot lead MegaRepo to internal services** — the address of an upstream was
   checked when its repository was saved. A redirect, or another DNS answer later on, could
   reach services on the same machine and the metadata service of the cloud. Every connection

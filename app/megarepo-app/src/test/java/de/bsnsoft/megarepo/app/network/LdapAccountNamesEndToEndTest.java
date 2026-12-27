@@ -170,6 +170,33 @@ class LdapAccountNamesEndToEndTest extends HostedRepositoryTestBase {
     }
 
     @Test
+    @DisplayName("an address where an LDAP account is known is not known for the local account that is called like it")
+    void knownAddresses() {
+        oldAccount("Admin");
+        assertThat(build("Admin", PASSWORD)).as("beside the local account").isEqualTo(200);
+        assertThat(jdbc.queryForList("SELECT DISTINCT user_id FROM known_logins WHERE lower(user_id) = 'admin'", String.class))
+                .contains("Admin");
+        jdbc.update("DELETE FROM known_logins WHERE user_id = 'admin'");
+        // On an instance that does not remember anything yet, the local account has never been here.
+        assertThat(isKnown("admin")).isFalse();
+        assertThat(isKnown("Admin")).isTrue();
+        assertThat(isKnown("ADMIN")).as("leads to the LDAP account").isTrue();
+        assertThat(isKnown("nobody")).isFalse();
+    }
+
+    private boolean isKnown(String name) {
+        try {
+            Class<?> type = Class.forName("de.bsnsoft.megarepo.security.auth.ratelimit.KnownLogins");
+            var isKnown = type.getDeclaredMethod("isKnown", String.class, String.class);
+            isKnown.setAccessible(true);
+            String address = jdbc.queryForList("SELECT address FROM known_logins WHERE user_id = 'Admin'", String.class).getFirst();
+            return (boolean) isKnown.invoke(type.getConstructor(JdbcTemplate.class).newInstance(jdbc), name, address);
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    @Test
     @DisplayName("a deleted LDAP account comes back at the next login, without the roles assigned by hand")
     void deleted() {
         assertThat(build("phoenix", PASSWORD)).isEqualTo(200);
