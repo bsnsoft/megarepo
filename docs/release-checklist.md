@@ -11,6 +11,10 @@ Every push to `main` already builds and publishes
 (`.github/workflows/ci.yml`, job `package`). A named release is therefore mostly
 a decision about what to call the current state, not a separate build.
 
+The weekly run on `main` also rebuilds the current GitHub release under its own tag, so
+that installations with a fixed version get the fixes of the base image. If the scan of
+that run fails, the finding is in a dependency of the release: publish a new version.
+
 ## Pre-release
 
 - [ ] Full local build green: `cd app && ./gradlew build`

@@ -27,6 +27,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          # The version in the jar is `git describe`, which needs the history and the tags.
+          fetch-depth: 0
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
@@ -122,16 +125,18 @@ jobs:
           echo "FULL_VERSION=$FULL_VERSION" >> "$GITHUB_ENV"
           echo "version=$FULL_VERSION" >> "$GITHUB_OUTPUT"
       - name: Build Docker image
-        run: |
-          docker build --build-arg VERSION=$FULL_VERSION \
-            -t bsnsoft/megarepo:$FULL_VERSION \
-            -t bsnsoft/megarepo:latest \
-            app/
+        run: docker build --build-arg VERSION="$FULL_VERSION" -t "bsnsoft/megarepo:$FULL_VERSION" app/
       - name: Push to Docker Hub
         run: |
           echo "${{ secrets.DOCKERHUB_TOKEN }}" | docker login -u "${{ secrets.DOCKERHUB_USERNAME }}" --password-stdin
-          docker push bsnsoft/megarepo:$FULL_VERSION
-          docker push bsnsoft/megarepo:latest
+          docker push "bsnsoft/megarepo:$FULL_VERSION"
+          # `latest` is the tip of main. The weekly rebuild of an older release and a
+          # run that a newer commit has overtaken must not move it back.
+          git fetch --quiet origin main
+          if [ "$(git rev-parse HEAD)" = "$(git rev-parse FETCH_HEAD)" ]; then
+            docker tag "bsnsoft/megarepo:$FULL_VERSION" bsnsoft/megarepo:latest
+            docker push bsnsoft/megarepo:latest
+          fi
 
   # Scans the image that was just published. It runs after the push on purpose: an
   # image with some fixes is better than the previous one with none, so a finding
@@ -167,3 +172,21 @@ jobs:
           ignore-unfixed: true
           exit-code: '1'
           skip-setup-trivy: true
+
+  # The documentation recommends a fixed version. Without this, only `latest` would get
+  # the fixes of the base image that the weekly rebuild is there for.
+  rebuild-release:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Rebuild the current release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          TAG=$(gh release view --json tagName --jq .tagName || true)
+          if [ -z "$TAG" ]; then echo "No release yet"; exit 0; fi
+          gh workflow run ci.yml --ref "$TAG"
