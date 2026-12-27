@@ -1,6 +1,7 @@
 package de.bsnsoft.megarepo.format.docker;
 
 import de.bsnsoft.megarepo.database.entity.CleanupPolicyEntity;
+import de.bsnsoft.megarepo.database.entity.ComponentEntity;
 import de.bsnsoft.megarepo.database.repository.CleanupPolicyJpaRepository;
 import de.bsnsoft.megarepo.tasks.TaskRunner;
 import de.bsnsoft.megarepo.tasks.cleanup.CleanupAssignments;
@@ -69,6 +70,8 @@ class DockerCleanupTest extends DockerRegistryTest {
         cleanUp(NOT_DOWNLOADED_FOR_30_DAYS);
         assertThat(paths()).noneMatch(path -> path.startsWith("v2/app/manifests/"));
         assertThat(paths()).filteredOn(path -> path.startsWith("v2/app/blobs/")).hasSize(2);
+        assertThat(componentRepository.findAll()).as("the component list")
+                .extracting(ComponentEntity::getName).contains("other").doesNotContain("app");
 
         garbageCollector.execute();
         assertThat(paths()).doesNotContain("v2/app/blobs/" + digest(bytes("config")));

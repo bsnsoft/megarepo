@@ -401,6 +401,13 @@ public class DockerAssets {
     boolean deleteManifest(UUID repositoryId, String image, String reference) {
         String checksum = DockerDigest.hex(reference).orElse(null);
         return assetStore.inTransaction(List.of(), rows -> {
+            Set<String> paths = new TreeSet<>(Set.of(manifestPath(image, reference)));
+            if (checksum != null) {
+                paths.addAll(jdbc.queryForList("""
+                        SELECT path FROM assets
+                        WHERE repository_id = ? AND checksum_sha256 = ? AND starts_with(path, ?)
+                        """, String.class, repositoryId, checksum, manifestPath(image, "")));
+            }
             // First the manifest alone: a push that is just adding a tag to it has locked this
             // row, and the next statement has to see that tag.
             int deleted = rows.delete(
@@ -409,8 +416,22 @@ public class DockerAssets {
                 deleted += rows.delete("repository_id = ? AND checksum_sha256 = ? AND starts_with(path, ?)",
                         repositoryId, checksum, manifestPath(image, ""));
             }
+            removeFromLists(rows, repositoryId, paths);
             return deleted > 0;
         });
+    }
+
+    /** Removes the entries of deleted tags and manifests from the component list and the search. */
+    void removeFromLists(UUID repositoryId, Collection<String> deletedPaths) {
+        assetStore.inTransaction(List.of(), rows -> {
+            removeFromLists(rows, repositoryId, new TreeSet<>(deletedPaths));
+            return null;
+        });
+    }
+
+    private void removeFromLists(AssetRows rows, UUID repositoryId, Set<String> deletedPaths) {
+        deletedPaths.forEach(path -> coordinateExtractor.extractFromPath(path)
+                .ifPresent(coordinates -> rows.deleteComponent(repositoryId, coordinates, path)));
     }
 
     /** Deletes a layer or config from this image. Other images keep theirs. */

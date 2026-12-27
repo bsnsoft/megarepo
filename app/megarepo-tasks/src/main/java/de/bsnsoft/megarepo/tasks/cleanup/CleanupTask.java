@@ -87,6 +87,7 @@ public class CleanupTask {
 
     private int deleteAssets(List<AssetEntity> assets) {
         var deleted = assetStore.deleteUnchanged(assets);
+        selection.deleted(deleted);
         for (var asset : deleted) {
             log.debug("Deleted asset: {} (repo={})", asset.getPath(), asset.getRepositoryId());
         }

@@ -37,7 +37,8 @@ public class CleanupSelection {
      * the last path of the one before; with page numbers, every deletion would move the assets
      * behind it forward, and as many of them would be skipped.
      *
-     * @param selected receives the assets the policy takes, page by page, and may delete them
+     * @param selected receives the assets the policy takes, page by page, and may delete them. Then
+     *                 it has to say so to {@link #deleted}
      */
     public void forEachPage(UUID repositoryId, CleanupPolicyEntity policy, Consumer<List<AssetEntity>> selected) {
         var surplusVersions = evaluator.findSurplusVersions(policy, repositoryId, components);
@@ -52,5 +53,10 @@ public class CleanupSelection {
             }
             page = assets.findNextByPath(repositoryId, page.getLast().getPath(), PAGE);
         }
+    }
+
+    /** @param gone assets of one repository */
+    void deleted(List<AssetEntity> gone) {
+        evaluator.deleted(gone);
     }
 }

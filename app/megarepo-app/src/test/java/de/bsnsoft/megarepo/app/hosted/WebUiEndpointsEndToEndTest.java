@@ -129,6 +129,10 @@ class WebUiEndpointsEndToEndTest extends HostedRepositoryTestBase {
         assertThat(get("/repository/ui-images/v2/team/app/manifests/1.0").status()).isEqualTo(404);
         assertThat(get("/repository/ui-images/v2/team/app/manifests/latest").status()).isEqualTo(200);
         assertThat(get("/repository/ui-images/v2/team/app/blobs/" + layer).status()).isEqualTo(200);
+
+        // And the other way round: what clients delete is gone from the list.
+        assertThat(delete("/repository/ui-images/v2/team/app/manifests/latest").status()).isEqualTo(202);
+        assertThat(get("/api/v1/components?repository=ui-images").json().path("items")).isEmpty();
     }
 
     @Test
@@ -227,6 +231,8 @@ class WebUiEndpointsEndToEndTest extends HostedRepositoryTestBase {
         await().atMost(Duration.ofSeconds(20)).until(() ->
                 "OK".equals(get("/api/v1/tasks/" + task.path("id").asText()).json().path("lastRunResult").asText()));
         assertThat(get("/repository/cleaned/new/file.txt").status()).isEqualTo(200);
+        assertThat(get("/api/v1/components?repository=cleaned").json().path("items")).singleElement()
+                .satisfies(left -> assertThat(left.path("group").asText()).isEqualTo("new"));
         assertThat(get("/repository/untouched/old/file.txt").status()).isEqualTo(200);
         assertThat(get("/repository/unknown-criterion/old/file.txt").status()).isEqualTo(200);
     }

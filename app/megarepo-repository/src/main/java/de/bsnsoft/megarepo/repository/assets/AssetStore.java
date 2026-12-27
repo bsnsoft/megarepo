@@ -383,14 +383,19 @@ public class AssetStore {
 
     // ---- Delete ----
 
-    /** @return whether there was such an asset */
+    /**
+     * Deletes an asset, and its component if it was the last one.
+     *
+     * @return whether there was such an asset
+     */
     public boolean delete(UUID assetId) {
-        return inTransaction(List.of(), rows -> rows.delete("id = ?", assetId)) > 0;
+        return inTransaction(List.of(), rows -> rows.deleteWithComponents("id = ?", assetId)) > 0;
     }
 
-    /** @return whether there was such an asset */
+    /** The same for the asset at this path. */
     public boolean delete(UUID repositoryId, String path) {
-        return inTransaction(List.of(), rows -> rows.delete("repository_id = ? AND path = ?", repositoryId, path)) > 0;
+        return inTransaction(List.of(), rows ->
+                rows.deleteWithComponents("repository_id = ? AND path = ?", repositoryId, path)) > 0;
     }
 
     /** Deletes a component with all its assets. Returns whether there was such a component. */
@@ -426,16 +431,20 @@ public class AssetStore {
     }
 
     /**
-     * Deletes assets that are as the caller has seen them. If somebody has uploaded a new version
-     * in the meantime, it is left alone.
+     * Deletes assets that are as the caller has seen them, and the components that have none left.
+     * If somebody has uploaded a new version in the meantime, it is left alone.
      *
      * @return those that were deleted
      */
     public List<AssetEntity> deleteUnchanged(Collection<AssetEntity> seen) {
-        return inTransaction(List.of(), rows -> seen.stream()
-                .filter(asset -> rows.delete(
-                        "id = ? AND blob_ref IS NOT DISTINCT FROM ? AND updated_at = ?",
-                        asset.getId(), asset.getBlobRef(), Timestamp.from(asset.getUpdatedAt())) > 0)
-                .toList());
+        return inTransaction(List.of(), rows -> {
+            List<AssetEntity> deleted = seen.stream()
+                    .filter(asset -> rows.delete(
+                            "id = ? AND blob_ref IS NOT DISTINCT FROM ? AND updated_at = ?",
+                            asset.getId(), asset.getBlobRef(), Timestamp.from(asset.getUpdatedAt())) > 0)
+                    .toList();
+            rows.deleteEmptyComponents(deleted.stream().map(AssetEntity::getComponentId).filter(Objects::nonNull).toList());
+            return deleted;
+        });
     }
 }

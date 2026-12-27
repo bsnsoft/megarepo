@@ -207,6 +207,9 @@ The list of policies shows these repositories now.
 - `DELETE /api/v1/components/{id}` of a Docker image deletes its tag. Before, only the entry in the
   list went, and the image could still be pulled. For the same reason such a component now lists its
   manifest in `assets`, which used to be empty.
+- Whoever deletes the last file of a component, or a Docker tag, deletes the component as well. It used
+  to stay in the list and in the search without files. Those that earlier versions left there stay, and
+  can be deleted in the web UI.
 - `GET /api/v1/search` finds all components, in pages of 50 (`continuationToken`, `total`), and looks
   for every word of `q` in group, name and version. It used to look at the names of the first 50
   components of each repository.

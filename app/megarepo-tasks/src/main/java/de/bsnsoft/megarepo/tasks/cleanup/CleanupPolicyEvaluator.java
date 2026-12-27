@@ -141,6 +141,14 @@ public class CleanupPolicyEvaluator {
         return guard == null ? matching : guard.deletable(matching);
     }
 
+    /** Tells the format of these assets, which are from one repository, that they are deleted. */
+    void deleted(List<AssetEntity> gone) {
+        var guard = gone.isEmpty() ? null : guards.get(gone.getFirst().getFormat());
+        if (guard != null) {
+            guard.deleted(gone);
+        }
+    }
+
     /**
      * The components beyond the number of versions the policy keeps, or empty if the policy
      * does not limit the number of versions.

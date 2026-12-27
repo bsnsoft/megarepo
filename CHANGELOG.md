@@ -72,8 +72,9 @@ in the upgrade guide.
 - **The search finds everything** — it only looked at the first 50 components of each
   repository. It also understands several words, groups and versions as well as pasted
   coordinates (`com.example:library:1.0`), and has pages (`total`, `continuationToken`).
-- Deleting a Docker image deletes its tag. Only the entry in the list went before, and the
-  image could still be pulled.
+- **The component list shows what is there** — deleting a Docker image in the list left its tag,
+  which could still be pulled. It goes with it now. And a component goes with its last file, or
+  its tag: until now it stayed in the list and in the search, and nobody could download it.
 - A blob store that a repository uses can no longer be deleted (409).
 - Blob stores no longer keep counters in `metadata.properties`, and a start no longer counts all
   files. The numbers per blob store on the dashboard are those of the database, as they are in

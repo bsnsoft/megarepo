@@ -493,6 +493,32 @@ class AssetStoreTest extends AssetDatabaseTest {
         assertConsistent();
     }
 
+    /** It would still be in the component list and in the search, and nobody could download it. */
+    @Test
+    @DisplayName("a component goes with its last file, and stays while it has another")
+    void lastFileOfAComponent() {
+        store.store(upload("lib.jar", "content"));
+        var jar = asset("lib.jar");
+        jdbc.update("""
+                INSERT INTO assets (repository_id, component_id, format, path, last_modified, created_at, updated_at)
+                VALUES (?, ?, 'raw', 'lib.pom', now(), now(), now())
+                """, repo.id(), jar.getComponentId());
+
+        assertThat(store.delete(repo.id(), "lib.jar")).isTrue();
+        assertThat(components()).isEqualTo(1);
+        assertThat(store.deleteUnchanged(List.of(asset("lib.pom")))).hasSize(1);
+        assertThat(components()).isZero();
+
+        store.store(upload("lib.jar", "content"));
+        assertThat(components()).isEqualTo(1);
+        assertThat(store.delete(asset("lib.jar").getId())).isTrue();
+        assertThat(components()).isZero();
+    }
+
+    private int components() {
+        return jdbc.queryForObject("SELECT count(*) FROM components", Integer.class);
+    }
+
     private static String sha256(String content) {
         try {
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
