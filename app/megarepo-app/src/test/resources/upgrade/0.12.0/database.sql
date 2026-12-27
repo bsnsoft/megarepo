@@ -996,27 +996,27 @@ INSERT INTO public.anonymous_access_settings VALUES
 --
 
 INSERT INTO public.assets VALUES
-	('b39a255d-a374-42d9-a3e5-e6a6f20c1fb4', '1cb978f6-f6f7-45bd-9ac2-f0edaf5db158', '39a6fbe2-3634-4372-93cf-0d0736425849', 'nuget', 'v3-flatcontainer/upgrade.library/1.0.0/upgrade.library.nuspec', 'nuget-hosted@vol-608/chap-770/40d87a80-80ae-4884-b8f0-4508206b9bf7', 'application/xml', 245, '219bf8c11e30a5fd502e91cf78417d7c', 'b2f88df20b0dc40a5439fcc2f027690b3272218a', '282f09924e085752f5e50f932c3999bad88cd212b01f42c27dd6a8e0b061a2ca', 'c2203b2593299a725a1a5ae9009e4e6c7756d897a2d21e5e058bc7dec4e5c91b950ded97578771e4af8bd7f4b6221c6ecd486a43a5db54e18bfa0254033ce5d7', false, NULL, '2026-12-27 18:46:30.369238+00', 'deployer', '127.0.0.1', '{}', '2026-12-27 18:46:30.369238+00', '2026-12-27 18:46:30.369238+00'),
-	('685c6bbb-0542-4d71-8db0-6f8017435d93', '36d445e4-2152-4baf-aa0c-8bec6ca2a8ae', '098a4f3e-5fee-4984-918b-04c7b06218ec', 'maven2', 'com/example/upgrade/library/1.0.0/library-1.0.0.pom', 'maven-releases@vol-490/chap-644/e7af308e-a102-41b0-a793-ec2bc9b966a8', 'application/xml', 189, '72255956eda78fe9aecafac55f6db8ab', '8ef02caffdffba9327f45d2c486e1de0b4f97a4c', '518d3cdd9315154a5afd78343ffcda000d74d175bff7dc4a348f1bc99bd85f96', '8a0f2086aa8e364db2057e5c67e9c7a0b35d39fe40e372ad28b63ba6d98c13bf05034bf89789027168a4a9bdb583ea327d430b190e682813380166074cd08d54', false, '2026-12-27 18:46:31.208757+00', '2026-12-27 18:46:30.224251+00', 'deployer', '127.0.0.1', '{}', '2026-12-27 18:46:30.224251+00', '2026-12-27 18:46:30.224251+00'),
-	('99d59179-b851-46ca-9b6b-f080476f9780', '91042bd7-d766-45ec-b5db-1e80f7bf6987', '4db198ff-6bd6-46e2-a32d-5dff1ab91d32', 'maven2', 'com/example/upgrade/library/1.1.0-SNAPSHOT/library-1.1.0-20260101.120000-1.jar', 'maven-snapshots@vol-352/chap-405/507f129c-4c68-4576-8ccd-c06855e85ff3', 'application/octet-stream', 275, 'c29398874c3417c02086ecabf1b51e36', 'b8f08b534232f68213d4a3b14fc3f6497763aab1', 'ac3f6aee59b1869baf025e77302302aaa803c8db27ca34e8f685933618bcff3d', '71a13f50ad2bb0eb2fa4747a8ce8cac3e5e379437c3ba38630403eac2b2567902172da349a468aa5e4bd1284dc2b4d976f15af18e308585b39a5117ccab93e8d', false, '2026-12-27 18:46:31.210986+00', '2026-12-27 18:46:30.235924+00', 'deployer', '127.0.0.1', '{}', '2026-12-27 18:46:30.235924+00', '2026-12-27 18:46:30.235924+00'),
-	('6209d176-c377-402c-bb45-3ccd3216cd77', '91042bd7-d766-45ec-b5db-1e80f7bf6987', '4db198ff-6bd6-46e2-a32d-5dff1ab91d32', 'maven2', 'com/example/upgrade/library/1.1.0-SNAPSHOT/library-1.1.0-20260101.120000-1.pom', 'maven-snapshots@vol-352/chap-405/13207c0e-8ed2-463a-8126-cfe2a31e1bc0', 'application/xml', 198, '2dbbe998b4d8f86b97e185513495a6ed', '6d9ebc9945db26667eb55f38a542931d8b9dffe6', 'cbe2cb98fdcb4bfb2b8429db85688dcaf3c27db64f3d31722027595386889655', 'cc13cb4d01a2e2e9535f73c17f4906dc3fa255e25806f31ba309721685ab7f7285c38a36736b57c285a5d9d37a06cd99237c8644a8a463e034cd2df44de9081f', false, '2026-12-27 18:46:31.212706+00', '2026-12-27 18:46:30.242919+00', 'deployer', '127.0.0.1', '{}', '2026-12-27 18:46:30.242919+00', '2026-12-27 18:46:30.242919+00'),
-	('e046e435-0506-45d9-a8d8-40c4d31b226a', 'fe17eb79-74ac-463d-a9eb-922feeab4b05', '12fbf0cc-a102-430d-87d4-d2957deaa998', 'maven2', 'com/example/upgrade/library/2.0.0/library-2.0.0.jar', 'team@vol-363/chap-463/15029073-3c38-4319-9b03-00451ddd7bdd', 'application/octet-stream', 266, 'acc37315fc8e18362ef116bafa60ec4e', '5ae8e2ebd4a46e753c55603da6957b143e3732bf', '0207e10831351a4832dd8e3ca832227453d868ba43481ddab2fd083d3583fc53', '180000ec6f6d035b40c821547ad52e9f2d516bc9329181c39b5dcb929bd6a6214c1e114ae7871170cf9f83b0e97c615d7b5e0b7641c69174949680de27c9a09c', false, '2026-12-27 18:46:31.214448+00', '2026-12-27 18:46:30.254951+00', 'deployer', '127.0.0.1', '{}', '2026-12-27 18:46:30.254951+00', '2026-12-27 18:46:30.254951+00'),
-	('d840723b-7180-45b7-a6cf-ae983085a7f6', 'fe17eb79-74ac-463d-a9eb-922feeab4b05', '12fbf0cc-a102-430d-87d4-d2957deaa998', 'maven2', 'com/example/upgrade/library/2.0.0/library-2.0.0.pom', 'team@vol-363/chap-463/0e882f5f-b47b-4f1c-917d-eef736045edf', 'application/xml', 189, '7fc583362bdd7d83e2f4ff097c3a8305', 'dc7a950a26d2b7daf49d6ae0ec375a35f0c5500f', '0318f77664761d84144bd9445518e8ed414dda22ff655a48b55f768718b3a5a0', '4d767eb461e61684593f6e1c5c6bbe64b666ff251138bb5d8365c9400f8f83c9238e7b5c70298b97e389c495920f2d341f7e97f90b3efef93c177950a6707df9', false, '2026-12-27 18:46:31.216077+00', '2026-12-27 18:46:30.261932+00', 'deployer', '127.0.0.1', '{}', '2026-12-27 18:46:30.261932+00', '2026-12-27 18:46:30.261932+00'),
-	('b6d24500-c6ff-41e7-a654-8f4408313eb2', '1ad39311-6516-48b4-93c3-95d11cf7ae58', '480e719f-cf21-4c9b-9ce3-3601dc5ec750', 'npm', '-/upgrade-library-1.0.0.tgz', 'npm-hosted@vol-962/chap-995/99fee0fe-3201-4b10-a9d6-36a2f5f9f8e1', 'application/gzip', 206, '4eb87705fab6dbc7645a29a4dbd15f44', '0adf8cd04e537fa9edb8941fc62da9ae3a707961', 'eae71149802cf777374d50f697d34a19b224740a6c0bfecc33847861da09d467', '465ff24c910c2dbe96a308565fd613050d027a03d184318444ddbcdc48779d73e9110bcb9f3a2e0014d49ba67cc99b43cc6edc6239c012a21a25d8346b89cffb', false, '2026-12-27 18:46:31.220315+00', '2026-12-27 18:46:30.282035+00', 'deployer', '127.0.0.1', '{}', '2026-12-27 18:46:30.282035+00', '2026-12-27 18:46:30.282035+00'),
-	('520aa68c-e0de-4c10-b5d9-47f7e83c45fd', '1ad39311-6516-48b4-93c3-95d11cf7ae58', '3576fab2-c68e-4af2-a303-ed6f9f191ee5', 'npm', '-/upgrade-library-1.1.0.tgz', 'npm-hosted@vol-962/chap-995/f6ff0fbe-9a12-4c4d-a74b-409b5f8c823a', 'application/gzip', 206, '27f2e1c8a3ac3017cfa08d5137dad210', 'cfcd26e0ef0f79ba86e514047c1fa74e4fc39577', '7e7bfa069f4c52f08dd329e8af13c55ff68aa839d36d637d607089b72048df90', 'c97edc17c3c749363af9e5c75db5876b89608eb46778b8c10adb162654788d47b5a8310e10c72929bce066e275702941ab94ac6d02de2c5bea589ead0eac544f', false, '2026-12-27 18:46:31.221847+00', '2026-12-27 18:46:30.302058+00', 'deployer', '127.0.0.1', '{}', '2026-12-27 18:46:30.302058+00', '2026-12-27 18:46:30.302058+00'),
-	('f54cbae9-7039-4d05-97fb-5087d6f01be8', '1ad39311-6516-48b4-93c3-95d11cf7ae58', '101149a4-9323-412e-87c3-b9c1c20accf6', 'npm', '@upgrade/scoped/-/scoped-1.0.0.tgz', 'npm-hosted@vol-962/chap-995/61b5b1b5-77bb-46e4-bea1-c0845de0ec35', 'application/gzip', 206, '3704e5b76517734214f65b29139d769b', '00b54e9270adcc3b9b8b6744fe952e7e7350f0e1', 'd6f013d10a1f2b1e44b508549d8111d64ec00781188d59aad245bf06a49985c5', '6a2b9af7e0f6cb52845d22cff895b591e3d5ce6780a206ec7cf01e02c1e07860abc400f1835b07d87fbf5a825213ab73ba018b5092bc39538476d6f9053949b6', false, '2026-12-27 18:46:31.223333+00', '2026-12-27 18:46:30.316573+00', 'deployer', '127.0.0.1', '{}', '2026-12-27 18:46:30.316573+00', '2026-12-27 18:46:30.316573+00'),
-	('0cdb4f8e-b24f-4256-bbb7-3d1812167e07', '5af205d6-569d-4a42-859c-1d49f22e9279', '9116e82d-fff1-4c62-a857-feb442be3b22', 'pypi', 'packages/upgrade_library-1.0.0-py3-none-any.whl', 'pypi-hosted@vol-909/chap-613/032a26e9-d1fa-421c-b569-7624564f2929', 'application/octet-stream', 367, 'bbca5a4e3b571e4f5591003cbe4af6a5', 'bf2675ddd6fb282a519d433cf2aca506f68f2304', 'c94d409dd1798f1f56418239152657d8a51036651c0830eae0c044e90eaa1f2f', '3d5526860cd2742afac5fd0cc49a301d9d8a098be4da979b93ea121e3d6969ba99c5a1161da232e867816c6a8a7c9dbde9f3588fa856b43d9b9a483bb55a64e4', false, '2026-12-27 18:46:31.225339+00', '2026-12-27 18:46:30.341999+00', 'deployer', '127.0.0.1', '{}', '2026-12-27 18:46:30.341999+00', '2026-12-27 18:46:30.341999+00'),
-	('69dc4a12-d29a-4929-b669-302f76bd1466', '1cb978f6-f6f7-45bd-9ac2-f0edaf5db158', '39a6fbe2-3634-4372-93cf-0d0736425849', 'nuget', 'v3-flatcontainer/upgrade.library/1.0.0/upgrade.library.1.0.0.nupkg', 'nuget-hosted@vol-608/chap-770/f72b5816-688b-4d42-9f7e-324fd4a62dd8', 'application/zip', 507, 'e980e1b83e2815b14b62e86a9755e6f4', '9c38fc95add2f835c7d5d5f2b16dda072ae6ca45', '7bdb1f2754d03884c6340287b3430040ed1a0c7ef4242456bf13dfd7765445d1', '546d1e30d6340947c5a869c133c10d07151e100cb3426142295f02c31f2a7a1eed74fccd4dbddb06d1085e272cfc48dad3165649312e8cddf104e38758483102', false, '2026-12-27 18:46:31.227352+00', '2026-12-27 18:46:30.369238+00', 'deployer', '127.0.0.1', '{}', '2026-12-27 18:46:30.369238+00', '2026-12-27 18:46:30.369238+00'),
-	('b558abcd-4aba-43e5-a72b-97fa136cd74f', 'c3f424d0-987f-456f-9dba-e9eef50e8d86', 'c639b4b4-7e42-49bc-ba2c-7441248b9255', 'raw', 'docs/every-byte.bin', 'team@vol-363/chap-463/d1f660dc-55b3-43dc-827d-b9440fc60e9f', 'application/octet-stream', 256, 'e2c865db4162bed963bfaa9ef6ac18f0', '4916d6bdb7f78e6803698cab32d1586ea457dfc8', '40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880', '1e7b80bc8edc552c8feeb2780e111477e5bc70465fac1a77b29b35980c3f0ce4a036a6c9462036824bd56801e62af7e9feba5c22ed8a5af877bf7de117dcac6d', false, '2026-12-27 18:46:31.228891+00', '2026-12-27 18:46:30.3783+00', 'deployer', '127.0.0.1', '{}', '2026-12-27 18:46:30.3783+00', '2026-12-27 18:46:30.3783+00'),
-	('4dd14b2e-66c8-4a60-a139-e837bc6cf191', 'b74e3d13-928e-4911-a62d-4ec5c65d704e', '1d4ff683-4bc0-480d-a641-6ace5c9e4bc1', 'raw', 'hello.txt', 'raw-hosted@vol-919/chap-412/271c8a2c-f883-435f-90b9-c13323cc5da0', 'text/plain', 30, '1f2fde9fa86c855915c5d5635bb4f1d7', 'e53a400df6b92b2813aed3f47560803cb253b12e', '958c0c961c4931801379eb9f4b0b6a2ea8ca0a1a9949d1ab210854d732910e55', '532981ccc142be732502929ad55aedc117471105c7775f1566b2fb0493574c9924cd4831699dfa3de1dc22ffb61bc8b2f9b81fd40931a27ebad30143e5d91bd2', false, '2026-12-27 18:46:31.231016+00', '2026-12-27 18:46:30.394148+00', 'deployer', '127.0.0.1', '{}', '2026-12-27 18:46:30.394148+00', '2026-12-27 18:46:30.394148+00'),
-	('e2c1be25-f9ad-47cb-9601-1e9de30f9637', 'c42c6ff3-906a-48bf-9aef-78e3f99e8c56', NULL, 'docker', 'v2/team/app/blobs/sha256:519bbf4427ce65cd05f107f39ad9b781e44ef756339f8343303f898f41e110d0', 'docker-hosted@vol-959/chap-861/d43d1dee-520c-4a0f-9f74-9b70814d8986', 'application/octet-stream', 86, NULL, NULL, '519bbf4427ce65cd05f107f39ad9b781e44ef756339f8343303f898f41e110d0', NULL, false, NULL, '2026-12-27 18:46:30.413396+00', 'deployer', '127.0.0.1', '{}', '2026-12-27 18:46:30.413396+00', '2026-12-27 18:46:30.431661+00'),
-	('aa214a62-c53a-4ecd-a8af-8e93fb1662eb', 'c42c6ff3-906a-48bf-9aef-78e3f99e8c56', NULL, 'docker', 'v2/team/app/blobs/sha256:0f0c35c31c327ace87753e09dc6f5f4875b912e15e079f1e051583dc3c03e3e8', 'docker-hosted@vol-959/chap-861/c88e90ea-2a45-499d-89bd-90e92e6dc002', 'application/octet-stream', 108, NULL, NULL, '0f0c35c31c327ace87753e09dc6f5f4875b912e15e079f1e051583dc3c03e3e8', NULL, false, NULL, '2026-12-27 18:46:30.423259+00', 'deployer', '127.0.0.1', '{}', '2026-12-27 18:46:30.423259+00', '2026-12-27 18:46:30.431661+00'),
-	('f1654040-acb3-480b-8fab-f13b69b42cbc', '36d445e4-2152-4baf-aa0c-8bec6ca2a8ae', '098a4f3e-5fee-4984-918b-04c7b06218ec', 'maven2', 'com/example/upgrade/library/1.0.0/library-1.0.0.jar', 'maven-releases@vol-490/chap-644/71a86bff-9923-4d61-81f2-26c2803b2001', 'application/octet-stream', 266, '530541ffe033805c3e735cbc1970d1e9', 'd203f39514bdb332e382e4b508ed59a2387cddb7', 'b7b6060b3b801e0130da7d4b19aa79ffc07f34156f34e81b2b97d68c26a9e19d', '7697c8d9eb7f8f929e17d3e393d527683ada7c83ced367c88b8efc10f41551898a60f8c5cf101f49c0b43752bc60471d9ece7d9b156b417340d25d16b93c1cd7', false, '2026-12-27 18:46:31.206921+00', '2026-12-27 18:46:30.212017+00', 'deployer', '127.0.0.1', '{}', '2026-12-27 18:46:30.212017+00', '2026-12-27 18:46:30.212017+00'),
-	('d65cfb45-6486-4110-aa66-163af963b1c7', 'c42c6ff3-906a-48bf-9aef-78e3f99e8c56', NULL, 'docker', 'v2/team/app/manifests/1.0', 'docker-hosted@vol-959/chap-861/63531dce-9445-4ffa-8753-c5646b3d5e9c', 'application/vnd.docker.distribution.manifest.v2+json', 439, NULL, NULL, 'ffcc36f52a919eec52b1e837d1545ea14f42b5070dae99ae92f6e7f951d80ab7', NULL, false, '2026-12-27 18:46:31.237732+00', '2026-12-27 18:46:30.431661+00', 'deployer', '127.0.0.1', '{}', '2026-12-27 18:46:30.431661+00', '2026-12-27 18:46:30.431661+00'),
-	('15825e11-9792-43fc-8c36-ee4ace7e2cb8', 'c42c6ff3-906a-48bf-9aef-78e3f99e8c56', NULL, 'docker', 'v2/team/app/manifests/sha256:ffcc36f52a919eec52b1e837d1545ea14f42b5070dae99ae92f6e7f951d80ab7', 'docker-hosted@vol-959/chap-861/63531dce-9445-4ffa-8753-c5646b3d5e9c', 'application/vnd.docker.distribution.manifest.v2+json', 439, NULL, NULL, 'ffcc36f52a919eec52b1e837d1545ea14f42b5070dae99ae92f6e7f951d80ab7', NULL, false, '2026-12-27 18:46:31.237732+00', '2026-12-27 18:46:30.431661+00', 'deployer', '127.0.0.1', '{}', '2026-12-27 18:46:30.431661+00', '2026-12-27 18:46:30.431661+00'),
-	('335eae83-85da-46df-8e58-0607343bb98e', '35b15e6c-8394-4f2f-af79-587f8dd7aa7a', 'fca9a678-d632-414b-a0b3-ddac9596d8a2', 'maven2', 'aopalliance/aopalliance/1.0/aopalliance-1.0.jar', 'team@vol-363/chap-463/6d88e138-906a-4303-93e7-8ac901f437c6', 'application/java-archive', 4467, '04177054e180d09e3998808efa0401c7', '0235ba8b489512805ac13a8f9ea77a1ca5ebe3e8', '0addec670fedcd3f113c5c8091d783280d23f75e3acb841b61a9cdb079376a08', '3f44a932d8c00cfeee2eb057bcd7c301a2d029063e0a916e1e20b3aec4877d19d67a2fd8aaf58fa2d5a00133d1602128a7f50912ffb6cabc7b0fdc7fbda3f8a1', false, '2026-12-27 18:46:31.241141+00', '2026-12-27 18:46:30.718564+00', 'proxy', NULL, '{}', '2026-12-27 18:46:30.718564+00', '2026-12-27 18:46:30.718564+00'),
-	('7787c306-495e-4536-8abf-0699055ed0e2', '069456eb-4e8e-439e-8746-751b52f1a5fe', '27406317-d70d-4bff-9177-2dd7d69e07f4', 'maven2', 'aopalliance/aopalliance/1.0/aopalliance-1.0.pom', 'team@vol-363/chap-463/7e3fc7b4-2152-4c9e-8575-52b462213c7a', 'text/xml', 363, '9888dc04fe79d5afcf43e2697691fff9', '5128a2b0efbba460a1178d07773618e0986ea152', '26e82330157d6b844b67a8064945e206581e772977183e3e31fec6058aa9a59b', 'e15970e4dfe9a5df2d105a5f220f9950b0932e3e3d50534098e21ba2a602da375ecc17e5c0e54af8cf120da50c9148e749ed87e5153353b53bf92f8fced47425', false, '2026-12-27 18:46:31.24275+00', '2026-12-27 18:46:30.841918+00', 'proxy', NULL, '{}', '2026-12-27 18:46:30.841918+00', '2026-12-27 18:46:30.841918+00'),
-	('5d9685da-6a41-43b5-b6ab-2bb4c6e422e0', 'b2c376b0-c618-4af8-baa4-ab79ffc688e6', '4337e145-6bf1-4f80-9009-99fae68f004c', 'maven2', 'aopalliance/aopalliance/1.0/aopalliance-1.0.jar', 'maven-central@vol-237/chap-289/020ee8b4-327c-4169-84a7-746fa2dd8ac6', 'application/java-archive', 4467, '04177054e180d09e3998808efa0401c7', '0235ba8b489512805ac13a8f9ea77a1ca5ebe3e8', '0addec670fedcd3f113c5c8091d783280d23f75e3acb841b61a9cdb079376a08', '3f44a932d8c00cfeee2eb057bcd7c301a2d029063e0a916e1e20b3aec4877d19d67a2fd8aaf58fa2d5a00133d1602128a7f50912ffb6cabc7b0fdc7fbda3f8a1', false, '2026-12-27 18:46:31.239446+00', '2026-12-27 18:46:30.650918+00', 'proxy', NULL, '{}', '2026-12-27 18:46:30.650918+00', '2026-12-27 18:46:30.650918+00');
+	('8d571734-0abb-40fd-a6c0-0062b2976e28', '36038109-de16-45bc-be65-832537fe7f3b', '47a1431f-b197-4d0b-bce2-73b69b6a0e64', 'nuget', 'v3-flatcontainer/upgrade.library/1.0.0/upgrade.library.nuspec', 'nuget-hosted@vol-828/chap-927/5c76af83-7fcd-4cf7-ad9d-dc707fa38541', 'application/xml', 245, '219bf8c11e30a5fd502e91cf78417d7c', 'b2f88df20b0dc40a5439fcc2f027690b3272218a', '282f09924e085752f5e50f932c3999bad88cd212b01f42c27dd6a8e0b061a2ca', 'c2203b2593299a725a1a5ae9009e4e6c7756d897a2d21e5e058bc7dec4e5c91b950ded97578771e4af8bd7f4b6221c6ecd486a43a5db54e18bfa0254033ce5d7', false, NULL, '2026-12-27 18:52:53.444916+00', 'deployer', '127.0.0.1', '{}', '2026-12-27 18:52:53.444916+00', '2026-12-27 18:52:53.444916+00'),
+	('000cad92-cf6e-43f6-a51c-f6b87f1147d4', '1891274b-9579-487d-9e23-64552219296b', 'f6ece033-4e41-42fe-a8cc-789a463e81d6', 'maven2', 'com/example/upgrade/library/1.0.0/library-1.0.0.pom', 'maven-releases@vol-653/chap-074/6455e717-f3cf-435d-a60d-2608df979ce6', 'application/xml', 189, '72255956eda78fe9aecafac55f6db8ab', '8ef02caffdffba9327f45d2c486e1de0b4f97a4c', '518d3cdd9315154a5afd78343ffcda000d74d175bff7dc4a348f1bc99bd85f96', '8a0f2086aa8e364db2057e5c67e9c7a0b35d39fe40e372ad28b63ba6d98c13bf05034bf89789027168a4a9bdb583ea327d430b190e682813380166074cd08d54', false, '2026-12-27 18:52:54.321179+00', '2026-12-27 18:52:53.300675+00', 'deployer', '127.0.0.1', '{}', '2026-12-27 18:52:53.300675+00', '2026-12-27 18:52:53.300675+00'),
+	('0468ca75-2fc1-46df-8489-6338bccebcfc', 'ccc27aea-ca6e-47d8-b66d-708097846169', 'd0bc60bb-7a30-4419-93e3-d97f6730a8ba', 'maven2', 'com/example/upgrade/library/1.1.0-SNAPSHOT/library-1.1.0-20260101.120000-1.jar', 'maven-snapshots@vol-852/chap-945/dd052b02-2b56-465f-80ae-e173db9cd54e', 'application/octet-stream', 275, 'c29398874c3417c02086ecabf1b51e36', 'b8f08b534232f68213d4a3b14fc3f6497763aab1', 'ac3f6aee59b1869baf025e77302302aaa803c8db27ca34e8f685933618bcff3d', '71a13f50ad2bb0eb2fa4747a8ce8cac3e5e379437c3ba38630403eac2b2567902172da349a468aa5e4bd1284dc2b4d976f15af18e308585b39a5117ccab93e8d', false, '2026-12-27 18:52:54.321689+00', '2026-12-27 18:52:53.313794+00', 'deployer', '127.0.0.1', '{}', '2026-12-27 18:52:53.313794+00', '2026-12-27 18:52:53.313794+00'),
+	('577f7882-6dc2-4d91-932d-d5b44fba787b', 'ccc27aea-ca6e-47d8-b66d-708097846169', 'd0bc60bb-7a30-4419-93e3-d97f6730a8ba', 'maven2', 'com/example/upgrade/library/1.1.0-SNAPSHOT/library-1.1.0-20260101.120000-1.pom', 'maven-snapshots@vol-852/chap-945/61fb848d-3c60-45bd-84c4-316642b169e1', 'application/xml', 198, '2dbbe998b4d8f86b97e185513495a6ed', '6d9ebc9945db26667eb55f38a542931d8b9dffe6', 'cbe2cb98fdcb4bfb2b8429db85688dcaf3c27db64f3d31722027595386889655', 'cc13cb4d01a2e2e9535f73c17f4906dc3fa255e25806f31ba309721685ab7f7285c38a36736b57c285a5d9d37a06cd99237c8644a8a463e034cd2df44de9081f', false, '2026-12-27 18:52:54.323334+00', '2026-12-27 18:52:53.322845+00', 'deployer', '127.0.0.1', '{}', '2026-12-27 18:52:53.322845+00', '2026-12-27 18:52:53.322845+00'),
+	('26c8fa4e-5e58-4186-9926-94c08d2558d0', '5c7e92cc-5de7-4433-9f97-557431b1ce70', '27c43635-7ff3-40ea-bbf8-91ee491a85f0', 'maven2', 'com/example/upgrade/library/2.0.0/library-2.0.0.jar', 'team@vol-361/chap-393/8ebb0aab-d6a5-4150-98f3-92d4e312e373', 'application/octet-stream', 266, 'acc37315fc8e18362ef116bafa60ec4e', '5ae8e2ebd4a46e753c55603da6957b143e3732bf', '0207e10831351a4832dd8e3ca832227453d868ba43481ddab2fd083d3583fc53', '180000ec6f6d035b40c821547ad52e9f2d516bc9329181c39b5dcb929bd6a6214c1e114ae7871170cf9f83b0e97c615d7b5e0b7641c69174949680de27c9a09c', false, '2026-12-27 18:52:54.325108+00', '2026-12-27 18:52:53.335789+00', 'deployer', '127.0.0.1', '{}', '2026-12-27 18:52:53.335789+00', '2026-12-27 18:52:53.335789+00'),
+	('2f85113e-06a8-4b38-9aca-a03c1d41e40d', '5c7e92cc-5de7-4433-9f97-557431b1ce70', '27c43635-7ff3-40ea-bbf8-91ee491a85f0', 'maven2', 'com/example/upgrade/library/2.0.0/library-2.0.0.pom', 'team@vol-361/chap-393/fa1f1680-4fe6-4148-8aac-93d7ec7bca22', 'application/xml', 189, '7fc583362bdd7d83e2f4ff097c3a8305', 'dc7a950a26d2b7daf49d6ae0ec375a35f0c5500f', '0318f77664761d84144bd9445518e8ed414dda22ff655a48b55f768718b3a5a0', '4d767eb461e61684593f6e1c5c6bbe64b666ff251138bb5d8365c9400f8f83c9238e7b5c70298b97e389c495920f2d341f7e97f90b3efef93c177950a6707df9', false, '2026-12-27 18:52:54.326659+00', '2026-12-27 18:52:53.343706+00', 'deployer', '127.0.0.1', '{}', '2026-12-27 18:52:53.343706+00', '2026-12-27 18:52:53.343706+00'),
+	('8bb9a448-3134-4485-a092-80140525826c', '621f1eab-495d-458d-bb97-68218642b9f1', '2620f2a9-8153-4f26-ba79-ad03361a7c9b', 'npm', '-/upgrade-library-1.0.0.tgz', 'npm-hosted@vol-98/chap-528/8d1f4da1-80fb-404b-a3be-c9821ff3fa06', 'application/gzip', 206, '802d31581a1539311ae6a256e4edbf60', '5b2198d4daa47fe3bfaa3e4715eddafa63eef93e', '9c58566ec023adbe0bf488026c4fc3d69b7ee04bbfb29937bc3a3d6014c9661b', 'f9eabfb02fa2fa2fcd8bc416a85b11bddfff585919d87fa5b98d23bcd5c875cb87226dc71bf20fd57bf7f6e2f9964e7d62d939950caee7f213f868f8515758d0', false, '2026-12-27 18:52:54.331609+00', '2026-12-27 18:52:53.363792+00', 'deployer', '127.0.0.1', '{}', '2026-12-27 18:52:53.363792+00', '2026-12-27 18:52:53.363792+00'),
+	('55fb57db-1ac2-4073-a741-a76b4ba7699f', '621f1eab-495d-458d-bb97-68218642b9f1', '3a23c290-3168-4afc-80bf-29848a98c0d5', 'npm', '-/upgrade-library-1.1.0.tgz', 'npm-hosted@vol-98/chap-528/cbe6ae8c-22a8-4970-a29e-96b7e126dea4', 'application/gzip', 206, 'fd247437af82c8e1439fe68fc2c7fb3d', '4cf40e119ed85ebbef56a9a66e54b680153f9331', 'a254bf27c66b38c19e5926f5cff7752d8ca7c4d8aa806fab8f3f7d968b318357', 'de4dfc2f8013146887d2421023e662a895b805f99a40847368c1bc9db67bf79c562bdb3c9a3f0cf4a34c09da826824a99c8fc082eaecc0f362c9391108b02d03', false, '2026-12-27 18:52:54.333226+00', '2026-12-27 18:52:53.383706+00', 'deployer', '127.0.0.1', '{}', '2026-12-27 18:52:53.383706+00', '2026-12-27 18:52:53.383706+00'),
+	('9b4759f6-9ad6-4871-bd2b-20411d037c13', '621f1eab-495d-458d-bb97-68218642b9f1', '3bf07b8c-bb75-41fc-b9f6-4ad9ba72b663', 'npm', '@upgrade/scoped/-/scoped-1.0.0.tgz', 'npm-hosted@vol-98/chap-528/e4047163-e9d6-43f3-bc44-7931737992a6', 'application/gzip', 206, '288f5d3ab2ad70686bb0c19a34ffd201', '72c7034385ca3ba52f3a1f838bed3c102107aa1d', '66d5e276325662df8ad8d6ca699552689d75d8b99778d1b07bd8b5591b0bb7b7', '56ac3f56f04a6d72ab949f8779025d3b4032d20b395c09b5fa77e226f61f19f88b35cafab260fe1c27b518714b8c84f921679386c383a27afeb03c8e442c10aa', false, '2026-12-27 18:52:54.334829+00', '2026-12-27 18:52:53.398363+00', 'deployer', '127.0.0.1', '{}', '2026-12-27 18:52:53.398363+00', '2026-12-27 18:52:53.398363+00'),
+	('532842d1-c1ed-491f-9b5d-1579990edf35', '9f2713cc-0c13-43c0-8fbb-c83a51e9a152', 'bd706dcc-12d9-4242-bb60-cb7d4858d6d3', 'pypi', 'packages/upgrade_library-1.0.0-py3-none-any.whl', 'pypi-hosted@vol-503/chap-286/495cecde-e804-4777-9dd7-91393985ced9', 'application/octet-stream', 367, 'bbca5a4e3b571e4f5591003cbe4af6a5', 'bf2675ddd6fb282a519d433cf2aca506f68f2304', 'c94d409dd1798f1f56418239152657d8a51036651c0830eae0c044e90eaa1f2f', '3d5526860cd2742afac5fd0cc49a301d9d8a098be4da979b93ea121e3d6969ba99c5a1161da232e867816c6a8a7c9dbde9f3588fa856b43d9b9a483bb55a64e4', false, '2026-12-27 18:52:54.336932+00', '2026-12-27 18:52:53.420735+00', 'deployer', '127.0.0.1', '{}', '2026-12-27 18:52:53.420735+00', '2026-12-27 18:52:53.420735+00'),
+	('eddf8f84-4bfa-462d-8803-090e90893750', '36038109-de16-45bc-be65-832537fe7f3b', '47a1431f-b197-4d0b-bce2-73b69b6a0e64', 'nuget', 'v3-flatcontainer/upgrade.library/1.0.0/upgrade.library.1.0.0.nupkg', 'nuget-hosted@vol-828/chap-927/c0fa0e96-1de5-4a9a-ab0d-b9e46dc3dee4', 'application/zip', 507, 'e980e1b83e2815b14b62e86a9755e6f4', '9c38fc95add2f835c7d5d5f2b16dda072ae6ca45', '7bdb1f2754d03884c6340287b3430040ed1a0c7ef4242456bf13dfd7765445d1', '546d1e30d6340947c5a869c133c10d07151e100cb3426142295f02c31f2a7a1eed74fccd4dbddb06d1085e272cfc48dad3165649312e8cddf104e38758483102', false, '2026-12-27 18:52:54.339134+00', '2026-12-27 18:52:53.444916+00', 'deployer', '127.0.0.1', '{}', '2026-12-27 18:52:53.444916+00', '2026-12-27 18:52:53.444916+00'),
+	('032f0625-c492-40a4-a142-8a3fcc859e1a', '2f1eb830-c79c-4245-84ea-0f52e57ec334', '60852ecf-02ff-4ddd-ade3-71ec0b83e379', 'raw', 'docs/every-byte.bin', 'team@vol-361/chap-393/ad7906f6-9c71-45b0-a990-d1d8af74372e', 'application/octet-stream', 256, 'e2c865db4162bed963bfaa9ef6ac18f0', '4916d6bdb7f78e6803698cab32d1586ea457dfc8', '40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880', '1e7b80bc8edc552c8feeb2780e111477e5bc70465fac1a77b29b35980c3f0ce4a036a6c9462036824bd56801e62af7e9feba5c22ed8a5af877bf7de117dcac6d', false, '2026-12-27 18:52:54.341234+00', '2026-12-27 18:52:53.454139+00', 'deployer', '127.0.0.1', '{}', '2026-12-27 18:52:53.454139+00', '2026-12-27 18:52:53.454139+00'),
+	('91c345e2-aa31-43dc-9686-ae2019446092', 'b05baf91-e66d-464f-8b83-81852157d2b5', '66ae19f4-27b7-4eab-83b1-1d4110f66b6f', 'raw', 'hello.txt', 'raw-hosted@vol-976/chap-875/bfbef259-12c5-4947-94fd-2242e0c261d0', 'text/plain', 30, '1f2fde9fa86c855915c5d5635bb4f1d7', 'e53a400df6b92b2813aed3f47560803cb253b12e', '958c0c961c4931801379eb9f4b0b6a2ea8ca0a1a9949d1ab210854d732910e55', '532981ccc142be732502929ad55aedc117471105c7775f1566b2fb0493574c9924cd4831699dfa3de1dc22ffb61bc8b2f9b81fd40931a27ebad30143e5d91bd2', false, '2026-12-27 18:52:54.343366+00', '2026-12-27 18:52:53.465901+00', 'deployer', '127.0.0.1', '{}', '2026-12-27 18:52:53.465901+00', '2026-12-27 18:52:53.465901+00'),
+	('31412919-492c-49fa-bec6-2bc4ae2209ff', 'b28c5722-dab7-441f-b4f6-b427be841121', NULL, 'docker', 'v2/team/app/blobs/sha256:519bbf4427ce65cd05f107f39ad9b781e44ef756339f8343303f898f41e110d0', 'docker-hosted@vol-652/chap-901/fca7b24e-a4cc-458c-b90f-af1137d4aba2', 'application/octet-stream', 86, NULL, NULL, '519bbf4427ce65cd05f107f39ad9b781e44ef756339f8343303f898f41e110d0', NULL, false, NULL, '2026-12-27 18:52:53.482149+00', 'deployer', '127.0.0.1', '{}', '2026-12-27 18:52:53.482149+00', '2026-12-27 18:52:53.499407+00'),
+	('d6561b83-b76f-4076-81b1-41c8a76be354', 'b28c5722-dab7-441f-b4f6-b427be841121', NULL, 'docker', 'v2/team/app/blobs/sha256:2cff7a4fc3d2632de21d82d1c42a71e2b54a35378893d627e0a197c789d338a6', 'docker-hosted@vol-652/chap-901/ec64801e-65d9-4d89-869f-d5dd59955c15', 'application/octet-stream', 108, NULL, NULL, '2cff7a4fc3d2632de21d82d1c42a71e2b54a35378893d627e0a197c789d338a6', NULL, false, NULL, '2026-12-27 18:52:53.491869+00', 'deployer', '127.0.0.1', '{}', '2026-12-27 18:52:53.491869+00', '2026-12-27 18:52:53.499407+00'),
+	('5137fe61-4cce-424c-8248-34f2df75fe94', '1891274b-9579-487d-9e23-64552219296b', 'f6ece033-4e41-42fe-a8cc-789a463e81d6', 'maven2', 'com/example/upgrade/library/1.0.0/library-1.0.0.jar', 'maven-releases@vol-653/chap-074/044a650f-a676-4e6d-a247-0ce13b7d5e4c', 'application/octet-stream', 266, '530541ffe033805c3e735cbc1970d1e9', 'd203f39514bdb332e382e4b508ed59a2387cddb7', 'b7b6060b3b801e0130da7d4b19aa79ffc07f34156f34e81b2b97d68c26a9e19d', '7697c8d9eb7f8f929e17d3e393d527683ada7c83ced367c88b8efc10f41551898a60f8c5cf101f49c0b43752bc60471d9ece7d9b156b417340d25d16b93c1cd7', false, '2026-12-27 18:52:54.317895+00', '2026-12-27 18:52:53.288358+00', 'deployer', '127.0.0.1', '{}', '2026-12-27 18:52:53.288358+00', '2026-12-27 18:52:53.288358+00'),
+	('8a054292-2b6a-4445-96a3-cb1531db3682', 'b28c5722-dab7-441f-b4f6-b427be841121', NULL, 'docker', 'v2/team/app/manifests/sha256:61a8a1ce94d7630cee1c39b4990859695f51c408176a5b142915d85cf8f7c40f', 'docker-hosted@vol-652/chap-901/cc0d885f-ea06-4b2e-83c4-a8d0af59acdf', 'application/vnd.docker.distribution.manifest.v2+json', 439, NULL, NULL, '61a8a1ce94d7630cee1c39b4990859695f51c408176a5b142915d85cf8f7c40f', NULL, false, '2026-12-27 18:52:54.355322+00', '2026-12-27 18:52:53.499407+00', 'deployer', '127.0.0.1', '{}', '2026-12-27 18:52:53.499407+00', '2026-12-27 18:52:53.499407+00'),
+	('8ae7828e-7009-4c50-b354-5ecb164dfb29', 'b28c5722-dab7-441f-b4f6-b427be841121', NULL, 'docker', 'v2/team/app/manifests/1.0', 'docker-hosted@vol-652/chap-901/cc0d885f-ea06-4b2e-83c4-a8d0af59acdf', 'application/vnd.docker.distribution.manifest.v2+json', 439, NULL, NULL, '61a8a1ce94d7630cee1c39b4990859695f51c408176a5b142915d85cf8f7c40f', NULL, false, '2026-12-27 18:52:54.355322+00', '2026-12-27 18:52:53.499407+00', 'deployer', '127.0.0.1', '{}', '2026-12-27 18:52:53.499407+00', '2026-12-27 18:52:53.499407+00'),
+	('d89024b7-91a4-4499-b602-1382c77f519b', '299e6785-6d1f-4d91-a3f7-48b4af0732eb', '6ebbec46-4631-4fdb-af61-e242b04690e0', 'maven2', 'aopalliance/aopalliance/1.0/aopalliance-1.0.jar', 'team@vol-361/chap-393/b75b9c34-cacb-47e0-976e-aae24fc4afef', 'application/java-archive', 4467, '04177054e180d09e3998808efa0401c7', '0235ba8b489512805ac13a8f9ea77a1ca5ebe3e8', '0addec670fedcd3f113c5c8091d783280d23f75e3acb841b61a9cdb079376a08', '3f44a932d8c00cfeee2eb057bcd7c301a2d029063e0a916e1e20b3aec4877d19d67a2fd8aaf58fa2d5a00133d1602128a7f50912ffb6cabc7b0fdc7fbda3f8a1', false, '2026-12-27 18:52:54.35884+00', '2026-12-27 18:52:53.847582+00', 'proxy', NULL, '{}', '2026-12-27 18:52:53.847582+00', '2026-12-27 18:52:53.847582+00'),
+	('0c5f3a3e-cab7-4708-8027-77fb93872877', 'c9bf8678-70e8-45cf-995e-2b011c2ade14', 'd33d0e68-2aea-4c1c-a271-53f9c2497507', 'maven2', 'aopalliance/aopalliance/1.0/aopalliance-1.0.pom', 'team@vol-361/chap-393/1bea3b1b-c53c-451e-a1d0-32ba266b943a', 'text/xml', 363, '9888dc04fe79d5afcf43e2697691fff9', '5128a2b0efbba460a1178d07773618e0986ea152', '26e82330157d6b844b67a8064945e206581e772977183e3e31fec6058aa9a59b', 'e15970e4dfe9a5df2d105a5f220f9950b0932e3e3d50534098e21ba2a602da375ecc17e5c0e54af8cf120da50c9148e749ed87e5153353b53bf92f8fced47425', false, '2026-12-27 18:52:54.360499+00', '2026-12-27 18:52:53.959736+00', 'proxy', NULL, '{}', '2026-12-27 18:52:53.959736+00', '2026-12-27 18:52:53.959736+00'),
+	('806f44c6-b19f-43a6-b40e-689dd3dd7932', '22ed0e7b-51e5-45ef-96b8-2e62a54d8ad6', '66029be3-900c-41a8-9754-01567bca886f', 'maven2', 'aopalliance/aopalliance/1.0/aopalliance-1.0.jar', 'maven-central@vol-898/chap-622/239d7d44-7700-4c11-a200-8d6a1b5b863c', 'application/java-archive', 4467, '04177054e180d09e3998808efa0401c7', '0235ba8b489512805ac13a8f9ea77a1ca5ebe3e8', '0addec670fedcd3f113c5c8091d783280d23f75e3acb841b61a9cdb079376a08', '3f44a932d8c00cfeee2eb057bcd7c301a2d029063e0a916e1e20b3aec4877d19d67a2fd8aaf58fa2d5a00133d1602128a7f50912ffb6cabc7b0fdc7fbda3f8a1', false, '2026-12-27 18:52:54.357108+00', '2026-12-27 18:52:53.704862+00', 'proxy', NULL, '{}', '2026-12-27 18:52:53.704862+00', '2026-12-27 18:52:53.704862+00');
 
 
 --
@@ -1024,49 +1024,49 @@ INSERT INTO public.assets VALUES
 --
 
 INSERT INTO public.audit_log VALUES
-	(1, '2026-12-27 18:46:30.21629+00', 'deployer', 'UPLOAD', 'maven-releases', 'com/example/upgrade/library/1.0.0/library-1.0.0.jar', NULL, 266, '127.0.0.1', 'maven2', NULL),
-	(2, '2026-12-27 18:46:30.225134+00', 'deployer', 'UPLOAD', 'maven-releases', 'com/example/upgrade/library/1.0.0/library-1.0.0.pom', NULL, 189, '127.0.0.1', 'maven2', NULL),
-	(3, '2026-12-27 18:46:30.236864+00', 'deployer', 'UPLOAD', 'maven-snapshots', 'com/example/upgrade/library/1.1.0-SNAPSHOT/library-1.1.0-20260101.120000-1.jar', NULL, 275, '127.0.0.1', 'maven2', NULL),
-	(4, '2026-12-27 18:46:30.243616+00', 'deployer', 'UPLOAD', 'maven-snapshots', 'com/example/upgrade/library/1.1.0-SNAPSHOT/library-1.1.0-20260101.120000-1.pom', NULL, 198, '127.0.0.1', 'maven2', NULL),
-	(5, '2026-12-27 18:46:30.256063+00', 'deployer', 'UPLOAD', 'team-releases', 'com/example/upgrade/library/2.0.0/library-2.0.0.jar', NULL, 266, '127.0.0.1', 'maven2', NULL),
-	(6, '2026-12-27 18:46:30.262662+00', 'deployer', 'UPLOAD', 'team-releases', 'com/example/upgrade/library/2.0.0/library-2.0.0.pom', NULL, 189, '127.0.0.1', 'maven2', NULL),
-	(7, '2026-12-27 18:46:30.284738+00', 'deployer', 'UPLOAD', 'npm-hosted', 'upgrade-library', NULL, 742, '127.0.0.1', 'npm', NULL),
-	(8, '2026-12-27 18:46:30.293263+00', 'deployer', 'DOWNLOAD', 'npm-hosted', 'upgrade-library', NULL, 623, '127.0.0.1', 'npm', 7),
-	(9, '2026-12-27 18:46:30.303361+00', 'deployer', 'UPLOAD', 'npm-hosted', 'upgrade-library', NULL, 742, '127.0.0.1', 'npm', NULL),
-	(10, '2026-12-27 18:46:30.308192+00', 'deployer', 'DOWNLOAD', 'npm-hosted', 'upgrade-library', NULL, 1018, '127.0.0.1', 'npm', 4),
-	(11, '2026-12-27 18:46:30.317949+00', 'deployer', 'UPLOAD', 'npm-hosted', '@upgrade/scoped', NULL, 726, '127.0.0.1', 'npm', NULL),
-	(12, '2026-12-27 18:46:30.322377+00', 'deployer', 'DOWNLOAD', 'npm-hosted', '@upgrade/scoped', NULL, 630, '127.0.0.1', 'npm', 3),
-	(13, '2026-12-27 18:46:30.342909+00', 'deployer', 'UPLOAD', 'pypi-hosted', '', NULL, 910, '127.0.0.1', 'pypi', NULL),
-	(14, '2026-12-27 18:46:30.371421+00', 'deployer', 'UPLOAD', 'nuget-hosted', 'api/v2/package', NULL, 677, '127.0.0.1', 'nuget', NULL),
-	(15, '2026-12-27 18:46:30.378948+00', 'deployer', 'UPLOAD', 'team-files', 'docs/every-byte.bin', NULL, 256, '127.0.0.1', 'raw', NULL),
-	(16, '2026-12-27 18:46:30.394912+00', 'deployer', 'UPLOAD', 'raw-hosted', 'hello.txt', NULL, 30, '127.0.0.1', 'raw', NULL),
-	(17, '2026-12-27 18:46:30.414582+00', 'deployer', 'UPLOAD', 'docker-hosted', 'v2/team/app/blobs/uploads/ed393e4c-63b3-47e3-9f32-086367dfc899', NULL, 86, '127.0.0.1', 'docker', NULL),
-	(18, '2026-12-27 18:46:30.423847+00', 'deployer', 'UPLOAD', 'docker-hosted', 'v2/team/app/blobs/uploads/c02ba716-beae-4f43-af98-1017536ced4b', NULL, 108, '127.0.0.1', 'docker', NULL),
-	(19, '2026-12-27 18:46:30.434146+00', 'deployer', 'UPLOAD', 'docker-hosted', 'v2/team/app/manifests/1.0', NULL, 439, '127.0.0.1', 'docker', NULL),
-	(20, '2026-12-27 18:46:30.652298+00', 'deployer', 'PROXY_FETCH', 'maven-central', 'aopalliance/aopalliance/1.0/aopalliance-1.0.jar', 'https://repo1.maven.org/maven2/aopalliance/aopalliance/1.0/aopalliance-1.0.jar', 4467, '127.0.0.1', 'maven2', 16),
-	(21, '2026-12-27 18:46:30.654436+00', 'deployer', 'DOWNLOAD', 'maven-central', 'aopalliance/aopalliance/1.0/aopalliance-1.0.jar', NULL, 4467, '127.0.0.1', 'maven2', 219),
-	(22, '2026-12-27 18:46:30.719886+00', 'deployer', 'PROXY_FETCH', 'partner', 'aopalliance/aopalliance/1.0/aopalliance-1.0.jar', 'https://repo1.maven.org/maven2/aopalliance/aopalliance/1.0/aopalliance-1.0.jar', 4467, '127.0.0.1', 'maven2', 6),
-	(23, '2026-12-27 18:46:30.721459+00', 'deployer', 'DOWNLOAD', 'partner', 'aopalliance/aopalliance/1.0/aopalliance-1.0.jar', NULL, 4467, '127.0.0.1', 'maven2', 65),
-	(24, '2026-12-27 18:46:30.842961+00', 'admin', 'PROXY_FETCH', 'guarded', 'aopalliance/aopalliance/1.0/aopalliance-1.0.pom', 'https://repo1.maven.org/maven2/aopalliance/aopalliance/1.0/aopalliance-1.0.pom', 363, '127.0.0.1', 'maven2', 7),
-	(25, '2026-12-27 18:46:31.207151+00', 'admin', 'DOWNLOAD', 'maven-releases', 'com/example/upgrade/library/1.0.0/library-1.0.0.jar', NULL, 266, '127.0.0.1', 'maven2', 2),
-	(26, '2026-12-27 18:46:31.209178+00', 'admin', 'DOWNLOAD', 'maven-releases', 'com/example/upgrade/library/1.0.0/library-1.0.0.pom', NULL, 189, '127.0.0.1', 'maven2', 1),
-	(27, '2026-12-27 18:46:31.211359+00', 'admin', 'DOWNLOAD', 'maven-snapshots', 'com/example/upgrade/library/1.1.0-SNAPSHOT/library-1.1.0-20260101.120000-1.jar', NULL, 275, '127.0.0.1', 'maven2', 2),
-	(28, '2026-12-27 18:46:31.213204+00', 'admin', 'DOWNLOAD', 'maven-snapshots', 'com/example/upgrade/library/1.1.0-SNAPSHOT/library-1.1.0-20260101.120000-1.pom', NULL, 198, '127.0.0.1', 'maven2', 1),
-	(29, '2026-12-27 18:46:31.214813+00', 'admin', 'DOWNLOAD', 'team-releases', 'com/example/upgrade/library/2.0.0/library-2.0.0.jar', NULL, 266, '127.0.0.1', 'maven2', 1),
-	(30, '2026-12-27 18:46:31.216422+00', 'admin', 'DOWNLOAD', 'team-releases', 'com/example/upgrade/library/2.0.0/library-2.0.0.pom', NULL, 189, '127.0.0.1', 'maven2', 1),
-	(31, '2026-12-27 18:46:31.219067+00', 'admin', 'DOWNLOAD', 'team-maven', 'com/example/upgrade/library/2.0.0/library-2.0.0.jar', NULL, 266, '127.0.0.1', 'maven2', 2),
-	(32, '2026-12-27 18:46:31.220666+00', 'admin', 'DOWNLOAD', 'npm-hosted', '-/upgrade-library-1.0.0.tgz', NULL, 206, '127.0.0.1', 'npm', 1),
-	(33, '2026-12-27 18:46:31.222228+00', 'admin', 'DOWNLOAD', 'npm-hosted', '-/upgrade-library-1.1.0.tgz', NULL, 206, '127.0.0.1', 'npm', 1),
-	(34, '2026-12-27 18:46:31.223626+00', 'admin', 'DOWNLOAD', 'npm-hosted', '@upgrade/scoped/-/scoped-1.0.0.tgz', NULL, 206, '127.0.0.1', 'npm', 1),
-	(35, '2026-12-27 18:46:31.225691+00', 'admin', 'DOWNLOAD', 'pypi-hosted', 'packages/upgrade_library-1.0.0-py3-none-any.whl', NULL, 367, '127.0.0.1', 'pypi', 1),
-	(36, '2026-12-27 18:46:31.22769+00', 'admin', 'DOWNLOAD', 'nuget-hosted', 'v3-flatcontainer/upgrade.library/1.0.0/upgrade.library.1.0.0.nupkg', NULL, 507, '127.0.0.1', 'nuget', 1),
-	(37, '2026-12-27 18:46:31.229402+00', 'admin', 'DOWNLOAD', 'team-files', 'docs/every-byte.bin', NULL, 256, '127.0.0.1', 'raw', 1),
-	(38, '2026-12-27 18:46:31.231371+00', 'admin', 'DOWNLOAD', 'raw-hosted', 'hello.txt', NULL, 30, '127.0.0.1', 'raw', 1),
-	(39, '2026-12-27 18:46:31.234569+00', 'admin', 'DOWNLOAD', 'docker-hosted', 'v2/team/app/blobs/sha256:519bbf4427ce65cd05f107f39ad9b781e44ef756339f8343303f898f41e110d0', NULL, 86, '127.0.0.1', 'docker', 2),
-	(40, '2026-12-27 18:46:31.236124+00', 'admin', 'DOWNLOAD', 'docker-hosted', 'v2/team/app/blobs/sha256:0f0c35c31c327ace87753e09dc6f5f4875b912e15e079f1e051583dc3c03e3e8', NULL, 108, '127.0.0.1', 'docker', 1),
-	(41, '2026-12-27 18:46:31.238097+00', 'admin', 'DOWNLOAD', 'docker-hosted', 'v2/team/app/manifests/1.0', NULL, 439, '127.0.0.1', 'docker', 2),
-	(42, '2026-12-27 18:46:31.239822+00', 'admin', 'DOWNLOAD', 'maven-central', 'aopalliance/aopalliance/1.0/aopalliance-1.0.jar', NULL, 4467, '127.0.0.1', 'maven2', 1),
-	(43, '2026-12-27 18:46:31.241519+00', 'admin', 'DOWNLOAD', 'partner', 'aopalliance/aopalliance/1.0/aopalliance-1.0.jar', NULL, 4467, '127.0.0.1', 'maven2', 1);
+	(1, '2026-12-27 18:52:53.292505+00', 'deployer', 'UPLOAD', 'maven-releases', 'com/example/upgrade/library/1.0.0/library-1.0.0.jar', NULL, 266, '127.0.0.1', 'maven2', NULL),
+	(2, '2026-12-27 18:52:53.301552+00', 'deployer', 'UPLOAD', 'maven-releases', 'com/example/upgrade/library/1.0.0/library-1.0.0.pom', NULL, 189, '127.0.0.1', 'maven2', NULL),
+	(3, '2026-12-27 18:52:53.314851+00', 'deployer', 'UPLOAD', 'maven-snapshots', 'com/example/upgrade/library/1.1.0-SNAPSHOT/library-1.1.0-20260101.120000-1.jar', NULL, 275, '127.0.0.1', 'maven2', NULL),
+	(4, '2026-12-27 18:52:53.323707+00', 'deployer', 'UPLOAD', 'maven-snapshots', 'com/example/upgrade/library/1.1.0-SNAPSHOT/library-1.1.0-20260101.120000-1.pom', NULL, 198, '127.0.0.1', 'maven2', NULL),
+	(5, '2026-12-27 18:52:53.336894+00', 'deployer', 'UPLOAD', 'team-releases', 'com/example/upgrade/library/2.0.0/library-2.0.0.jar', NULL, 266, '127.0.0.1', 'maven2', NULL),
+	(6, '2026-12-27 18:52:53.344482+00', 'deployer', 'UPLOAD', 'team-releases', 'com/example/upgrade/library/2.0.0/library-2.0.0.pom', NULL, 189, '127.0.0.1', 'maven2', NULL),
+	(7, '2026-12-27 18:52:53.366386+00', 'deployer', 'UPLOAD', 'npm-hosted', 'upgrade-library', NULL, 742, '127.0.0.1', 'npm', NULL),
+	(8, '2026-12-27 18:52:53.374491+00', 'deployer', 'DOWNLOAD', 'npm-hosted', 'upgrade-library', NULL, 623, '127.0.0.1', 'npm', 7),
+	(9, '2026-12-27 18:52:53.385234+00', 'deployer', 'UPLOAD', 'npm-hosted', 'upgrade-library', NULL, 742, '127.0.0.1', 'npm', NULL),
+	(10, '2026-12-27 18:52:53.390179+00', 'deployer', 'DOWNLOAD', 'npm-hosted', 'upgrade-library', NULL, 1018, '127.0.0.1', 'npm', 4),
+	(11, '2026-12-27 18:52:53.39996+00', 'deployer', 'UPLOAD', 'npm-hosted', '@upgrade/scoped', NULL, 726, '127.0.0.1', 'npm', NULL),
+	(12, '2026-12-27 18:52:53.404107+00', 'deployer', 'DOWNLOAD', 'npm-hosted', '@upgrade/scoped', NULL, 630, '127.0.0.1', 'npm', 3),
+	(13, '2026-12-27 18:52:53.42168+00', 'deployer', 'UPLOAD', 'pypi-hosted', '', NULL, 910, '127.0.0.1', 'pypi', NULL),
+	(14, '2026-12-27 18:52:53.447306+00', 'deployer', 'UPLOAD', 'nuget-hosted', 'api/v2/package', NULL, 677, '127.0.0.1', 'nuget', NULL),
+	(15, '2026-12-27 18:52:53.454871+00', 'deployer', 'UPLOAD', 'team-files', 'docs/every-byte.bin', NULL, 256, '127.0.0.1', 'raw', NULL),
+	(16, '2026-12-27 18:52:53.466731+00', 'deployer', 'UPLOAD', 'raw-hosted', 'hello.txt', NULL, 30, '127.0.0.1', 'raw', NULL),
+	(17, '2026-12-27 18:52:53.483206+00', 'deployer', 'UPLOAD', 'docker-hosted', 'v2/team/app/blobs/uploads/80303c27-84d8-4132-b73f-150543bbb590', NULL, 86, '127.0.0.1', 'docker', NULL),
+	(18, '2026-12-27 18:52:53.492462+00', 'deployer', 'UPLOAD', 'docker-hosted', 'v2/team/app/blobs/uploads/7481c682-0a7c-4e38-9c40-2f82f00e3ea1', NULL, 108, '127.0.0.1', 'docker', NULL),
+	(19, '2026-12-27 18:52:53.501663+00', 'deployer', 'UPLOAD', 'docker-hosted', 'v2/team/app/manifests/1.0', NULL, 439, '127.0.0.1', 'docker', NULL),
+	(20, '2026-12-27 18:52:53.706309+00', 'deployer', 'PROXY_FETCH', 'maven-central', 'aopalliance/aopalliance/1.0/aopalliance-1.0.jar', 'https://repo1.maven.org/maven2/aopalliance/aopalliance/1.0/aopalliance-1.0.jar', 4467, '127.0.0.1', 'maven2', 12),
+	(21, '2026-12-27 18:52:53.708388+00', 'deployer', 'DOWNLOAD', 'maven-central', 'aopalliance/aopalliance/1.0/aopalliance-1.0.jar', NULL, 4467, '127.0.0.1', 'maven2', 206),
+	(22, '2026-12-27 18:52:53.849137+00', 'deployer', 'PROXY_FETCH', 'partner', 'aopalliance/aopalliance/1.0/aopalliance-1.0.jar', 'https://repo1.maven.org/maven2/aopalliance/aopalliance/1.0/aopalliance-1.0.jar', 4467, '127.0.0.1', 'maven2', 11),
+	(23, '2026-12-27 18:52:53.851131+00', 'deployer', 'DOWNLOAD', 'partner', 'aopalliance/aopalliance/1.0/aopalliance-1.0.jar', NULL, 4467, '127.0.0.1', 'maven2', 141),
+	(24, '2026-12-27 18:52:53.96078+00', 'admin', 'PROXY_FETCH', 'guarded', 'aopalliance/aopalliance/1.0/aopalliance-1.0.pom', 'https://repo1.maven.org/maven2/aopalliance/aopalliance/1.0/aopalliance-1.0.pom', 363, '127.0.0.1', 'maven2', 6),
+	(25, '2026-12-27 18:52:54.318129+00', 'admin', 'DOWNLOAD', 'maven-releases', 'com/example/upgrade/library/1.0.0/library-1.0.0.jar', NULL, 266, '127.0.0.1', 'maven2', 2),
+	(26, '2026-12-27 18:52:54.319948+00', 'admin', 'DOWNLOAD', 'maven-releases', 'com/example/upgrade/library/1.0.0/library-1.0.0.pom', NULL, 189, '127.0.0.1', 'maven2', 1),
+	(27, '2026-12-27 18:52:54.322063+00', 'admin', 'DOWNLOAD', 'maven-snapshots', 'com/example/upgrade/library/1.1.0-SNAPSHOT/library-1.1.0-20260101.120000-1.jar', NULL, 275, '127.0.0.1', 'maven2', 2),
+	(28, '2026-12-27 18:52:54.323873+00', 'admin', 'DOWNLOAD', 'maven-snapshots', 'com/example/upgrade/library/1.1.0-SNAPSHOT/library-1.1.0-20260101.120000-1.pom', NULL, 198, '127.0.0.1', 'maven2', 1),
+	(29, '2026-12-27 18:52:54.325444+00', 'admin', 'DOWNLOAD', 'team-releases', 'com/example/upgrade/library/2.0.0/library-2.0.0.jar', NULL, 266, '127.0.0.1', 'maven2', 1),
+	(30, '2026-12-27 18:52:54.327064+00', 'admin', 'DOWNLOAD', 'team-releases', 'com/example/upgrade/library/2.0.0/library-2.0.0.pom', NULL, 189, '127.0.0.1', 'maven2', 1),
+	(31, '2026-12-27 18:52:54.330072+00', 'admin', 'DOWNLOAD', 'team-maven', 'com/example/upgrade/library/2.0.0/library-2.0.0.jar', NULL, 266, '127.0.0.1', 'maven2', 3),
+	(32, '2026-12-27 18:52:54.331998+00', 'admin', 'DOWNLOAD', 'npm-hosted', '-/upgrade-library-1.0.0.tgz', NULL, 206, '127.0.0.1', 'npm', 1),
+	(33, '2026-12-27 18:52:54.333684+00', 'admin', 'DOWNLOAD', 'npm-hosted', '-/upgrade-library-1.1.0.tgz', NULL, 206, '127.0.0.1', 'npm', 1),
+	(34, '2026-12-27 18:52:54.335129+00', 'admin', 'DOWNLOAD', 'npm-hosted', '@upgrade/scoped/-/scoped-1.0.0.tgz', NULL, 206, '127.0.0.1', 'npm', 1),
+	(35, '2026-12-27 18:52:54.33732+00', 'admin', 'DOWNLOAD', 'pypi-hosted', 'packages/upgrade_library-1.0.0-py3-none-any.whl', NULL, 367, '127.0.0.1', 'pypi', 2),
+	(36, '2026-12-27 18:52:54.339548+00', 'admin', 'DOWNLOAD', 'nuget-hosted', 'v3-flatcontainer/upgrade.library/1.0.0/upgrade.library.1.0.0.nupkg', NULL, 507, '127.0.0.1', 'nuget', 2),
+	(37, '2026-12-27 18:52:54.341676+00', 'admin', 'DOWNLOAD', 'team-files', 'docs/every-byte.bin', NULL, 256, '127.0.0.1', 'raw', 1),
+	(38, '2026-12-27 18:52:54.343794+00', 'admin', 'DOWNLOAD', 'raw-hosted', 'hello.txt', NULL, 30, '127.0.0.1', 'raw', 1),
+	(39, '2026-12-27 18:52:54.347365+00', 'admin', 'DOWNLOAD', 'docker-hosted', 'v2/team/app/blobs/sha256:519bbf4427ce65cd05f107f39ad9b781e44ef756339f8343303f898f41e110d0', NULL, 86, '127.0.0.1', 'docker', 3),
+	(40, '2026-12-27 18:52:54.353009+00', 'admin', 'DOWNLOAD', 'docker-hosted', 'v2/team/app/blobs/sha256:2cff7a4fc3d2632de21d82d1c42a71e2b54a35378893d627e0a197c789d338a6', NULL, 108, '127.0.0.1', 'docker', 5),
+	(41, '2026-12-27 18:52:54.355596+00', 'admin', 'DOWNLOAD', 'docker-hosted', 'v2/team/app/manifests/1.0', NULL, 439, '127.0.0.1', 'docker', 2),
+	(42, '2026-12-27 18:52:54.357509+00', 'admin', 'DOWNLOAD', 'maven-central', 'aopalliance/aopalliance/1.0/aopalliance-1.0.jar', NULL, 4467, '127.0.0.1', 'maven2', 1),
+	(43, '2026-12-27 18:52:54.359197+00', 'admin', 'DOWNLOAD', 'partner', 'aopalliance/aopalliance/1.0/aopalliance-1.0.jar', NULL, 4467, '127.0.0.1', 'maven2', 1);
 
 
 --
@@ -1086,25 +1086,25 @@ INSERT INTO public.audit_log VALUES
 --
 
 INSERT INTO public.blob_stores VALUES
-	('default', 'file', '{"path": "data/blobs/default"}', 'STARTED', '2026-12-27 18:46:26.663984+00', '2026-12-27 18:46:26.663984+00'),
-	('maven-releases', 'File', '{"path": "data/blobs/maven-releases"}', 'STARTED', '2026-12-27 18:46:28.633701+00', '2026-12-27 18:46:28.633701+00'),
-	('maven-snapshots', 'File', '{"path": "data/blobs/maven-snapshots"}', 'STARTED', '2026-12-27 18:46:28.645214+00', '2026-12-27 18:46:28.645214+00'),
-	('maven-central', 'File', '{"path": "data/blobs/maven-central"}', 'STARTED', '2026-12-27 18:46:28.647191+00', '2026-12-27 18:46:28.647191+00'),
-	('maven-public', 'File', '{"path": "data/blobs/maven-public"}', 'STARTED', '2026-12-27 18:46:28.648914+00', '2026-12-27 18:46:28.648914+00'),
-	('npm-hosted', 'File', '{"path": "data/blobs/npm-hosted"}', 'STARTED', '2026-12-27 18:46:28.6642+00', '2026-12-27 18:46:28.6642+00'),
-	('npm-proxy', 'File', '{"path": "data/blobs/npm-proxy"}', 'STARTED', '2026-12-27 18:46:28.666164+00', '2026-12-27 18:46:28.666164+00'),
-	('npm-public', 'File', '{"path": "data/blobs/npm-public"}', 'STARTED', '2026-12-27 18:46:28.668018+00', '2026-12-27 18:46:28.668018+00'),
-	('pypi-hosted', 'File', '{"path": "data/blobs/pypi-hosted"}', 'STARTED', '2026-12-27 18:46:28.672389+00', '2026-12-27 18:46:28.672389+00'),
-	('pypi-proxy', 'File', '{"path": "data/blobs/pypi-proxy"}', 'STARTED', '2026-12-27 18:46:28.673898+00', '2026-12-27 18:46:28.673898+00'),
-	('pypi-public', 'File', '{"path": "data/blobs/pypi-public"}', 'STARTED', '2026-12-27 18:46:28.67545+00', '2026-12-27 18:46:28.67545+00'),
-	('nuget-hosted', 'File', '{"path": "data/blobs/nuget-hosted"}', 'STARTED', '2026-12-27 18:46:28.679246+00', '2026-12-27 18:46:28.679246+00'),
-	('nuget-proxy', 'File', '{"path": "data/blobs/nuget-proxy"}', 'STARTED', '2026-12-27 18:46:28.681107+00', '2026-12-27 18:46:28.681107+00'),
-	('nuget-public', 'File', '{"path": "data/blobs/nuget-public"}', 'STARTED', '2026-12-27 18:46:28.682758+00', '2026-12-27 18:46:28.682758+00'),
-	('raw-hosted', 'File', '{"path": "data/blobs/raw-hosted"}', 'STARTED', '2026-12-27 18:46:28.686127+00', '2026-12-27 18:46:28.686127+00'),
-	('docker-hosted', 'File', '{"path": "data/blobs/docker-hosted"}', 'STARTED', '2026-12-27 18:46:28.688188+00', '2026-12-27 18:46:28.688188+00'),
-	('docker-hub-proxy', 'File', '{"path": "data/blobs/docker-hub-proxy"}', 'STARTED', '2026-12-27 18:46:28.689786+00', '2026-12-27 18:46:28.689786+00'),
-	('docker-public', 'File', '{"path": "data/blobs/docker-public"}', 'STARTED', '2026-12-27 18:46:28.691325+00', '2026-12-27 18:46:28.691325+00'),
-	('team', 'File', '{"path": "data/blobs/team"}', 'STARTED', '2026-12-27 18:46:30.006488+00', '2026-12-27 18:46:30.006488+00');
+	('default', 'file', '{"path": "data/blobs/default"}', 'STARTED', '2026-12-27 18:52:49.774844+00', '2026-12-27 18:52:49.774844+00'),
+	('maven-releases', 'File', '{"path": "data/blobs/maven-releases"}', 'STARTED', '2026-12-27 18:52:51.76991+00', '2026-12-27 18:52:51.76991+00'),
+	('maven-snapshots', 'File', '{"path": "data/blobs/maven-snapshots"}', 'STARTED', '2026-12-27 18:52:51.781828+00', '2026-12-27 18:52:51.781828+00'),
+	('maven-central', 'File', '{"path": "data/blobs/maven-central"}', 'STARTED', '2026-12-27 18:52:51.783832+00', '2026-12-27 18:52:51.783832+00'),
+	('maven-public', 'File', '{"path": "data/blobs/maven-public"}', 'STARTED', '2026-12-27 18:52:51.78558+00', '2026-12-27 18:52:51.78558+00'),
+	('npm-hosted', 'File', '{"path": "data/blobs/npm-hosted"}', 'STARTED', '2026-12-27 18:52:51.800819+00', '2026-12-27 18:52:51.800819+00'),
+	('npm-proxy', 'File', '{"path": "data/blobs/npm-proxy"}', 'STARTED', '2026-12-27 18:52:51.802762+00', '2026-12-27 18:52:51.802762+00'),
+	('npm-public', 'File', '{"path": "data/blobs/npm-public"}', 'STARTED', '2026-12-27 18:52:51.804562+00', '2026-12-27 18:52:51.804562+00'),
+	('pypi-hosted', 'File', '{"path": "data/blobs/pypi-hosted"}', 'STARTED', '2026-12-27 18:52:51.809427+00', '2026-12-27 18:52:51.809427+00'),
+	('pypi-proxy', 'File', '{"path": "data/blobs/pypi-proxy"}', 'STARTED', '2026-12-27 18:52:51.81116+00', '2026-12-27 18:52:51.81116+00'),
+	('pypi-public', 'File', '{"path": "data/blobs/pypi-public"}', 'STARTED', '2026-12-27 18:52:51.812896+00', '2026-12-27 18:52:51.812896+00'),
+	('nuget-hosted', 'File', '{"path": "data/blobs/nuget-hosted"}', 'STARTED', '2026-12-27 18:52:51.816713+00', '2026-12-27 18:52:51.816713+00'),
+	('nuget-proxy', 'File', '{"path": "data/blobs/nuget-proxy"}', 'STARTED', '2026-12-27 18:52:51.818398+00', '2026-12-27 18:52:51.818398+00'),
+	('nuget-public', 'File', '{"path": "data/blobs/nuget-public"}', 'STARTED', '2026-12-27 18:52:51.819938+00', '2026-12-27 18:52:51.819938+00'),
+	('raw-hosted', 'File', '{"path": "data/blobs/raw-hosted"}', 'STARTED', '2026-12-27 18:52:51.823567+00', '2026-12-27 18:52:51.823567+00'),
+	('docker-hosted', 'File', '{"path": "data/blobs/docker-hosted"}', 'STARTED', '2026-12-27 18:52:51.825403+00', '2026-12-27 18:52:51.825403+00'),
+	('docker-hub-proxy', 'File', '{"path": "data/blobs/docker-hub-proxy"}', 'STARTED', '2026-12-27 18:52:51.827054+00', '2026-12-27 18:52:51.827054+00'),
+	('docker-public', 'File', '{"path": "data/blobs/docker-public"}', 'STARTED', '2026-12-27 18:52:51.828621+00', '2026-12-27 18:52:51.828621+00'),
+	('team', 'File', '{"path": "data/blobs/team"}', 'STARTED', '2026-12-27 18:52:53.168754+00', '2026-12-27 18:52:53.168754+00');
 
 
 --
@@ -1112,8 +1112,8 @@ INSERT INTO public.blob_stores VALUES
 --
 
 INSERT INTO public.cleanup_policies VALUES
-	('old-snapshots', 'maven2', 'Upgrade test', '{"lastDownloadedDays": 30}', '2026-12-27 18:46:30.880934+00'),
-	('unused-files', 'raw', 'Upgrade test', '{"lastDownloaded": 365}', '2026-12-27 18:46:30.916999+00');
+	('old-snapshots', 'maven2', 'Upgrade test', '{"lastDownloadedDays": 30}', '2026-12-27 18:52:53.99558+00'),
+	('unused-files', 'raw', 'Upgrade test', '{"lastDownloaded": 365}', '2026-12-27 18:52:54.029507+00');
 
 
 --
@@ -1121,20 +1121,20 @@ INSERT INTO public.cleanup_policies VALUES
 --
 
 INSERT INTO public.components VALUES
-	('098a4f3e-5fee-4984-918b-04c7b06218ec', '36d445e4-2152-4baf-aa0c-8bec6ca2a8ae', 'maven2', 'com.example.upgrade', 'library', '1.0.0', '{}', '2026-12-27 18:46:30.212017+00', '2026-12-27 18:46:30.212017+00'),
-	('4db198ff-6bd6-46e2-a32d-5dff1ab91d32', '91042bd7-d766-45ec-b5db-1e80f7bf6987', 'maven2', 'com.example.upgrade', 'library', '1.1.0-SNAPSHOT', '{}', '2026-12-27 18:46:30.235924+00', '2026-12-27 18:46:30.235924+00'),
-	('12fbf0cc-a102-430d-87d4-d2957deaa998', 'fe17eb79-74ac-463d-a9eb-922feeab4b05', 'maven2', 'com.example.upgrade', 'library', '2.0.0', '{}', '2026-12-27 18:46:30.254951+00', '2026-12-27 18:46:30.254951+00'),
-	('480e719f-cf21-4c9b-9ce3-3601dc5ec750', '1ad39311-6516-48b4-93c3-95d11cf7ae58', 'npm', NULL, 'upgrade-library', '1.0.0', '{"manifest": {"main": "index.js", "name": "upgrade-library", "version": "1.0.0"}}', '2026-12-27 18:46:30.282035+00', '2026-12-27 18:46:30.282035+00'),
-	('3576fab2-c68e-4af2-a303-ed6f9f191ee5', '1ad39311-6516-48b4-93c3-95d11cf7ae58', 'npm', NULL, 'upgrade-library', '1.1.0', '{"manifest": {"main": "index.js", "name": "upgrade-library", "version": "1.1.0"}}', '2026-12-27 18:46:30.302058+00', '2026-12-27 18:46:30.302058+00'),
-	('101149a4-9323-412e-87c3-b9c1c20accf6', '1ad39311-6516-48b4-93c3-95d11cf7ae58', 'npm', '@upgrade', 'scoped', '1.0.0', '{"manifest": {"main": "index.js", "name": "@upgrade/scoped", "version": "1.0.0"}}', '2026-12-27 18:46:30.316573+00', '2026-12-27 18:46:30.316573+00'),
-	('9116e82d-fff1-4c62-a857-feb442be3b22', '5af205d6-569d-4a42-859c-1d49f22e9279', 'pypi', NULL, 'upgrade-library', '1.0.0', '{}', '2026-12-27 18:46:30.341999+00', '2026-12-27 18:46:30.341999+00'),
-	('39a6fbe2-3634-4372-93cf-0d0736425849', '1cb978f6-f6f7-45bd-9ac2-f0edaf5db158', 'nuget', NULL, 'upgrade.library', '1.0.0', '{"authors": "upgrade-test", "originalId": "Upgrade.Library", "description": "Upgrade test", "dependencies": "[]", "originalVersion": "1.0.0"}', '2026-12-27 18:46:30.369238+00', '2026-12-27 18:46:30.369238+00'),
-	('c639b4b4-7e42-49bc-ba2c-7441248b9255', 'c3f424d0-987f-456f-9dba-e9eef50e8d86', 'raw', 'docs', 'every-byte.bin', '1', '{}', '2026-12-27 18:46:30.3783+00', '2026-12-27 18:46:30.3783+00'),
-	('1d4ff683-4bc0-480d-a641-6ace5c9e4bc1', 'b74e3d13-928e-4911-a62d-4ec5c65d704e', 'raw', NULL, 'hello.txt', '1', '{}', '2026-12-27 18:46:30.394148+00', '2026-12-27 18:46:30.394148+00'),
-	('ea3ce652-f232-4408-8de6-2801382d8acb', 'c42c6ff3-906a-48bf-9aef-78e3f99e8c56', 'docker', 'team', 'app', '1.0', '{}', '2026-12-27 18:46:30.431661+00', '2026-12-27 18:46:30.431661+00'),
-	('4337e145-6bf1-4f80-9009-99fae68f004c', 'b2c376b0-c618-4af8-baa4-ab79ffc688e6', 'maven2', 'aopalliance', 'aopalliance', '1.0', '{}', '2026-12-27 18:46:30.650918+00', '2026-12-27 18:46:30.650918+00'),
-	('fca9a678-d632-414b-a0b3-ddac9596d8a2', '35b15e6c-8394-4f2f-af79-587f8dd7aa7a', 'maven2', 'aopalliance', 'aopalliance', '1.0', '{}', '2026-12-27 18:46:30.718564+00', '2026-12-27 18:46:30.718564+00'),
-	('27406317-d70d-4bff-9177-2dd7d69e07f4', '069456eb-4e8e-439e-8746-751b52f1a5fe', 'maven2', 'aopalliance', 'aopalliance', '1.0', '{}', '2026-12-27 18:46:30.841918+00', '2026-12-27 18:46:30.841918+00');
+	('f6ece033-4e41-42fe-a8cc-789a463e81d6', '1891274b-9579-487d-9e23-64552219296b', 'maven2', 'com.example.upgrade', 'library', '1.0.0', '{}', '2026-12-27 18:52:53.288358+00', '2026-12-27 18:52:53.288358+00'),
+	('d0bc60bb-7a30-4419-93e3-d97f6730a8ba', 'ccc27aea-ca6e-47d8-b66d-708097846169', 'maven2', 'com.example.upgrade', 'library', '1.1.0-SNAPSHOT', '{}', '2026-12-27 18:52:53.313794+00', '2026-12-27 18:52:53.313794+00'),
+	('27c43635-7ff3-40ea-bbf8-91ee491a85f0', '5c7e92cc-5de7-4433-9f97-557431b1ce70', 'maven2', 'com.example.upgrade', 'library', '2.0.0', '{}', '2026-12-27 18:52:53.335789+00', '2026-12-27 18:52:53.335789+00'),
+	('2620f2a9-8153-4f26-ba79-ad03361a7c9b', '621f1eab-495d-458d-bb97-68218642b9f1', 'npm', NULL, 'upgrade-library', '1.0.0', '{"manifest": {"main": "index.js", "name": "upgrade-library", "version": "1.0.0"}}', '2026-12-27 18:52:53.363792+00', '2026-12-27 18:52:53.363792+00'),
+	('3a23c290-3168-4afc-80bf-29848a98c0d5', '621f1eab-495d-458d-bb97-68218642b9f1', 'npm', NULL, 'upgrade-library', '1.1.0', '{"manifest": {"main": "index.js", "name": "upgrade-library", "version": "1.1.0"}}', '2026-12-27 18:52:53.383706+00', '2026-12-27 18:52:53.383706+00'),
+	('3bf07b8c-bb75-41fc-b9f6-4ad9ba72b663', '621f1eab-495d-458d-bb97-68218642b9f1', 'npm', '@upgrade', 'scoped', '1.0.0', '{"manifest": {"main": "index.js", "name": "@upgrade/scoped", "version": "1.0.0"}}', '2026-12-27 18:52:53.398363+00', '2026-12-27 18:52:53.398363+00'),
+	('bd706dcc-12d9-4242-bb60-cb7d4858d6d3', '9f2713cc-0c13-43c0-8fbb-c83a51e9a152', 'pypi', NULL, 'upgrade-library', '1.0.0', '{}', '2026-12-27 18:52:53.420735+00', '2026-12-27 18:52:53.420735+00'),
+	('47a1431f-b197-4d0b-bce2-73b69b6a0e64', '36038109-de16-45bc-be65-832537fe7f3b', 'nuget', NULL, 'upgrade.library', '1.0.0', '{"authors": "upgrade-test", "originalId": "Upgrade.Library", "description": "Upgrade test", "dependencies": "[]", "originalVersion": "1.0.0"}', '2026-12-27 18:52:53.444916+00', '2026-12-27 18:52:53.444916+00'),
+	('60852ecf-02ff-4ddd-ade3-71ec0b83e379', '2f1eb830-c79c-4245-84ea-0f52e57ec334', 'raw', 'docs', 'every-byte.bin', '1', '{}', '2026-12-27 18:52:53.454139+00', '2026-12-27 18:52:53.454139+00'),
+	('66ae19f4-27b7-4eab-83b1-1d4110f66b6f', 'b05baf91-e66d-464f-8b83-81852157d2b5', 'raw', NULL, 'hello.txt', '1', '{}', '2026-12-27 18:52:53.465901+00', '2026-12-27 18:52:53.465901+00'),
+	('a8fe6a65-5b25-4f2b-9bc4-f3007127d524', 'b28c5722-dab7-441f-b4f6-b427be841121', 'docker', 'team', 'app', '1.0', '{}', '2026-12-27 18:52:53.499407+00', '2026-12-27 18:52:53.499407+00'),
+	('66029be3-900c-41a8-9754-01567bca886f', '22ed0e7b-51e5-45ef-96b8-2e62a54d8ad6', 'maven2', 'aopalliance', 'aopalliance', '1.0', '{}', '2026-12-27 18:52:53.704862+00', '2026-12-27 18:52:53.704862+00'),
+	('6ebbec46-4631-4fdb-af61-e242b04690e0', '299e6785-6d1f-4d91-a3f7-48b4af0732eb', 'maven2', 'aopalliance', 'aopalliance', '1.0', '{}', '2026-12-27 18:52:53.847582+00', '2026-12-27 18:52:53.847582+00'),
+	('d33d0e68-2aea-4c1c-a271-53f9c2497507', 'c9bf8678-70e8-45cf-995e-2b011c2ade14', 'maven2', 'aopalliance', 'aopalliance', '1.0', '{}', '2026-12-27 18:52:53.959736+00', '2026-12-27 18:52:53.959736+00');
 
 
 --
@@ -1160,7 +1160,7 @@ INSERT INTO public.components VALUES
 --
 
 INSERT INTO public.firewall_component_facts VALUES
-	('pkg:maven/aopalliance/aopalliance@1.0', 'maven', 'UNKNOWN', NULL, '{}', NULL, NULL, NULL, 0, NULL, '2026-12-27 18:46:30.851793+00', '2026-12-27 18:46:30.851793+00');
+	('pkg:maven/aopalliance/aopalliance@1.0', 'maven', 'UNKNOWN', NULL, '{}', NULL, NULL, NULL, 0, NULL, '2026-12-27 18:52:53.968757+00', '2026-12-27 18:52:53.968757+00');
 
 
 --
@@ -1168,7 +1168,7 @@ INSERT INTO public.firewall_component_facts VALUES
 --
 
 INSERT INTO public.firewall_enforcement_settings VALUES
-	(1, true, true, '2026-12-27 18:46:30.774993+00', '2026-12-27 18:46:30.774993+00', 'admin');
+	(1, true, true, '2026-12-27 18:52:53.911371+00', '2026-12-27 18:52:53.911371+00', 'admin');
 
 
 --
@@ -1182,8 +1182,8 @@ INSERT INTO public.firewall_enforcement_settings VALUES
 --
 
 INSERT INTO public.firewall_policy VALUES
-	('11f4c922-d183-41a9-9a51-93570f8c4e5d', 'Default', 'Blocks components with a critical advisory (CVSS >= 9.0) and components flagged as malicious. Applies to repositories in QUARANTINE mode while firewall enforcement is switched on.', true, '2026-12-27 18:46:26.719062+00', 'system'),
-	('4a06cb91-bf6d-434e-81f6-0733562a1363', 'Nothing unknown', 'Upgrade test', false, '2026-12-27 18:46:30.741928+00', 'admin');
+	('87ce25e3-69ff-466b-801c-0b8ceafa294b', 'Default', 'Blocks components with a critical advisory (CVSS >= 9.0) and components flagged as malicious. Applies to repositories in QUARANTINE mode while firewall enforcement is switched on.', true, '2026-12-27 18:52:49.833514+00', 'system'),
+	('545508e2-a328-406d-a523-65cc80945991', 'Nothing unknown', 'Upgrade test', false, '2026-12-27 18:52:53.874401+00', 'admin');
 
 
 --
@@ -1191,10 +1191,10 @@ INSERT INTO public.firewall_policy VALUES
 --
 
 INSERT INTO public.firewall_policy_rule VALUES
-	('62f5a0f7-40bc-4d3a-9808-6720b625c4c7', '11f4c922-d183-41a9-9a51-93570f8c4e5d', 'CVSS_THRESHOLD', 'BLOCK', '{"minScore": 9.0}', true),
-	('40fee102-55d7-407e-a1fb-4409f935ff56', '11f4c922-d183-41a9-9a51-93570f8c4e5d', 'KNOWN_MALICIOUS', 'BLOCK', '{}', true),
-	('ceda8f47-ca1b-415a-a46d-b690cefef6c7', '4a06cb91-bf6d-434e-81f6-0733562a1363', 'UNKNOWN_COMPONENT', 'BLOCK', '{}', true),
-	('5c22889c-78f6-406b-a316-a7200eaa8042', '4a06cb91-bf6d-434e-81f6-0733562a1363', 'CVSS_THRESHOLD', 'WARN', '{"minScore": 7.5}', false);
+	('050fd0ff-608a-4a6d-bc7d-04d5e56dbf70', '87ce25e3-69ff-466b-801c-0b8ceafa294b', 'CVSS_THRESHOLD', 'BLOCK', '{"minScore": 9.0}', true),
+	('d0616326-1665-457c-a263-8e583e6cd9db', '87ce25e3-69ff-466b-801c-0b8ceafa294b', 'KNOWN_MALICIOUS', 'BLOCK', '{}', true),
+	('ca98b4e1-fdce-40cc-ba3a-afa344b445c5', '545508e2-a328-406d-a523-65cc80945991', 'UNKNOWN_COMPONENT', 'BLOCK', '{}', true),
+	('54e848c1-245e-461e-bdd8-c6e8ff5f79f4', '545508e2-a328-406d-a523-65cc80945991', 'CVSS_THRESHOLD', 'WARN', '{"minScore": 7.5}', false);
 
 
 --
@@ -1202,7 +1202,7 @@ INSERT INTO public.firewall_policy_rule VALUES
 --
 
 INSERT INTO public.firewall_quarantine VALUES
-	('8a931883-6d3a-4da3-9077-d638e7518e52', '069456eb-4e8e-439e-8746-751b52f1a5fe', 'guarded', 'pkg:maven/aopalliance/aopalliance@1.0', NULL, 'aopalliance/aopalliance/1.0/aopalliance-1.0.pom', NULL, 'QUARANTINED', 'UNKNOWN_COMPONENT', NULL, '4a06cb91-bf6d-434e-81f6-0733562a1363', '{"path": "aopalliance/aopalliance/1.0/aopalliance-1.0.pom", "rules": [{"action": "BLOCK", "reason": "no advisory source has any entry for pkg:maven/aopalliance/aopalliance@1.0", "ruleType": "UNKNOWN_COMPONENT"}], "outcome": "CLEAN", "request": {"user": "admin", "method": "GET", "clientIp": "127.0.0.1"}, "policyName": "Nothing unknown", "componentKey": "pkg:maven/aopalliance/aopalliance@1.0", "decisionReason": "QUARANTINED"}', '2026-12-27 18:46:30.857794+00', '2026-12-27 18:46:31.244746+00', 2, NULL, '2026-12-27 18:46:30.857794+00', NULL, NULL, NULL, NULL, '2026-12-27 18:46:30.857794+00', '2026-12-27 18:46:30.857794+00');
+	('a88fbda9-f710-4baf-bc92-0de36f631919', 'c9bf8678-70e8-45cf-995e-2b011c2ade14', 'guarded', 'pkg:maven/aopalliance/aopalliance@1.0', NULL, 'aopalliance/aopalliance/1.0/aopalliance-1.0.pom', NULL, 'QUARANTINED', 'UNKNOWN_COMPONENT', NULL, '545508e2-a328-406d-a523-65cc80945991', '{"path": "aopalliance/aopalliance/1.0/aopalliance-1.0.pom", "rules": [{"action": "BLOCK", "reason": "no advisory source has any entry for pkg:maven/aopalliance/aopalliance@1.0", "ruleType": "UNKNOWN_COMPONENT"}], "outcome": "CLEAN", "request": {"user": "admin", "method": "GET", "clientIp": "127.0.0.1"}, "policyName": "Nothing unknown", "componentKey": "pkg:maven/aopalliance/aopalliance@1.0", "decisionReason": "QUARANTINED"}', '2026-12-27 18:52:53.9743+00', '2026-12-27 18:52:54.362547+00', 2, NULL, '2026-12-27 18:52:53.9743+00', NULL, NULL, NULL, NULL, '2026-12-27 18:52:53.9743+00', '2026-12-27 18:52:53.9743+00');
 
 
 --
@@ -1210,7 +1210,7 @@ INSERT INTO public.firewall_quarantine VALUES
 --
 
 INSERT INTO public.firewall_repository_config VALUES
-	('069456eb-4e8e-439e-8746-751b52f1a5fe', 'QUARANTINE', '4a06cb91-bf6d-434e-81f6-0733562a1363', 'FAIL_CLOSED', '2026-12-27 18:46:30.762485+00', '2026-12-27 18:46:30.770805+00');
+	('c9bf8678-70e8-45cf-995e-2b011c2ade14', 'QUARANTINE', '545508e2-a328-406d-a523-65cc80945991', 'FAIL_CLOSED', '2026-12-27 18:52:53.895594+00', '2026-12-27 18:52:53.906209+00');
 
 
 --
@@ -1218,7 +1218,7 @@ INSERT INTO public.firewall_repository_config VALUES
 --
 
 INSERT INTO public.firewall_violation VALUES
-	(1, '069456eb-4e8e-439e-8746-751b52f1a5fe', 'guarded', 'pkg:maven/aopalliance/aopalliance@1.0', '4a06cb91-bf6d-434e-81f6-0733562a1363', 'UNKNOWN_COMPONENT', 'BLOCK', '{}', '2026-12-27 18:46:30.861508+00', '{"ip": "127.0.0.1", "mode": "QUARANTINE", "path": "aopalliance/aopalliance/1.0/aopalliance-1.0.pom", "rule": "UNKNOWN_COMPONENT", "user": "admin", "phase": "enforcement", "method": "GET", "policy": "Nothing unknown", "blocked": true, "sources": [], "decision": "QUARANTINED", "enforced": true, "exempted": false, "failMode": "FAIL_CLOSED", "findings": [], "undecided": false, "confidence": null, "modeSource": "repository-config", "ruleAction": "BLOCK", "ruleReason": "no advisory source has any entry for pkg:maven/aopalliance/aopalliance@1.0", "preExisting": false, "quarantined": true, "findingCount": 0, "quarantineId": "8a931883-6d3a-4da3-9077-d638e7518e52", "failModeApplied": false, "assignedPolicyId": "4a06cb91-bf6d-434e-81f6-0733562a1363", "nextEvaluationAt": "2026-12-27T18:46:30.857794Z", "quarantineReason": "UNKNOWN_COMPONENT", "enforcementDeferred": false}');
+	(1, 'c9bf8678-70e8-45cf-995e-2b011c2ade14', 'guarded', 'pkg:maven/aopalliance/aopalliance@1.0', '545508e2-a328-406d-a523-65cc80945991', 'UNKNOWN_COMPONENT', 'BLOCK', '{}', '2026-12-27 18:52:53.977472+00', '{"ip": "127.0.0.1", "mode": "QUARANTINE", "path": "aopalliance/aopalliance/1.0/aopalliance-1.0.pom", "rule": "UNKNOWN_COMPONENT", "user": "admin", "phase": "enforcement", "method": "GET", "policy": "Nothing unknown", "blocked": true, "sources": [], "decision": "QUARANTINED", "enforced": true, "exempted": false, "failMode": "FAIL_CLOSED", "findings": [], "undecided": false, "confidence": null, "modeSource": "repository-config", "ruleAction": "BLOCK", "ruleReason": "no advisory source has any entry for pkg:maven/aopalliance/aopalliance@1.0", "preExisting": false, "quarantined": true, "findingCount": 0, "quarantineId": "a88fbda9-f710-4baf-bc92-0de36f631919", "failModeApplied": false, "assignedPolicyId": "545508e2-a328-406d-a523-65cc80945991", "nextEvaluationAt": "2026-12-27T18:52:53.974300Z", "quarantineReason": "UNKNOWN_COMPONENT", "enforcementDeferred": false}');
 
 
 --
@@ -1226,33 +1226,33 @@ INSERT INTO public.firewall_violation VALUES
 --
 
 INSERT INTO public.flyway_schema_history VALUES
-	(1, '1', 'initial schema', 'SQL', 'V1__initial_schema.sql', -408607876, 'megarepo', '2026-12-27 19:46:26.633048', 19, true),
-	(2, '2', 'seed default data', 'SQL', 'V2__seed_default_data.sql', 1848789643, 'megarepo', '2026-12-27 19:46:26.661966', 2, true),
-	(3, '3', 'fix admin password', 'SQL', 'V3__fix_admin_password.sql', 205642938, 'megarepo', '2026-12-27 19:46:26.667461', 0, true),
-	(4, '4', 'audit log', 'SQL', 'V4__audit_log.sql', 2060672486, 'megarepo', '2026-12-27 19:46:26.67002', 2, true),
-	(5, '5', 'ldap servers', 'SQL', 'V5__ldap_servers.sql', -1898986587, 'megarepo', '2026-12-27 19:46:26.673995', 2, true),
-	(6, '6', 'ssl certificates', 'SQL', 'V6__ssl_certificates.sql', 1908406901, 'megarepo', '2026-12-27 19:46:26.678252', 1, true),
-	(7, '7', 'add nx viewer role', 'SQL', 'V7__add_nx_viewer_role.sql', -292269773, 'megarepo', '2026-12-27 19:46:26.680973', 0, true),
-	(8, '8', 'nvd firewall', 'SQL', 'V8__nvd_firewall.sql', 1546130384, 'megarepo', '2026-12-27 19:46:26.682976', 6, true),
-	(9, '9', 'fix maven format string', 'SQL', 'V9__fix_maven_format_string.sql', 1148310618, 'megarepo', '2026-12-27 19:46:26.6914', 1, true),
-	(10, '10', 'outbound proxy settings', 'SQL', 'V10__outbound_proxy_settings.sql', 1126607902, 'megarepo', '2026-12-27 19:46:26.694513', 1, true),
-	(11, '11', 'firewall policies', 'SQL', 'V11__firewall_policies.sql', -180926744, 'megarepo', '2026-12-27 19:46:26.697557', 3, true),
-	(12, '12', 'firewall advisories', 'SQL', 'V12__firewall_advisories.sql', -801022850, 'megarepo', '2026-12-27 19:46:26.703805', 3, true),
-	(13, '13', 'firewall violations', 'SQL', 'V13__firewall_violations.sql', 906803202, 'megarepo', '2026-12-27 19:46:26.708963', 2, true),
-	(14, '14', 'advisory affected name index', 'SQL', 'V14__advisory_affected_name_index.sql', 1891181663, 'megarepo', '2026-12-27 19:46:26.713497', 1, true),
-	(15, '15', 'advisory sync task', 'SQL', 'V15__advisory_sync_task.sql', 1468125406, 'megarepo', '2026-12-27 19:46:26.716066', 0, true),
-	(16, '16', 'firewall enforcement', 'SQL', 'V16__firewall_enforcement.sql', 2113978701, 'megarepo', '2026-12-27 19:46:26.717992', 2, true),
-	(17, '17', 'firewall quarantine exemptions', 'SQL', 'V17__firewall_quarantine_exemptions.sql', -447660537, 'megarepo', '2026-12-27 19:46:26.72264', 6, true),
-	(18, '18', 'firewall migrate nvd whitelist', 'SQL', 'V18__firewall_migrate_nvd_whitelist.sql', -478895288, 'megarepo', '2026-12-27 19:46:26.732163', 1, true),
-	(19, '19', 'firewall phase2 tasks', 'SQL', 'V19__firewall_phase2_tasks.sql', -1291781987, 'megarepo', '2026-12-27 19:46:26.734659', 0, true),
-	(20, '20', 'instance secrets', 'SQL', 'V20__instance_secrets.sql', 101653990, 'megarepo', '2026-12-27 19:46:26.73671', 1, true),
-	(21, '21', 'retire published passwords', 'SQL', 'V21__retire_published_passwords.sql', -1944279160, 'megarepo', '2026-12-27 19:46:26.739177', 0, true),
-	(22, '22', 'unique component coordinates', 'SQL', 'V22__unique_component_coordinates.sql', 1454173432, 'megarepo', '2026-12-27 19:46:26.741244', 3, true),
-	(23, '23', 'npm dist tags and write policy', 'SQL', 'V23__npm_dist_tags_and_write_policy.sql', 1036215158, 'megarepo', '2026-12-27 19:46:26.746888', 1, true),
-	(24, '24', 'background tasks audit retention user status', 'SQL', 'V24__background_tasks_audit_retention_user_status.sql', 373367228, 'megarepo', '2026-12-27 19:46:26.750049', 1, true),
-	(25, '25', 'repository permissions', 'SQL', 'V25__repository_permissions.sql', -1210369622, 'megarepo', '2026-12-27 19:46:26.753029', 1, true),
-	(26, '26', 'company network', 'SQL', 'V26__company_network.sql', 718409969, 'megarepo', '2026-12-27 19:46:26.756191', 3, true),
-	(27, '27', 'deferred blob deletion', 'SQL', 'V27__deferred_blob_deletion.sql', -1662768568, 'megarepo', '2026-12-27 19:46:26.761234', 2, true);
+	(1, '1', 'initial schema', 'SQL', 'V1__initial_schema.sql', -408607876, 'megarepo', '2026-12-27 19:52:49.742394', 20, true),
+	(2, '2', 'seed default data', 'SQL', 'V2__seed_default_data.sql', 1848789643, 'megarepo', '2026-12-27 19:52:49.77249', 2, true),
+	(3, '3', 'fix admin password', 'SQL', 'V3__fix_admin_password.sql', 205642938, 'megarepo', '2026-12-27 19:52:49.778382', 0, true),
+	(4, '4', 'audit log', 'SQL', 'V4__audit_log.sql', 2060672486, 'megarepo', '2026-12-27 19:52:49.781197', 2, true),
+	(5, '5', 'ldap servers', 'SQL', 'V5__ldap_servers.sql', -1898986587, 'megarepo', '2026-12-27 19:52:49.785728', 2, true),
+	(6, '6', 'ssl certificates', 'SQL', 'V6__ssl_certificates.sql', 1908406901, 'megarepo', '2026-12-27 19:52:49.790348', 1, true),
+	(7, '7', 'add nx viewer role', 'SQL', 'V7__add_nx_viewer_role.sql', -292269773, 'megarepo', '2026-12-27 19:52:49.793659', 1, true),
+	(8, '8', 'nvd firewall', 'SQL', 'V8__nvd_firewall.sql', 1546130384, 'megarepo', '2026-12-27 19:52:49.796149', 7, true),
+	(9, '9', 'fix maven format string', 'SQL', 'V9__fix_maven_format_string.sql', 1148310618, 'megarepo', '2026-12-27 19:52:49.80584', 2, true),
+	(10, '10', 'outbound proxy settings', 'SQL', 'V10__outbound_proxy_settings.sql', 1126607902, 'megarepo', '2026-12-27 19:52:49.809648', 1, true),
+	(11, '11', 'firewall policies', 'SQL', 'V11__firewall_policies.sql', -180926744, 'megarepo', '2026-12-27 19:52:49.812918', 3, true),
+	(12, '12', 'firewall advisories', 'SQL', 'V12__firewall_advisories.sql', -801022850, 'megarepo', '2026-12-27 19:52:49.818541', 3, true),
+	(13, '13', 'firewall violations', 'SQL', 'V13__firewall_violations.sql', 906803202, 'megarepo', '2026-12-27 19:52:49.823718', 2, true),
+	(14, '14', 'advisory affected name index', 'SQL', 'V14__advisory_affected_name_index.sql', 1891181663, 'megarepo', '2026-12-27 19:52:49.828088', 0, true),
+	(15, '15', 'advisory sync task', 'SQL', 'V15__advisory_sync_task.sql', 1468125406, 'megarepo', '2026-12-27 19:52:49.830329', 0, true),
+	(16, '16', 'firewall enforcement', 'SQL', 'V16__firewall_enforcement.sql', 2113978701, 'megarepo', '2026-12-27 19:52:49.832336', 2, true),
+	(17, '17', 'firewall quarantine exemptions', 'SQL', 'V17__firewall_quarantine_exemptions.sql', -447660537, 'megarepo', '2026-12-27 19:52:49.836242', 5, true),
+	(18, '18', 'firewall migrate nvd whitelist', 'SQL', 'V18__firewall_migrate_nvd_whitelist.sql', -478895288, 'megarepo', '2026-12-27 19:52:49.844802', 1, true),
+	(19, '19', 'firewall phase2 tasks', 'SQL', 'V19__firewall_phase2_tasks.sql', -1291781987, 'megarepo', '2026-12-27 19:52:49.847601', 0, true),
+	(20, '20', 'instance secrets', 'SQL', 'V20__instance_secrets.sql', 101653990, 'megarepo', '2026-12-27 19:52:49.849852', 0, true),
+	(21, '21', 'retire published passwords', 'SQL', 'V21__retire_published_passwords.sql', -1944279160, 'megarepo', '2026-12-27 19:52:49.852263', 0, true),
+	(22, '22', 'unique component coordinates', 'SQL', 'V22__unique_component_coordinates.sql', 1454173432, 'megarepo', '2026-12-27 19:52:49.854655', 3, true),
+	(23, '23', 'npm dist tags and write policy', 'SQL', 'V23__npm_dist_tags_and_write_policy.sql', 1036215158, 'megarepo', '2026-12-27 19:52:49.859912', 1, true),
+	(24, '24', 'background tasks audit retention user status', 'SQL', 'V24__background_tasks_audit_retention_user_status.sql', 373367228, 'megarepo', '2026-12-27 19:52:49.863509', 1, true),
+	(25, '25', 'repository permissions', 'SQL', 'V25__repository_permissions.sql', -1210369622, 'megarepo', '2026-12-27 19:52:49.86726', 1, true),
+	(26, '26', 'company network', 'SQL', 'V26__company_network.sql', 718409969, 'megarepo', '2026-12-27 19:52:49.870797', 3, true),
+	(27, '27', 'deferred blob deletion', 'SQL', 'V27__deferred_blob_deletion.sql', -1662768568, 'megarepo', '2026-12-27 19:52:49.876483', 3, true);
 
 
 --
@@ -1260,19 +1260,19 @@ INSERT INTO public.flyway_schema_history VALUES
 --
 
 INSERT INTO public.group_members VALUES
-	('c312e3cd-a0a3-4947-95ca-0d2e33f76127', '36d445e4-2152-4baf-aa0c-8bec6ca2a8ae', 0),
-	('c312e3cd-a0a3-4947-95ca-0d2e33f76127', '91042bd7-d766-45ec-b5db-1e80f7bf6987', 1),
-	('c312e3cd-a0a3-4947-95ca-0d2e33f76127', 'b2c376b0-c618-4af8-baa4-ab79ffc688e6', 2),
-	('94548817-b611-487a-8bc9-9e7334e9476b', '1ad39311-6516-48b4-93c3-95d11cf7ae58', 0),
-	('94548817-b611-487a-8bc9-9e7334e9476b', '3b923db7-0007-4a00-b30f-0703ff9e1c0d', 1),
-	('af64dd29-cd84-4ae0-add5-243b5a5bbf07', '5af205d6-569d-4a42-859c-1d49f22e9279', 0),
-	('af64dd29-cd84-4ae0-add5-243b5a5bbf07', '8edc30a7-692f-4868-8c67-f5ddeb386300', 1),
-	('ea538dee-617a-4f2f-94a4-dc0f48a9887c', '1cb978f6-f6f7-45bd-9ac2-f0edaf5db158', 0),
-	('ea538dee-617a-4f2f-94a4-dc0f48a9887c', '2e68e7b9-bb8c-4791-8ada-cb1ef6e6c3a8', 1),
-	('e53b5dbc-cdd2-4b65-b980-e2c3a2479537', 'c42c6ff3-906a-48bf-9aef-78e3f99e8c56', 0),
-	('e53b5dbc-cdd2-4b65-b980-e2c3a2479537', '9b68821c-bce3-409c-9b56-76780a66c8c1', 1),
-	('ed5159b3-dc09-4318-b0d4-0a235cd7a889', 'fe17eb79-74ac-463d-a9eb-922feeab4b05', 0),
-	('ed5159b3-dc09-4318-b0d4-0a235cd7a889', 'b2c376b0-c618-4af8-baa4-ab79ffc688e6', 1);
+	('ad575cd5-a248-49b2-8b5c-c04b9c53bb09', '1891274b-9579-487d-9e23-64552219296b', 0),
+	('ad575cd5-a248-49b2-8b5c-c04b9c53bb09', 'ccc27aea-ca6e-47d8-b66d-708097846169', 1),
+	('ad575cd5-a248-49b2-8b5c-c04b9c53bb09', '22ed0e7b-51e5-45ef-96b8-2e62a54d8ad6', 2),
+	('cc2225f7-730a-4991-ab73-ffb0939a183d', '621f1eab-495d-458d-bb97-68218642b9f1', 0),
+	('cc2225f7-730a-4991-ab73-ffb0939a183d', '6e481039-a78d-49f3-b0f7-5efb5943ce06', 1),
+	('6573b964-9a27-44fa-baa8-3a351a85c79f', '9f2713cc-0c13-43c0-8fbb-c83a51e9a152', 0),
+	('6573b964-9a27-44fa-baa8-3a351a85c79f', '3985094e-3d00-40cd-a354-e9a3056ac4fe', 1),
+	('1c1434a2-ef70-45e6-b0ac-8b889990379f', '36038109-de16-45bc-be65-832537fe7f3b', 0),
+	('1c1434a2-ef70-45e6-b0ac-8b889990379f', '6cbbf991-38a5-47a2-99b5-4931ca28937d', 1),
+	('530233d6-3136-461f-8935-fb9635cff287', 'b28c5722-dab7-441f-b4f6-b427be841121', 0),
+	('530233d6-3136-461f-8935-fb9635cff287', '86ef6b39-17b0-4f08-81bd-533915804e28', 1),
+	('46393bea-b041-4da0-9b7c-c57c2d68a5d2', '5c7e92cc-5de7-4433-9f97-557431b1ce70', 0),
+	('46393bea-b041-4da0-9b7c-c57c2d68a5d2', '22ed0e7b-51e5-45ef-96b8-2e62a54d8ad6', 1);
 
 
 --
@@ -1280,8 +1280,8 @@ INSERT INTO public.group_members VALUES
 --
 
 INSERT INTO public.instance_secrets VALUES
-	('jwt-signing-secret', 'rAbuog6xlpIiugCTD03ZQXCXFcEPj60NU1obh79324skBBo0m-YcNb6OUbwfMNPE', '2026-12-27 18:46:27.660956+00'),
-	('initial-admin-password-hash', '$2a$10$DomqCL1Sk.sME3GldrKwH.3BPqyHPrq0Mb6x4BxDg50OfIk3Gu.ge', '2026-12-27 18:46:28.494796+00');
+	('jwt-signing-secret', 'VD-36OBPcuPt2PBwCIzS7J13_r9PDT95216cuLhVo55x_jMKo5-yc2KpvUZfc0yo', '2026-12-27 18:52:50.791126+00'),
+	('initial-admin-password-hash', '$2a$10$Mmgb4VUWKOYeXb1z0Xtr3ubNPxZxsUv5hWPjZJef6fLlEgRZjasge', '2026-12-27 18:52:51.627587+00');
 
 
 --
@@ -1289,8 +1289,8 @@ INSERT INTO public.instance_secrets VALUES
 --
 
 INSERT INTO public.known_logins VALUES
-	('admin', '127.0.0.1', '2026-12-27 18:46:29.621564+00'),
-	('deployer', '127.0.0.1', '2026-12-27 18:46:30.192019+00');
+	('admin', '127.0.0.1', '2026-12-27 18:52:52.783983+00'),
+	('deployer', '127.0.0.1', '2026-12-27 18:52:53.265788+00');
 
 
 --
@@ -1298,7 +1298,7 @@ INSERT INTO public.known_logins VALUES
 --
 
 INSERT INTO public.ldap_servers VALUES
-	('35944748-f7f8-4bc2-9633-21cbc85373fe', 'directory', 1, 'ldaps', 'ldap.example.com', 636, 'dc=example,dc=com', 'SIMPLE', 'cn=upgrade-test', 'upgrade-test-ldap', 5, 0, 0, 'ou=people', true, 'inetOrgPerson', 'uid', 'cn', 'mail', false, 'STATIC', NULL, false, NULL, NULL, NULL, NULL, NULL, false, '2026-12-27 18:46:30.90121+00', '2026-12-27 18:46:30.90121+00');
+	('2e24ff50-761e-4d44-bf22-4fa9b0196481', 'directory', 1, 'ldaps', 'ldap.example.com', 636, 'dc=example,dc=com', 'SIMPLE', 'cn=upgrade-test', 'upgrade-test-ldap', 5, 0, 0, 'ou=people', true, 'inetOrgPerson', 'uid', 'cn', 'mail', false, 'STATIC', NULL, false, NULL, NULL, NULL, NULL, NULL, false, '2026-12-27 18:52:54.014242+00', '2026-12-27 18:52:54.014242+00');
 
 
 --
@@ -1320,8 +1320,8 @@ INSERT INTO public.network_settings VALUES
 --
 
 INSERT INTO public.npm_dist_tags VALUES
-	('1ad39311-6516-48b4-93c3-95d11cf7ae58', 'upgrade-library', 'latest', '3576fab2-c68e-4af2-a303-ed6f9f191ee5', '2026-12-27 18:46:30.302058+00'),
-	('1ad39311-6516-48b4-93c3-95d11cf7ae58', '@upgrade/scoped', 'latest', '101149a4-9323-412e-87c3-b9c1c20accf6', '2026-12-27 18:46:30.316573+00');
+	('621f1eab-495d-458d-bb97-68218642b9f1', 'upgrade-library', 'latest', '3a23c290-3168-4afc-80bf-29848a98c0d5', '2026-12-27 18:52:53.383706+00'),
+	('621f1eab-495d-458d-bb97-68218642b9f1', '@upgrade/scoped', 'latest', '3bf07b8c-bb75-41fc-b9f6-4ad9ba72b663', '2026-12-27 18:52:53.398363+00');
 
 
 --
@@ -1365,14 +1365,14 @@ INSERT INTO public.outbound_proxy_settings VALUES
 --
 
 INSERT INTO public.privileges VALUES
-	('nx-all', 'wildcard', 'All permissions', true, '{"pattern": "nexus:*"}', '2026-12-27 18:46:26.663984+00'),
-	('nx-repository-view-*-*-*', 'repository-view', 'All repository view permissions', true, '{"format": "*", "actions": "*", "repository": "*"}', '2026-12-27 18:46:26.663984+00'),
-	('nx-repository-admin-*-*-*', 'repository-admin', 'All repository admin permissions', true, '{"format": "*", "actions": "*", "repository": "*"}', '2026-12-27 18:46:26.663984+00'),
-	('nx-blobstores-all', 'application', 'All blob store permissions', true, '{"domain": "blobstores", "actions": "*"}', '2026-12-27 18:46:26.663984+00'),
-	('nx-users-all', 'application', 'All user permissions', true, '{"domain": "users", "actions": "*"}', '2026-12-27 18:46:26.663984+00'),
-	('nx-roles-all', 'application', 'All role permissions', true, '{"domain": "roles", "actions": "*"}', '2026-12-27 18:46:26.663984+00'),
-	('nx-repository-view-*-*-browse', 'repository-view', 'Browse all repositories', true, '{"format": "*", "actions": "browse", "repository": "*"}', '2026-12-27 18:46:26.663984+00'),
-	('nx-repository-view-*-*-read', 'repository-view', 'Read all repositories', true, '{"format": "*", "actions": "read", "repository": "*"}', '2026-12-27 18:46:26.663984+00');
+	('nx-all', 'wildcard', 'All permissions', true, '{"pattern": "nexus:*"}', '2026-12-27 18:52:49.774844+00'),
+	('nx-repository-view-*-*-*', 'repository-view', 'All repository view permissions', true, '{"format": "*", "actions": "*", "repository": "*"}', '2026-12-27 18:52:49.774844+00'),
+	('nx-repository-admin-*-*-*', 'repository-admin', 'All repository admin permissions', true, '{"format": "*", "actions": "*", "repository": "*"}', '2026-12-27 18:52:49.774844+00'),
+	('nx-blobstores-all', 'application', 'All blob store permissions', true, '{"domain": "blobstores", "actions": "*"}', '2026-12-27 18:52:49.774844+00'),
+	('nx-users-all', 'application', 'All user permissions', true, '{"domain": "users", "actions": "*"}', '2026-12-27 18:52:49.774844+00'),
+	('nx-roles-all', 'application', 'All role permissions', true, '{"domain": "roles", "actions": "*"}', '2026-12-27 18:52:49.774844+00'),
+	('nx-repository-view-*-*-browse', 'repository-view', 'Browse all repositories', true, '{"format": "*", "actions": "browse", "repository": "*"}', '2026-12-27 18:52:49.774844+00'),
+	('nx-repository-view-*-*-read', 'repository-view', 'Read all repositories', true, '{"format": "*", "actions": "read", "repository": "*"}', '2026-12-27 18:52:49.774844+00');
 
 
 --
@@ -1380,28 +1380,28 @@ INSERT INTO public.privileges VALUES
 --
 
 INSERT INTO public.repositories VALUES
-	('36d445e4-2152-4baf-aa0c-8bec6ca2a8ae', 'maven-releases', 'maven2', 'HOSTED', true, 'maven-releases', '{"storage": {"writePolicy": "ALLOW_ONCE"}}', '2026-12-27 18:46:28.64279+00', '2026-12-27 18:46:28.64279+00'),
-	('91042bd7-d766-45ec-b5db-1e80f7bf6987', 'maven-snapshots', 'maven2', 'HOSTED', true, 'maven-snapshots', '{"storage": {"writePolicy": "ALLOW"}}', '2026-12-27 18:46:28.646205+00', '2026-12-27 18:46:28.646205+00'),
-	('b2c376b0-c618-4af8-baa4-ab79ffc688e6', 'maven-central', 'maven2', 'PROXY', true, 'maven-central', '{"proxy": {"remoteUrl": "https://repo1.maven.org/maven2/"}}', '2026-12-27 18:46:28.648053+00', '2026-12-27 18:46:28.648053+00'),
-	('c312e3cd-a0a3-4947-95ca-0d2e33f76127', 'maven-public', 'maven2', 'GROUP', true, 'maven-public', '{"group": {"memberNames": ["maven-releases", "maven-snapshots", "maven-central"]}}', '2026-12-27 18:46:28.64974+00', '2026-12-27 18:46:28.64974+00'),
-	('1ad39311-6516-48b4-93c3-95d11cf7ae58', 'npm-hosted', 'npm', 'HOSTED', true, 'npm-hosted', '{"storage": {"writePolicy": "ALLOW_ONCE"}}', '2026-12-27 18:46:28.665175+00', '2026-12-27 18:46:28.665175+00'),
-	('3b923db7-0007-4a00-b30f-0703ff9e1c0d', 'npm-proxy', 'npm', 'PROXY', true, 'npm-proxy', '{"proxy": {"remoteUrl": "https://registry.npmjs.org/"}}', '2026-12-27 18:46:28.667111+00', '2026-12-27 18:46:28.667111+00'),
-	('94548817-b611-487a-8bc9-9e7334e9476b', 'npm-public', 'npm', 'GROUP', true, 'npm-public', '{"group": {"memberNames": ["npm-hosted", "npm-proxy"]}}', '2026-12-27 18:46:28.668917+00', '2026-12-27 18:46:28.668917+00'),
-	('5af205d6-569d-4a42-859c-1d49f22e9279', 'pypi-hosted', 'pypi', 'HOSTED', true, 'pypi-hosted', '{"storage": {"writePolicy": "ALLOW_ONCE"}}', '2026-12-27 18:46:28.673137+00', '2026-12-27 18:46:28.673137+00'),
-	('8edc30a7-692f-4868-8c67-f5ddeb386300', 'pypi-proxy', 'pypi', 'PROXY', true, 'pypi-proxy', '{"proxy": {"remoteUrl": "https://pypi.org/simple/"}}', '2026-12-27 18:46:28.67464+00', '2026-12-27 18:46:28.67464+00'),
-	('af64dd29-cd84-4ae0-add5-243b5a5bbf07', 'pypi-public', 'pypi', 'GROUP', true, 'pypi-public', '{"group": {"memberNames": ["pypi-hosted", "pypi-proxy"]}}', '2026-12-27 18:46:28.676152+00', '2026-12-27 18:46:28.676152+00'),
-	('1cb978f6-f6f7-45bd-9ac2-f0edaf5db158', 'nuget-hosted', 'nuget', 'HOSTED', true, 'nuget-hosted', '{"storage": {"writePolicy": "ALLOW_ONCE"}}', '2026-12-27 18:46:28.680242+00', '2026-12-27 18:46:28.680242+00'),
-	('2e68e7b9-bb8c-4791-8ada-cb1ef6e6c3a8', 'nuget-proxy', 'nuget', 'PROXY', true, 'nuget-proxy', '{"proxy": {"remoteUrl": "https://api.nuget.org/v3/index.json"}}', '2026-12-27 18:46:28.681929+00', '2026-12-27 18:46:28.681929+00'),
-	('ea538dee-617a-4f2f-94a4-dc0f48a9887c', 'nuget-public', 'nuget', 'GROUP', true, 'nuget-public', '{"group": {"memberNames": ["nuget-hosted", "nuget-proxy"]}}', '2026-12-27 18:46:28.68346+00', '2026-12-27 18:46:28.68346+00'),
-	('b74e3d13-928e-4911-a62d-4ec5c65d704e', 'raw-hosted', 'raw', 'HOSTED', true, 'raw-hosted', '{"storage": {"writePolicy": "ALLOW"}}', '2026-12-27 18:46:28.687037+00', '2026-12-27 18:46:28.687037+00'),
-	('c42c6ff3-906a-48bf-9aef-78e3f99e8c56', 'docker-hosted', 'docker', 'HOSTED', true, 'docker-hosted', '{"storage": {"writePolicy": "ALLOW"}}', '2026-12-27 18:46:28.688977+00', '2026-12-27 18:46:28.688977+00'),
-	('9b68821c-bce3-409c-9b56-76780a66c8c1', 'docker-hub-proxy', 'docker', 'PROXY', true, 'docker-hub-proxy', '{"proxy": {"remoteUrl": "https://registry-1.docker.io/"}}', '2026-12-27 18:46:28.690585+00', '2026-12-27 18:46:28.690585+00'),
-	('e53b5dbc-cdd2-4b65-b980-e2c3a2479537', 'docker-public', 'docker', 'GROUP', true, 'docker-public', '{"group": {"memberNames": ["docker-hosted", "docker-hub-proxy"]}}', '2026-12-27 18:46:28.69205+00', '2026-12-27 18:46:28.69205+00'),
-	('c3f424d0-987f-456f-9dba-e9eef50e8d86', 'team-files', 'raw', 'HOSTED', true, 'team', '{"storage": {"writePolicy": "ALLOW"}}', '2026-12-27 18:46:30.021825+00', '2026-12-27 18:46:30.021825+00'),
-	('fe17eb79-74ac-463d-a9eb-922feeab4b05', 'team-releases', 'maven2', 'HOSTED', true, 'team', '{"storage": {"writePolicy": "ALLOW_ONCE"}}', '2026-12-27 18:46:30.03025+00', '2026-12-27 18:46:30.03025+00'),
-	('069456eb-4e8e-439e-8746-751b52f1a5fe', 'guarded', 'maven2', 'PROXY', true, 'team', '{"proxy": {"remoteUrl": "https://repo1.maven.org/maven2/"}}', '2026-12-27 18:46:30.12635+00', '2026-12-27 18:46:30.12635+00'),
-	('ed5159b3-dc09-4318-b0d4-0a235cd7a889', 'team-maven', 'maven2', 'GROUP', true, 'team', '{"group": {"memberNames": ["team-releases", "maven-central"]}}', '2026-12-27 18:46:30.131372+00', '2026-12-27 18:46:30.131372+00'),
-	('35b15e6c-8394-4f2f-af79-587f8dd7aa7a', 'partner', 'maven2', 'PROXY', true, 'team', '{"proxy": {"password": "upgrade-test-upstream", "username": "upgrade-test", "remoteUrl": "https://repo1.maven.org/maven2/", "routingRule": "no-internal"}}', '2026-12-27 18:46:30.120627+00', '2026-12-27 18:46:30.930965+00');
+	('1891274b-9579-487d-9e23-64552219296b', 'maven-releases', 'maven2', 'HOSTED', true, 'maven-releases', '{"storage": {"writePolicy": "ALLOW_ONCE"}}', '2026-12-27 18:52:51.77934+00', '2026-12-27 18:52:51.77934+00'),
+	('ccc27aea-ca6e-47d8-b66d-708097846169', 'maven-snapshots', 'maven2', 'HOSTED', true, 'maven-snapshots', '{"storage": {"writePolicy": "ALLOW"}}', '2026-12-27 18:52:51.782804+00', '2026-12-27 18:52:51.782804+00'),
+	('22ed0e7b-51e5-45ef-96b8-2e62a54d8ad6', 'maven-central', 'maven2', 'PROXY', true, 'maven-central', '{"proxy": {"remoteUrl": "https://repo1.maven.org/maven2/"}}', '2026-12-27 18:52:51.784665+00', '2026-12-27 18:52:51.784665+00'),
+	('ad575cd5-a248-49b2-8b5c-c04b9c53bb09', 'maven-public', 'maven2', 'GROUP', true, 'maven-public', '{"group": {"memberNames": ["maven-releases", "maven-snapshots", "maven-central"]}}', '2026-12-27 18:52:51.786394+00', '2026-12-27 18:52:51.786394+00'),
+	('621f1eab-495d-458d-bb97-68218642b9f1', 'npm-hosted', 'npm', 'HOSTED', true, 'npm-hosted', '{"storage": {"writePolicy": "ALLOW_ONCE"}}', '2026-12-27 18:52:51.801789+00', '2026-12-27 18:52:51.801789+00'),
+	('6e481039-a78d-49f3-b0f7-5efb5943ce06', 'npm-proxy', 'npm', 'PROXY', true, 'npm-proxy', '{"proxy": {"remoteUrl": "https://registry.npmjs.org/"}}', '2026-12-27 18:52:51.803619+00', '2026-12-27 18:52:51.803619+00'),
+	('cc2225f7-730a-4991-ab73-ffb0939a183d', 'npm-public', 'npm', 'GROUP', true, 'npm-public', '{"group": {"memberNames": ["npm-hosted", "npm-proxy"]}}', '2026-12-27 18:52:51.805479+00', '2026-12-27 18:52:51.805479+00'),
+	('9f2713cc-0c13-43c0-8fbb-c83a51e9a152', 'pypi-hosted', 'pypi', 'HOSTED', true, 'pypi-hosted', '{"storage": {"writePolicy": "ALLOW_ONCE"}}', '2026-12-27 18:52:51.81032+00', '2026-12-27 18:52:51.81032+00'),
+	('3985094e-3d00-40cd-a354-e9a3056ac4fe', 'pypi-proxy', 'pypi', 'PROXY', true, 'pypi-proxy', '{"proxy": {"remoteUrl": "https://pypi.org/simple/"}}', '2026-12-27 18:52:51.812009+00', '2026-12-27 18:52:51.812009+00'),
+	('6573b964-9a27-44fa-baa8-3a351a85c79f', 'pypi-public', 'pypi', 'GROUP', true, 'pypi-public', '{"group": {"memberNames": ["pypi-hosted", "pypi-proxy"]}}', '2026-12-27 18:52:51.813737+00', '2026-12-27 18:52:51.813737+00'),
+	('36038109-de16-45bc-be65-832537fe7f3b', 'nuget-hosted', 'nuget', 'HOSTED', true, 'nuget-hosted', '{"storage": {"writePolicy": "ALLOW_ONCE"}}', '2026-12-27 18:52:51.817589+00', '2026-12-27 18:52:51.817589+00'),
+	('6cbbf991-38a5-47a2-99b5-4931ca28937d', 'nuget-proxy', 'nuget', 'PROXY', true, 'nuget-proxy', '{"proxy": {"remoteUrl": "https://api.nuget.org/v3/index.json"}}', '2026-12-27 18:52:51.819146+00', '2026-12-27 18:52:51.819146+00'),
+	('1c1434a2-ef70-45e6-b0ac-8b889990379f', 'nuget-public', 'nuget', 'GROUP', true, 'nuget-public', '{"group": {"memberNames": ["nuget-hosted", "nuget-proxy"]}}', '2026-12-27 18:52:51.820734+00', '2026-12-27 18:52:51.820734+00'),
+	('b05baf91-e66d-464f-8b83-81852157d2b5', 'raw-hosted', 'raw', 'HOSTED', true, 'raw-hosted', '{"storage": {"writePolicy": "ALLOW"}}', '2026-12-27 18:52:51.824344+00', '2026-12-27 18:52:51.824344+00'),
+	('b28c5722-dab7-441f-b4f6-b427be841121', 'docker-hosted', 'docker', 'HOSTED', true, 'docker-hosted', '{"storage": {"writePolicy": "ALLOW"}}', '2026-12-27 18:52:51.826229+00', '2026-12-27 18:52:51.826229+00'),
+	('86ef6b39-17b0-4f08-81bd-533915804e28', 'docker-hub-proxy', 'docker', 'PROXY', true, 'docker-hub-proxy', '{"proxy": {"remoteUrl": "https://registry-1.docker.io/"}}', '2026-12-27 18:52:51.827841+00', '2026-12-27 18:52:51.827841+00'),
+	('530233d6-3136-461f-8935-fb9635cff287', 'docker-public', 'docker', 'GROUP', true, 'docker-public', '{"group": {"memberNames": ["docker-hosted", "docker-hub-proxy"]}}', '2026-12-27 18:52:51.829414+00', '2026-12-27 18:52:51.829414+00'),
+	('2f1eb830-c79c-4245-84ea-0f52e57ec334', 'team-files', 'raw', 'HOSTED', true, 'team', '{"storage": {"writePolicy": "ALLOW"}}', '2026-12-27 18:52:53.182303+00', '2026-12-27 18:52:53.182303+00'),
+	('5c7e92cc-5de7-4433-9f97-557431b1ce70', 'team-releases', 'maven2', 'HOSTED', true, 'team', '{"storage": {"writePolicy": "ALLOW_ONCE"}}', '2026-12-27 18:52:53.189454+00', '2026-12-27 18:52:53.189454+00'),
+	('c9bf8678-70e8-45cf-995e-2b011c2ade14', 'guarded', 'maven2', 'PROXY', true, 'team', '{"proxy": {"remoteUrl": "https://repo1.maven.org/maven2/"}}', '2026-12-27 18:52:53.201392+00', '2026-12-27 18:52:53.201392+00'),
+	('46393bea-b041-4da0-9b7c-c57c2d68a5d2', 'team-maven', 'maven2', 'GROUP', true, 'team', '{"group": {"memberNames": ["team-releases", "maven-central"]}}', '2026-12-27 18:52:53.205714+00', '2026-12-27 18:52:53.205714+00'),
+	('299e6785-6d1f-4d91-a3f7-48b4af0732eb', 'partner', 'maven2', 'PROXY', true, 'team', '{"proxy": {"password": "upgrade-test-upstream", "username": "upgrade-test", "remoteUrl": "https://repo1.maven.org/maven2/", "routingRule": "no-internal"}}', '2026-12-27 18:52:53.1972+00', '2026-12-27 18:52:54.042275+00');
 
 
 --
@@ -1409,7 +1409,7 @@ INSERT INTO public.repositories VALUES
 --
 
 INSERT INTO public.repository_cleanup_policies VALUES
-	('c3f424d0-987f-456f-9dba-e9eef50e8d86', 'unused-files');
+	('2f1eb830-c79c-4245-84ea-0f52e57ec334', 'unused-files');
 
 
 --
@@ -1417,7 +1417,7 @@ INSERT INTO public.repository_cleanup_policies VALUES
 --
 
 INSERT INTO public.repository_permission_settings VALUES
-	(1, true, '2026-12-27 18:46:30.921739+00', 'admin');
+	(1, true, '2026-12-27 18:52:54.03368+00', 'admin');
 
 
 --
@@ -1456,12 +1456,12 @@ INSERT INTO public.role_roles VALUES
 --
 
 INSERT INTO public.roles VALUES
-	('nx-admin', 'nx-admin', 'Administrator Role', 'default', true, '2026-12-27 18:46:26.663984+00', '2026-12-27 18:46:26.663984+00'),
-	('nx-anonymous', 'nx-anonymous', 'Anonymous Role', 'default', true, '2026-12-27 18:46:26.663984+00', '2026-12-27 18:46:26.663984+00'),
-	('nx-viewer', 'nx-viewer', 'Read-only viewer role (default for LDAP users)', 'default', true, '2026-12-27 18:46:26.681608+00', '2026-12-27 18:46:26.681608+00'),
-	('nx-publisher', 'nx-publisher', 'Read, publish and replace artifacts in all repositories, for example for CI', 'default', true, '2026-12-27 18:46:26.75382+00', '2026-12-27 18:46:26.75382+00'),
-	('nx-repository-manager', 'nx-repository-manager', 'Create, change and delete repositories, and read them', 'default', true, '2026-12-27 18:46:26.75382+00', '2026-12-27 18:46:26.75382+00'),
-	('team-deployer', 'Team deployer', 'May publish', 'default', false, '2026-12-27 18:46:29.859314+00', '2026-12-27 18:46:29.859314+00');
+	('nx-admin', 'nx-admin', 'Administrator Role', 'default', true, '2026-12-27 18:52:49.774844+00', '2026-12-27 18:52:49.774844+00'),
+	('nx-anonymous', 'nx-anonymous', 'Anonymous Role', 'default', true, '2026-12-27 18:52:49.774844+00', '2026-12-27 18:52:49.774844+00'),
+	('nx-viewer', 'nx-viewer', 'Read-only viewer role (default for LDAP users)', 'default', true, '2026-12-27 18:52:49.7945+00', '2026-12-27 18:52:49.7945+00'),
+	('nx-publisher', 'nx-publisher', 'Read, publish and replace artifacts in all repositories, for example for CI', 'default', true, '2026-12-27 18:52:49.868357+00', '2026-12-27 18:52:49.868357+00'),
+	('nx-repository-manager', 'nx-repository-manager', 'Create, change and delete repositories, and read them', 'default', true, '2026-12-27 18:52:49.868357+00', '2026-12-27 18:52:49.868357+00'),
+	('team-deployer', 'Team deployer', 'May publish', 'default', false, '2026-12-27 18:52:53.022232+00', '2026-12-27 18:52:53.022232+00');
 
 
 --
@@ -1469,7 +1469,7 @@ INSERT INTO public.roles VALUES
 --
 
 INSERT INTO public.routing_rules VALUES
-	('no-internal', 'Upgrade test', 'BLOCK', '{"patterns": ["^/com/example/.*"]}', '2026-12-27 18:46:30.888693+00');
+	('no-internal', 'Upgrade test', 'BLOCK', '{"patterns": ["^/com/example/.*"]}', '2026-12-27 18:52:54.002182+00');
 
 
 --
@@ -1477,16 +1477,16 @@ INSERT INTO public.routing_rules VALUES
 --
 
 INSERT INTO public.scheduled_tasks VALUES
-	('a4347fa5-0929-4b0a-8ca5-ee990f60fe72', 'Advisory sync (repository firewall)', 'security.advisory.sync', '0 30 2 * * ?', '{}', true, 'WAITING', NULL, NULL, '2026-12-27 19:46:26.716893+00', NULL, '2026-12-27 18:46:26.716893+00', NULL, NULL),
-	('79109df0-c6e1-41ec-945a-d6bb4355f6a1', 'Firewall quarantine re-evaluation', 'security.firewall.quarantine.reevaluate', '0 */15 * * * ?', '{}', true, 'WAITING', NULL, NULL, '2026-12-27 19:01:26.735456+00', NULL, '2026-12-27 18:46:26.735456+00', NULL, NULL),
-	('4c4a1729-e2dc-413e-a75e-109db4e2f99b', 'Firewall exemption expiry', 'security.firewall.exemption.expiry', '0 0 6 * * ?', '{}', true, 'WAITING', NULL, NULL, '2026-12-27 20:46:26.735456+00', NULL, '2026-12-27 18:46:26.735456+00', NULL, NULL),
-	('662623bf-2875-4382-852a-909b2e9f6504', 'Firewall component facts resolution', 'security.firewall.facts.resolve', '0 3/10 * * * ?', '{}', true, 'WAITING', NULL, NULL, '2026-12-27 19:06:26.735456+00', NULL, '2026-12-27 18:46:26.735456+00', NULL, NULL),
-	('16cca299-83d6-4ea1-b5c5-08bd57a73dba', 'Purge old audit log entries', 'audit.purge', '0 0 4 * * ?', '{}', true, 'WAITING', NULL, NULL, '2026-12-28 18:46:26.750819+00', NULL, '2026-12-27 18:46:26.750819+00', NULL, NULL),
-	('59e4ad91-3488-40c9-ae40-90050e29bbd8', 'Check blob stores', 'blobstore.check', '0 0 5 ? * SUN', '{}', true, 'WAITING', NULL, NULL, '2026-12-27 19:46:26.76211+00', NULL, '2026-12-27 18:46:26.76211+00', NULL, NULL),
-	('ac5c5f18-9e3e-4849-bb38-66eeaacd687a', 'Cleanup repositories', 'repository.cleanup', '0 0 1 * * ?', '{}', true, 'WAITING', NULL, NULL, '2026-12-28 01:00:00+00', NULL, '2026-12-27 18:46:26.663984+00', NULL, NULL),
-	('5cec64ee-0263-4576-8fa8-c66183dab4f8', 'Compact blob store', 'blobstore.compact', '0 0 2 * * ?', '{"blobStoreName": "default"}', true, 'WAITING', NULL, NULL, '2026-12-28 02:00:00+00', NULL, '2026-12-27 18:46:26.663984+00', NULL, NULL),
-	('f247a6d6-3e98-4219-8e19-2b57cf5b1609', 'Purge negative cache', 'proxy.negative-cache.purge', '0 */15 * * * ?', '{}', true, 'WAITING', NULL, NULL, '2026-12-27 19:00:00+00', NULL, '2026-12-27 18:46:26.663984+00', NULL, NULL),
-	('871ec53c-7098-4ab7-bed1-aa216cbfaa29', 'NVD firewall sync', 'security.nvd.sync', '0 0 3 * * ?', '{}', true, 'WAITING', NULL, NULL, '2026-12-28 03:00:00+00', NULL, '2026-12-27 18:46:26.68426+00', NULL, NULL);
+	('15ebbaa3-8bdf-400d-843f-429cd1401696', 'Advisory sync (repository firewall)', 'security.advisory.sync', '0 30 2 * * ?', '{}', true, 'WAITING', NULL, NULL, '2026-12-27 19:52:49.831038+00', NULL, '2026-12-27 18:52:49.831038+00', NULL, NULL),
+	('94573bd8-04ce-468a-ba5d-b8a2519fcf16', 'Firewall quarantine re-evaluation', 'security.firewall.quarantine.reevaluate', '0 */15 * * * ?', '{}', true, 'WAITING', NULL, NULL, '2026-12-27 19:07:49.848485+00', NULL, '2026-12-27 18:52:49.848485+00', NULL, NULL),
+	('9ba5e390-ffac-4aa1-9ae1-74c07a94b2bf', 'Firewall exemption expiry', 'security.firewall.exemption.expiry', '0 0 6 * * ?', '{}', true, 'WAITING', NULL, NULL, '2026-12-27 20:52:49.848485+00', NULL, '2026-12-27 18:52:49.848485+00', NULL, NULL),
+	('fb351193-76bb-454a-b88d-3125518277e8', 'Firewall component facts resolution', 'security.firewall.facts.resolve', '0 3/10 * * * ?', '{}', true, 'WAITING', NULL, NULL, '2026-12-27 19:12:49.848485+00', NULL, '2026-12-27 18:52:49.848485+00', NULL, NULL),
+	('ed95398b-1759-4e89-9434-e75725e3de72', 'Purge old audit log entries', 'audit.purge', '0 0 4 * * ?', '{}', true, 'WAITING', NULL, NULL, '2026-12-28 18:52:49.86465+00', NULL, '2026-12-27 18:52:49.86465+00', NULL, NULL),
+	('c87e9ed0-667c-42e8-9bb4-feb7a805b706', 'Check blob stores', 'blobstore.check', '0 0 5 ? * SUN', '{}', true, 'WAITING', NULL, NULL, '2026-12-27 19:52:49.877531+00', NULL, '2026-12-27 18:52:49.877531+00', NULL, NULL),
+	('d14ccee6-d94e-4a5c-b16f-35213eb5d112', 'Cleanup repositories', 'repository.cleanup', '0 0 1 * * ?', '{}', true, 'WAITING', NULL, NULL, '2026-12-28 01:00:00+00', NULL, '2026-12-27 18:52:49.774844+00', NULL, NULL),
+	('1b0e73df-5643-41fb-af58-1805052d7f12', 'Compact blob store', 'blobstore.compact', '0 0 2 * * ?', '{"blobStoreName": "default"}', true, 'WAITING', NULL, NULL, '2026-12-28 02:00:00+00', NULL, '2026-12-27 18:52:49.774844+00', NULL, NULL),
+	('4b3573da-7242-4ada-aef9-8dd2bf3a1343', 'Purge negative cache', 'proxy.negative-cache.purge', '0 */15 * * * ?', '{}', true, 'WAITING', NULL, NULL, '2026-12-27 19:00:00+00', NULL, '2026-12-27 18:52:49.774844+00', NULL, NULL),
+	('153d01c1-36ec-4f18-bee3-80f24aabc133', 'NVD firewall sync', 'security.nvd.sync', '0 0 3 * * ?', '{}', true, 'WAITING', NULL, NULL, '2026-12-28 03:00:00+00', NULL, '2026-12-27 18:52:49.797655+00', NULL, NULL);
 
 
 --
@@ -1511,10 +1511,10 @@ INSERT INTO public.user_roles VALUES
 --
 
 INSERT INTO public.users VALUES
-	('anonymous', 'Anonymous', 'User', 'anonymous@example.com', '!no-password', 'ACTIVE', 'default', '2026-12-27 18:46:26.663984+00', '2026-12-27 18:46:26.739899+00', NULL),
-	('admin', 'Administrator', '', 'admin@example.com', '$2a$10$tR4jsK5Xd2HSyoQTllL.fOW1TaQ4ffod2SodIgEuOCXZHsgCRGVRO', 'ACTIVE', 'default', '2026-12-27 18:46:26.663984+00', '2026-12-27 18:46:29.780908+00', 'dd5dcaee-6c3d-4596-a0bf-5bc6d8321f4b'),
-	('deployer', 'Upgrade', 'Test', 'deployer@example.com', '$2a$10$YRUF8M44yY5NyyL00tJu2OQplLEkD7BwWscmwlX5UueB3Z9oHcl0a', 'ACTIVE', 'default', '2026-12-27 18:46:29.931595+00', '2026-12-27 18:46:29.931595+00', '1f3f16af-1d0e-48a4-ba28-eba36cd69094'),
-	('former-colleague', 'Upgrade', 'Test', 'former-colleague@example.com', '$2a$10$DSoM7L6fDMTp0ORFPPx/Q.nP862.gLl54H3sSUpwrx1BKf5NaSHuG', 'DISABLED', 'default', '2026-12-27 18:46:29.992078+00', '2026-12-27 18:46:29.998685+00', 'bdea82ea-a6fc-469d-9362-0ff995c2600b');
+	('anonymous', 'Anonymous', 'User', 'anonymous@example.com', '!no-password', 'ACTIVE', 'default', '2026-12-27 18:52:49.774844+00', '2026-12-27 18:52:49.853092+00', NULL),
+	('admin', 'Administrator', '', 'admin@example.com', '$2a$10$GX4Sav513vLFFBHKNUAEUOkdyUNsQU.7ZrWrL0h651rO9R81C6Dua', 'ACTIVE', 'default', '2026-12-27 18:52:49.774844+00', '2026-12-27 18:52:52.944139+00', '0d199477-412c-4557-b603-43ab4b1de7ea'),
+	('deployer', 'Upgrade', 'Test', 'deployer@example.com', '$2a$10$vf9JOkpHkUiABlfASwXePuHwIyu0WeRs9gamNQJsIHXOTS/kD.dMG', 'ACTIVE', 'default', '2026-12-27 18:52:53.093941+00', '2026-12-27 18:52:53.093941+00', '1ccd621f-643c-4068-8338-7d42dfa940e3'),
+	('former-colleague', 'Upgrade', 'Test', 'former-colleague@example.com', '$2a$10$m8DgAZejo.XDPl6RCGPnqu/mSYd7X/oVt7adquQNTpuqcdYniqv8q', 'DISABLED', 'default', '2026-12-27 18:52:53.154401+00', '2026-12-27 18:52:53.161171+00', '84e47b61-e462-4f01-91bc-2261fabee9e3');
 
 
 --

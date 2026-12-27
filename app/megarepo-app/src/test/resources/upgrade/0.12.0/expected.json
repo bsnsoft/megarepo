@@ -4,17 +4,17 @@
   "/api/v1/admin/firewall/enforcement": {
    "enabled": true,
    "requiredConfirmation": "ENABLE ENFORCEMENT",
-   "updatedAt": "2026-12-27T18:46:30.774993Z",
+   "updatedAt": "2026-12-27T18:52:53.911371Z",
    "updatedBy": "admin"
   },
   "/api/v1/admin/firewall/policies": [
    {
     "assignedRepositories": 0,
-    "createdAt": "2026-12-27T18:46:26.719062Z",
+    "createdAt": "2026-12-27T18:52:49.833514Z",
     "createdBy": "system",
     "description": "Blocks components with a critical advisory (CVSS >= 9.0) and components flagged as malicious. Applies to repositories in QUARANTINE mode while firewall enforcement is switched on.",
     "enforcingRepositories": 0,
-    "id": "11f4c922-d183-41a9-9a51-93570f8c4e5d",
+    "id": "87ce25e3-69ff-466b-801c-0b8ceafa294b",
     "isDefault": true,
     "name": "Default",
     "rules": [
@@ -24,7 +24,7 @@
        "minScore": 9.0
       },
       "enabled": true,
-      "id": "62f5a0f7-40bc-4d3a-9808-6720b625c4c7",
+      "id": "050fd0ff-608a-4a6d-bc7d-04d5e56dbf70",
       "implemented": true,
       "ruleType": "CVSS_THRESHOLD"
      },
@@ -32,7 +32,7 @@
       "action": "BLOCK",
       "config": {},
       "enabled": true,
-      "id": "40fee102-55d7-407e-a1fb-4409f935ff56",
+      "id": "d0616326-1665-457c-a263-8e583e6cd9db",
       "implemented": true,
       "ruleType": "KNOWN_MALICIOUS"
      }
@@ -40,11 +40,11 @@
    },
    {
     "assignedRepositories": 1,
-    "createdAt": "2026-12-27T18:46:30.741928Z",
+    "createdAt": "2026-12-27T18:52:53.874401Z",
     "createdBy": "admin",
     "description": "Upgrade test",
     "enforcingRepositories": 1,
-    "id": "4a06cb91-bf6d-434e-81f6-0733562a1363",
+    "id": "545508e2-a328-406d-a523-65cc80945991",
     "isDefault": false,
     "name": "Nothing unknown",
     "rules": [
@@ -54,7 +54,7 @@
        "minScore": 7.5
       },
       "enabled": false,
-      "id": "5c22889c-78f6-406b-a316-a7200eaa8042",
+      "id": "54e848c1-245e-461e-bdd8-c6e8ff5f79f4",
       "implemented": true,
       "ruleType": "CVSS_THRESHOLD"
      },
@@ -62,7 +62,7 @@
       "action": "BLOCK",
       "config": {},
       "enabled": true,
-      "id": "ceda8f47-ca1b-415a-a46d-b690cefef6c7",
+      "id": "ca98b4e1-fdce-40cc-ba3a-afa344b445c5",
       "implemented": true,
       "ruleType": "UNKNOWN_COMPONENT"
      }
@@ -73,7 +73,7 @@
    "enforcement": {
     "enabled": true,
     "requiredConfirmation": "ENABLE ENFORCEMENT",
-    "updatedAt": "2026-12-27T18:46:30.774993Z",
+    "updatedAt": "2026-12-27T18:52:53.911371Z",
     "updatedBy": "admin"
    },
    "repositories": [
@@ -85,7 +85,7 @@
      "mode": "OFF",
      "policyId": null,
      "policyName": null,
-     "repositoryId": "c42c6ff3-906a-48bf-9aef-78e3f99e8c56",
+     "repositoryId": "b28c5722-dab7-441f-b4f6-b427be841121",
      "repositoryName": "docker-hosted",
      "type": "HOSTED",
      "updatedAt": null
@@ -98,7 +98,7 @@
      "mode": "OFF",
      "policyId": null,
      "policyName": null,
-     "repositoryId": "9b68821c-bce3-409c-9b56-76780a66c8c1",
+     "repositoryId": "86ef6b39-17b0-4f08-81bd-533915804e28",
      "repositoryName": "docker-hub-proxy",
      "type": "PROXY",
      "updatedAt": null
@@ -111,7 +111,7 @@
      "mode": "OFF",
      "policyId": null,
      "policyName": null,
-     "repositoryId": "e53b5dbc-cdd2-4b65-b980-e2c3a2479537",
+     "repositoryId": "530233d6-3136-461f-8935-fb9635cff287",
      "repositoryName": "docker-public",
      "type": "GROUP",
      "updatedAt": null
@@ -122,12 +122,12 @@
      "failMode": "FAIL_CLOSED",
      "format": "maven2",
      "mode": "QUARANTINE",
-     "policyId": "4a06cb91-bf6d-434e-81f6-0733562a1363",
+     "policyId": "545508e2-a328-406d-a523-65cc80945991",
      "policyName": "Nothing unknown",
-     "repositoryId": "069456eb-4e8e-439e-8746-751b52f1a5fe",
+     "repositoryId": "c9bf8678-70e8-45cf-995e-2b011c2ade14",
      "repositoryName": "guarded",
      "type": "PROXY",
-     "updatedAt": "2026-12-27T18:46:30.770805Z"
+     "updatedAt": "2026-12-27T18:52:53.906209Z"
     },
     {
      "configured": false,
@@ -137,7 +137,7 @@
      "mode": "OFF",
      "policyId": null,
      "policyName": null,
-     "repositoryId": "b2c376b0-c618-4af8-baa4-ab79ffc688e6",
+     "repositoryId": "22ed0e7b-51e5-45ef-96b8-2e62a54d8ad6",
      "repositoryName": "maven-central",
      "type": "PROXY",
      "updatedAt": null
@@ -150,7 +150,7 @@
      "mode": "OFF",
      "policyId": null,
      "policyName": null,
-     "repositoryId": "c312e3cd-a0a3-4947-95ca-0d2e33f76127",
+     "repositoryId": "ad575cd5-a248-49b2-8b5c-c04b9c53bb09",
      "repositoryName": "maven-public",
      "type": "GROUP",
      "updatedAt": null
@@ -163,7 +163,7 @@
      "mode": "OFF",
      "policyId": null,
      "policyName": null,
-     "repositoryId": "36d445e4-2152-4baf-aa0c-8bec6ca2a8ae",
+     "repositoryId": "1891274b-9579-487d-9e23-64552219296b",
      "repositoryName": "maven-releases",
      "type": "HOSTED",
      "updatedAt": null
@@ -176,7 +176,7 @@
      "mode": "OFF",
      "policyId": null,
      "policyName": null,
-     "repositoryId": "91042bd7-d766-45ec-b5db-1e80f7bf6987",
+     "repositoryId": "ccc27aea-ca6e-47d8-b66d-708097846169",
      "repositoryName": "maven-snapshots",
      "type": "HOSTED",
      "updatedAt": null
@@ -189,7 +189,7 @@
      "mode": "OFF",
      "policyId": null,
      "policyName": null,
-     "repositoryId": "1ad39311-6516-48b4-93c3-95d11cf7ae58",
+     "repositoryId": "621f1eab-495d-458d-bb97-68218642b9f1",
      "repositoryName": "npm-hosted",
      "type": "HOSTED",
      "updatedAt": null
@@ -202,7 +202,7 @@
      "mode": "OFF",
      "policyId": null,
      "policyName": null,
-     "repositoryId": "3b923db7-0007-4a00-b30f-0703ff9e1c0d",
+     "repositoryId": "6e481039-a78d-49f3-b0f7-5efb5943ce06",
      "repositoryName": "npm-proxy",
      "type": "PROXY",
      "updatedAt": null
@@ -215,7 +215,7 @@
      "mode": "OFF",
      "policyId": null,
      "policyName": null,
-     "repositoryId": "94548817-b611-487a-8bc9-9e7334e9476b",
+     "repositoryId": "cc2225f7-730a-4991-ab73-ffb0939a183d",
      "repositoryName": "npm-public",
      "type": "GROUP",
      "updatedAt": null
@@ -228,7 +228,7 @@
      "mode": "OFF",
      "policyId": null,
      "policyName": null,
-     "repositoryId": "1cb978f6-f6f7-45bd-9ac2-f0edaf5db158",
+     "repositoryId": "36038109-de16-45bc-be65-832537fe7f3b",
      "repositoryName": "nuget-hosted",
      "type": "HOSTED",
      "updatedAt": null
@@ -241,7 +241,7 @@
      "mode": "OFF",
      "policyId": null,
      "policyName": null,
-     "repositoryId": "2e68e7b9-bb8c-4791-8ada-cb1ef6e6c3a8",
+     "repositoryId": "6cbbf991-38a5-47a2-99b5-4931ca28937d",
      "repositoryName": "nuget-proxy",
      "type": "PROXY",
      "updatedAt": null
@@ -254,7 +254,7 @@
      "mode": "OFF",
      "policyId": null,
      "policyName": null,
-     "repositoryId": "ea538dee-617a-4f2f-94a4-dc0f48a9887c",
+     "repositoryId": "1c1434a2-ef70-45e6-b0ac-8b889990379f",
      "repositoryName": "nuget-public",
      "type": "GROUP",
      "updatedAt": null
@@ -267,7 +267,7 @@
      "mode": "OFF",
      "policyId": null,
      "policyName": null,
-     "repositoryId": "35b15e6c-8394-4f2f-af79-587f8dd7aa7a",
+     "repositoryId": "299e6785-6d1f-4d91-a3f7-48b4af0732eb",
      "repositoryName": "partner",
      "type": "PROXY",
      "updatedAt": null
@@ -280,7 +280,7 @@
      "mode": "OFF",
      "policyId": null,
      "policyName": null,
-     "repositoryId": "5af205d6-569d-4a42-859c-1d49f22e9279",
+     "repositoryId": "9f2713cc-0c13-43c0-8fbb-c83a51e9a152",
      "repositoryName": "pypi-hosted",
      "type": "HOSTED",
      "updatedAt": null
@@ -293,7 +293,7 @@
      "mode": "OFF",
      "policyId": null,
      "policyName": null,
-     "repositoryId": "8edc30a7-692f-4868-8c67-f5ddeb386300",
+     "repositoryId": "3985094e-3d00-40cd-a354-e9a3056ac4fe",
      "repositoryName": "pypi-proxy",
      "type": "PROXY",
      "updatedAt": null
@@ -306,7 +306,7 @@
      "mode": "OFF",
      "policyId": null,
      "policyName": null,
-     "repositoryId": "af64dd29-cd84-4ae0-add5-243b5a5bbf07",
+     "repositoryId": "6573b964-9a27-44fa-baa8-3a351a85c79f",
      "repositoryName": "pypi-public",
      "type": "GROUP",
      "updatedAt": null
@@ -319,7 +319,7 @@
      "mode": "OFF",
      "policyId": null,
      "policyName": null,
-     "repositoryId": "b74e3d13-928e-4911-a62d-4ec5c65d704e",
+     "repositoryId": "b05baf91-e66d-464f-8b83-81852157d2b5",
      "repositoryName": "raw-hosted",
      "type": "HOSTED",
      "updatedAt": null
@@ -332,7 +332,7 @@
      "mode": "OFF",
      "policyId": null,
      "policyName": null,
-     "repositoryId": "c3f424d0-987f-456f-9dba-e9eef50e8d86",
+     "repositoryId": "2f1eb830-c79c-4245-84ea-0f52e57ec334",
      "repositoryName": "team-files",
      "type": "HOSTED",
      "updatedAt": null
@@ -345,7 +345,7 @@
      "mode": "OFF",
      "policyId": null,
      "policyName": null,
-     "repositoryId": "ed5159b3-dc09-4318-b0d4-0a235cd7a889",
+     "repositoryId": "46393bea-b041-4da0-9b7c-c57c2d68a5d2",
      "repositoryName": "team-maven",
      "type": "GROUP",
      "updatedAt": null
@@ -358,7 +358,7 @@
      "mode": "OFF",
      "policyId": null,
      "policyName": null,
-     "repositoryId": "fe17eb79-74ac-463d-a9eb-922feeab4b05",
+     "repositoryId": "5c7e92cc-5de7-4433-9f97-557431b1ce70",
      "repositoryName": "team-releases",
      "type": "HOSTED",
      "updatedAt": null
@@ -370,15 +370,15 @@
    {
     "checksumMd5": null,
     "checksumSha1": null,
-    "checksumSha256": "0f0c35c31c327ace87753e09dc6f5f4875b912e15e079f1e051583dc3c03e3e8",
+    "checksumSha256": "2cff7a4fc3d2632de21d82d1c42a71e2b54a35378893d627e0a197c789d338a6",
     "checksumSha512": null,
     "contentType": "application/octet-stream",
-    "downloadUrl": "/repository/docker-hosted/v2/team/app/blobs/sha256:0f0c35c31c327ace87753e09dc6f5f4875b912e15e079f1e051583dc3c03e3e8",
+    "downloadUrl": "/repository/docker-hosted/v2/team/app/blobs/sha256:2cff7a4fc3d2632de21d82d1c42a71e2b54a35378893d627e0a197c789d338a6",
     "fileSize": 108,
     "format": "docker",
-    "id": "aa214a62-c53a-4ecd-a8af-8e93fb1662eb",
-    "lastModified": "2026-12-27T18:46:30.423259Z",
-    "path": "v2/team/app/blobs/sha256:0f0c35c31c327ace87753e09dc6f5f4875b912e15e079f1e051583dc3c03e3e8",
+    "id": "d6561b83-b76f-4076-81b1-41c8a76be354",
+    "lastModified": "2026-12-27T18:52:53.491869Z",
+    "path": "v2/team/app/blobs/sha256:2cff7a4fc3d2632de21d82d1c42a71e2b54a35378893d627e0a197c789d338a6",
     "repository": "docker-hosted"
    },
    {
@@ -390,37 +390,37 @@
     "downloadUrl": "/repository/docker-hosted/v2/team/app/blobs/sha256:519bbf4427ce65cd05f107f39ad9b781e44ef756339f8343303f898f41e110d0",
     "fileSize": 86,
     "format": "docker",
-    "id": "e2c1be25-f9ad-47cb-9601-1e9de30f9637",
-    "lastModified": "2026-12-27T18:46:30.413396Z",
+    "id": "31412919-492c-49fa-bec6-2bc4ae2209ff",
+    "lastModified": "2026-12-27T18:52:53.482149Z",
     "path": "v2/team/app/blobs/sha256:519bbf4427ce65cd05f107f39ad9b781e44ef756339f8343303f898f41e110d0",
     "repository": "docker-hosted"
    },
    {
     "checksumMd5": null,
     "checksumSha1": null,
-    "checksumSha256": "ffcc36f52a919eec52b1e837d1545ea14f42b5070dae99ae92f6e7f951d80ab7",
+    "checksumSha256": "61a8a1ce94d7630cee1c39b4990859695f51c408176a5b142915d85cf8f7c40f",
     "checksumSha512": null,
     "contentType": "application/vnd.docker.distribution.manifest.v2+json",
     "downloadUrl": "/repository/docker-hosted/v2/team/app/manifests/1.0",
     "fileSize": 439,
     "format": "docker",
-    "id": "d65cfb45-6486-4110-aa66-163af963b1c7",
-    "lastModified": "2026-12-27T18:46:30.431661Z",
+    "id": "8ae7828e-7009-4c50-b354-5ecb164dfb29",
+    "lastModified": "2026-12-27T18:52:53.499407Z",
     "path": "v2/team/app/manifests/1.0",
     "repository": "docker-hosted"
    },
    {
     "checksumMd5": null,
     "checksumSha1": null,
-    "checksumSha256": "ffcc36f52a919eec52b1e837d1545ea14f42b5070dae99ae92f6e7f951d80ab7",
+    "checksumSha256": "61a8a1ce94d7630cee1c39b4990859695f51c408176a5b142915d85cf8f7c40f",
     "checksumSha512": null,
     "contentType": "application/vnd.docker.distribution.manifest.v2+json",
-    "downloadUrl": "/repository/docker-hosted/v2/team/app/manifests/sha256:ffcc36f52a919eec52b1e837d1545ea14f42b5070dae99ae92f6e7f951d80ab7",
+    "downloadUrl": "/repository/docker-hosted/v2/team/app/manifests/sha256:61a8a1ce94d7630cee1c39b4990859695f51c408176a5b142915d85cf8f7c40f",
     "fileSize": 439,
     "format": "docker",
-    "id": "15825e11-9792-43fc-8c36-ee4ace7e2cb8",
-    "lastModified": "2026-12-27T18:46:30.431661Z",
-    "path": "v2/team/app/manifests/sha256:ffcc36f52a919eec52b1e837d1545ea14f42b5070dae99ae92f6e7f951d80ab7",
+    "id": "8a054292-2b6a-4445-96a3-cb1531db3682",
+    "lastModified": "2026-12-27T18:52:53.499407Z",
+    "path": "v2/team/app/manifests/sha256:61a8a1ce94d7630cee1c39b4990859695f51c408176a5b142915d85cf8f7c40f",
     "repository": "docker-hosted"
    }
   ],
@@ -434,8 +434,8 @@
     "downloadUrl": "/repository/guarded/aopalliance/aopalliance/1.0/aopalliance-1.0.pom",
     "fileSize": 363,
     "format": "maven2",
-    "id": "7787c306-495e-4536-8abf-0699055ed0e2",
-    "lastModified": "2026-12-27T18:46:30.841918Z",
+    "id": "0c5f3a3e-cab7-4708-8027-77fb93872877",
+    "lastModified": "2026-12-27T18:52:53.959736Z",
     "path": "aopalliance/aopalliance/1.0/aopalliance-1.0.pom",
     "repository": "guarded"
    }
@@ -450,8 +450,8 @@
     "downloadUrl": "/repository/maven-central/aopalliance/aopalliance/1.0/aopalliance-1.0.jar",
     "fileSize": 4467,
     "format": "maven2",
-    "id": "5d9685da-6a41-43b5-b6ab-2bb4c6e422e0",
-    "lastModified": "2026-12-27T18:46:30.650918Z",
+    "id": "806f44c6-b19f-43a6-b40e-689dd3dd7932",
+    "lastModified": "2026-12-27T18:52:53.704862Z",
     "path": "aopalliance/aopalliance/1.0/aopalliance-1.0.jar",
     "repository": "maven-central"
    }
@@ -466,8 +466,8 @@
     "downloadUrl": "/repository/maven-releases/com/example/upgrade/library/1.0.0/library-1.0.0.jar",
     "fileSize": 266,
     "format": "maven2",
-    "id": "f1654040-acb3-480b-8fab-f13b69b42cbc",
-    "lastModified": "2026-12-27T18:46:30.212017Z",
+    "id": "5137fe61-4cce-424c-8248-34f2df75fe94",
+    "lastModified": "2026-12-27T18:52:53.288358Z",
     "path": "com/example/upgrade/library/1.0.0/library-1.0.0.jar",
     "repository": "maven-releases"
    },
@@ -480,8 +480,8 @@
     "downloadUrl": "/repository/maven-releases/com/example/upgrade/library/1.0.0/library-1.0.0.pom",
     "fileSize": 189,
     "format": "maven2",
-    "id": "685c6bbb-0542-4d71-8db0-6f8017435d93",
-    "lastModified": "2026-12-27T18:46:30.224251Z",
+    "id": "000cad92-cf6e-43f6-a51c-f6b87f1147d4",
+    "lastModified": "2026-12-27T18:52:53.300675Z",
     "path": "com/example/upgrade/library/1.0.0/library-1.0.0.pom",
     "repository": "maven-releases"
    }
@@ -496,8 +496,8 @@
     "downloadUrl": "/repository/maven-snapshots/com/example/upgrade/library/1.1.0-SNAPSHOT/library-1.1.0-20260101.120000-1.jar",
     "fileSize": 275,
     "format": "maven2",
-    "id": "99d59179-b851-46ca-9b6b-f080476f9780",
-    "lastModified": "2026-12-27T18:46:30.235924Z",
+    "id": "0468ca75-2fc1-46df-8489-6338bccebcfc",
+    "lastModified": "2026-12-27T18:52:53.313794Z",
     "path": "com/example/upgrade/library/1.1.0-SNAPSHOT/library-1.1.0-20260101.120000-1.jar",
     "repository": "maven-snapshots"
    },
@@ -510,52 +510,52 @@
     "downloadUrl": "/repository/maven-snapshots/com/example/upgrade/library/1.1.0-SNAPSHOT/library-1.1.0-20260101.120000-1.pom",
     "fileSize": 198,
     "format": "maven2",
-    "id": "6209d176-c377-402c-bb45-3ccd3216cd77",
-    "lastModified": "2026-12-27T18:46:30.242919Z",
+    "id": "577f7882-6dc2-4d91-932d-d5b44fba787b",
+    "lastModified": "2026-12-27T18:52:53.322845Z",
     "path": "com/example/upgrade/library/1.1.0-SNAPSHOT/library-1.1.0-20260101.120000-1.pom",
     "repository": "maven-snapshots"
    }
   ],
   "/api/v1/assets?repository=npm-hosted": [
    {
-    "checksumMd5": "4eb87705fab6dbc7645a29a4dbd15f44",
-    "checksumSha1": "0adf8cd04e537fa9edb8941fc62da9ae3a707961",
-    "checksumSha256": "eae71149802cf777374d50f697d34a19b224740a6c0bfecc33847861da09d467",
-    "checksumSha512": "465ff24c910c2dbe96a308565fd613050d027a03d184318444ddbcdc48779d73e9110bcb9f3a2e0014d49ba67cc99b43cc6edc6239c012a21a25d8346b89cffb",
+    "checksumMd5": "802d31581a1539311ae6a256e4edbf60",
+    "checksumSha1": "5b2198d4daa47fe3bfaa3e4715eddafa63eef93e",
+    "checksumSha256": "9c58566ec023adbe0bf488026c4fc3d69b7ee04bbfb29937bc3a3d6014c9661b",
+    "checksumSha512": "f9eabfb02fa2fa2fcd8bc416a85b11bddfff585919d87fa5b98d23bcd5c875cb87226dc71bf20fd57bf7f6e2f9964e7d62d939950caee7f213f868f8515758d0",
     "contentType": "application/gzip",
     "downloadUrl": "/repository/npm-hosted/-/upgrade-library-1.0.0.tgz",
     "fileSize": 206,
     "format": "npm",
-    "id": "b6d24500-c6ff-41e7-a654-8f4408313eb2",
-    "lastModified": "2026-12-27T18:46:30.282035Z",
+    "id": "8bb9a448-3134-4485-a092-80140525826c",
+    "lastModified": "2026-12-27T18:52:53.363792Z",
     "path": "-/upgrade-library-1.0.0.tgz",
     "repository": "npm-hosted"
    },
    {
-    "checksumMd5": "27f2e1c8a3ac3017cfa08d5137dad210",
-    "checksumSha1": "cfcd26e0ef0f79ba86e514047c1fa74e4fc39577",
-    "checksumSha256": "7e7bfa069f4c52f08dd329e8af13c55ff68aa839d36d637d607089b72048df90",
-    "checksumSha512": "c97edc17c3c749363af9e5c75db5876b89608eb46778b8c10adb162654788d47b5a8310e10c72929bce066e275702941ab94ac6d02de2c5bea589ead0eac544f",
+    "checksumMd5": "fd247437af82c8e1439fe68fc2c7fb3d",
+    "checksumSha1": "4cf40e119ed85ebbef56a9a66e54b680153f9331",
+    "checksumSha256": "a254bf27c66b38c19e5926f5cff7752d8ca7c4d8aa806fab8f3f7d968b318357",
+    "checksumSha512": "de4dfc2f8013146887d2421023e662a895b805f99a40847368c1bc9db67bf79c562bdb3c9a3f0cf4a34c09da826824a99c8fc082eaecc0f362c9391108b02d03",
     "contentType": "application/gzip",
     "downloadUrl": "/repository/npm-hosted/-/upgrade-library-1.1.0.tgz",
     "fileSize": 206,
     "format": "npm",
-    "id": "520aa68c-e0de-4c10-b5d9-47f7e83c45fd",
-    "lastModified": "2026-12-27T18:46:30.302058Z",
+    "id": "55fb57db-1ac2-4073-a741-a76b4ba7699f",
+    "lastModified": "2026-12-27T18:52:53.383706Z",
     "path": "-/upgrade-library-1.1.0.tgz",
     "repository": "npm-hosted"
    },
    {
-    "checksumMd5": "3704e5b76517734214f65b29139d769b",
-    "checksumSha1": "00b54e9270adcc3b9b8b6744fe952e7e7350f0e1",
-    "checksumSha256": "d6f013d10a1f2b1e44b508549d8111d64ec00781188d59aad245bf06a49985c5",
-    "checksumSha512": "6a2b9af7e0f6cb52845d22cff895b591e3d5ce6780a206ec7cf01e02c1e07860abc400f1835b07d87fbf5a825213ab73ba018b5092bc39538476d6f9053949b6",
+    "checksumMd5": "288f5d3ab2ad70686bb0c19a34ffd201",
+    "checksumSha1": "72c7034385ca3ba52f3a1f838bed3c102107aa1d",
+    "checksumSha256": "66d5e276325662df8ad8d6ca699552689d75d8b99778d1b07bd8b5591b0bb7b7",
+    "checksumSha512": "56ac3f56f04a6d72ab949f8779025d3b4032d20b395c09b5fa77e226f61f19f88b35cafab260fe1c27b518714b8c84f921679386c383a27afeb03c8e442c10aa",
     "contentType": "application/gzip",
     "downloadUrl": "/repository/npm-hosted/@upgrade/scoped/-/scoped-1.0.0.tgz",
     "fileSize": 206,
     "format": "npm",
-    "id": "f54cbae9-7039-4d05-97fb-5087d6f01be8",
-    "lastModified": "2026-12-27T18:46:30.316573Z",
+    "id": "9b4759f6-9ad6-4871-bd2b-20411d037c13",
+    "lastModified": "2026-12-27T18:52:53.398363Z",
     "path": "@upgrade/scoped/-/scoped-1.0.0.tgz",
     "repository": "npm-hosted"
    }
@@ -570,8 +570,8 @@
     "downloadUrl": "/repository/nuget-hosted/v3-flatcontainer/upgrade.library/1.0.0/upgrade.library.1.0.0.nupkg",
     "fileSize": 507,
     "format": "nuget",
-    "id": "69dc4a12-d29a-4929-b669-302f76bd1466",
-    "lastModified": "2026-12-27T18:46:30.369238Z",
+    "id": "eddf8f84-4bfa-462d-8803-090e90893750",
+    "lastModified": "2026-12-27T18:52:53.444916Z",
     "path": "v3-flatcontainer/upgrade.library/1.0.0/upgrade.library.1.0.0.nupkg",
     "repository": "nuget-hosted"
    },
@@ -584,8 +584,8 @@
     "downloadUrl": "/repository/nuget-hosted/v3-flatcontainer/upgrade.library/1.0.0/upgrade.library.nuspec",
     "fileSize": 245,
     "format": "nuget",
-    "id": "b39a255d-a374-42d9-a3e5-e6a6f20c1fb4",
-    "lastModified": "2026-12-27T18:46:30.369238Z",
+    "id": "8d571734-0abb-40fd-a6c0-0062b2976e28",
+    "lastModified": "2026-12-27T18:52:53.444916Z",
     "path": "v3-flatcontainer/upgrade.library/1.0.0/upgrade.library.nuspec",
     "repository": "nuget-hosted"
    }
@@ -600,8 +600,8 @@
     "downloadUrl": "/repository/partner/aopalliance/aopalliance/1.0/aopalliance-1.0.jar",
     "fileSize": 4467,
     "format": "maven2",
-    "id": "335eae83-85da-46df-8e58-0607343bb98e",
-    "lastModified": "2026-12-27T18:46:30.718564Z",
+    "id": "d89024b7-91a4-4499-b602-1382c77f519b",
+    "lastModified": "2026-12-27T18:52:53.847582Z",
     "path": "aopalliance/aopalliance/1.0/aopalliance-1.0.jar",
     "repository": "partner"
    }
@@ -616,8 +616,8 @@
     "downloadUrl": "/repository/pypi-hosted/packages/upgrade_library-1.0.0-py3-none-any.whl",
     "fileSize": 367,
     "format": "pypi",
-    "id": "0cdb4f8e-b24f-4256-bbb7-3d1812167e07",
-    "lastModified": "2026-12-27T18:46:30.341999Z",
+    "id": "532842d1-c1ed-491f-9b5d-1579990edf35",
+    "lastModified": "2026-12-27T18:52:53.420735Z",
     "path": "packages/upgrade_library-1.0.0-py3-none-any.whl",
     "repository": "pypi-hosted"
    }
@@ -632,8 +632,8 @@
     "downloadUrl": "/repository/raw-hosted/hello.txt",
     "fileSize": 30,
     "format": "raw",
-    "id": "4dd14b2e-66c8-4a60-a139-e837bc6cf191",
-    "lastModified": "2026-12-27T18:46:30.394148Z",
+    "id": "91c345e2-aa31-43dc-9686-ae2019446092",
+    "lastModified": "2026-12-27T18:52:53.465901Z",
     "path": "hello.txt",
     "repository": "raw-hosted"
    }
@@ -648,8 +648,8 @@
     "downloadUrl": "/repository/team-files/docs/every-byte.bin",
     "fileSize": 256,
     "format": "raw",
-    "id": "b558abcd-4aba-43e5-a72b-97fa136cd74f",
-    "lastModified": "2026-12-27T18:46:30.378300Z",
+    "id": "032f0625-c492-40a4-a142-8a3fcc859e1a",
+    "lastModified": "2026-12-27T18:52:53.454139Z",
     "path": "docs/every-byte.bin",
     "repository": "team-files"
    }
@@ -664,8 +664,8 @@
     "downloadUrl": "/repository/team-releases/com/example/upgrade/library/2.0.0/library-2.0.0.jar",
     "fileSize": 266,
     "format": "maven2",
-    "id": "e046e435-0506-45d9-a8d8-40c4d31b226a",
-    "lastModified": "2026-12-27T18:46:30.254951Z",
+    "id": "26c8fa4e-5e58-4186-9926-94c08d2558d0",
+    "lastModified": "2026-12-27T18:52:53.335789Z",
     "path": "com/example/upgrade/library/2.0.0/library-2.0.0.jar",
     "repository": "team-releases"
    },
@@ -678,8 +678,8 @@
     "downloadUrl": "/repository/team-releases/com/example/upgrade/library/2.0.0/library-2.0.0.pom",
     "fileSize": 189,
     "format": "maven2",
-    "id": "d840723b-7180-45b7-a6cf-ae983085a7f6",
-    "lastModified": "2026-12-27T18:46:30.261932Z",
+    "id": "2f85113e-06a8-4b38-9aca-a03c1d41e40d",
+    "lastModified": "2026-12-27T18:52:53.343706Z",
     "path": "com/example/upgrade/library/2.0.0/library-2.0.0.pom",
     "repository": "team-releases"
    }
@@ -687,7 +687,6 @@
   "/api/v1/blobstores": [
    {
     "blobCount": 0,
-    "capacityInBytes": 994610155520,
     "config": {
      "path": "data/blobs/default"
     },
@@ -698,7 +697,6 @@
    },
    {
     "blobCount": 2,
-    "capacityInBytes": 994610155520,
     "config": {
      "path": "data/blobs/maven-releases"
     },
@@ -711,7 +709,6 @@
    },
    {
     "blobCount": 2,
-    "capacityInBytes": 994610155520,
     "config": {
      "path": "data/blobs/maven-snapshots"
     },
@@ -724,7 +721,6 @@
    },
    {
     "blobCount": 1,
-    "capacityInBytes": 994610155520,
     "config": {
      "path": "data/blobs/maven-central"
     },
@@ -737,7 +733,6 @@
    },
    {
     "blobCount": 0,
-    "capacityInBytes": 994610155520,
     "config": {
      "path": "data/blobs/maven-public"
     },
@@ -750,7 +745,6 @@
    },
    {
     "blobCount": 3,
-    "capacityInBytes": 994610155520,
     "config": {
      "path": "data/blobs/npm-hosted"
     },
@@ -763,7 +757,6 @@
    },
    {
     "blobCount": 0,
-    "capacityInBytes": 994610155520,
     "config": {
      "path": "data/blobs/npm-proxy"
     },
@@ -776,7 +769,6 @@
    },
    {
     "blobCount": 0,
-    "capacityInBytes": 994610155520,
     "config": {
      "path": "data/blobs/npm-public"
     },
@@ -789,7 +781,6 @@
    },
    {
     "blobCount": 1,
-    "capacityInBytes": 994610155520,
     "config": {
      "path": "data/blobs/pypi-hosted"
     },
@@ -802,7 +793,6 @@
    },
    {
     "blobCount": 0,
-    "capacityInBytes": 994610155520,
     "config": {
      "path": "data/blobs/pypi-proxy"
     },
@@ -815,7 +805,6 @@
    },
    {
     "blobCount": 0,
-    "capacityInBytes": 994610155520,
     "config": {
      "path": "data/blobs/pypi-public"
     },
@@ -828,7 +817,6 @@
    },
    {
     "blobCount": 2,
-    "capacityInBytes": 994610155520,
     "config": {
      "path": "data/blobs/nuget-hosted"
     },
@@ -841,7 +829,6 @@
    },
    {
     "blobCount": 0,
-    "capacityInBytes": 994610155520,
     "config": {
      "path": "data/blobs/nuget-proxy"
     },
@@ -854,7 +841,6 @@
    },
    {
     "blobCount": 0,
-    "capacityInBytes": 994610155520,
     "config": {
      "path": "data/blobs/nuget-public"
     },
@@ -867,7 +853,6 @@
    },
    {
     "blobCount": 1,
-    "capacityInBytes": 994610155520,
     "config": {
      "path": "data/blobs/raw-hosted"
     },
@@ -880,7 +865,6 @@
    },
    {
     "blobCount": 4,
-    "capacityInBytes": 994610155520,
     "config": {
      "path": "data/blobs/docker-hosted"
     },
@@ -893,7 +877,6 @@
    },
    {
     "blobCount": 0,
-    "capacityInBytes": 994610155520,
     "config": {
      "path": "data/blobs/docker-hub-proxy"
     },
@@ -906,7 +889,6 @@
    },
    {
     "blobCount": 0,
-    "capacityInBytes": 994610155520,
     "config": {
      "path": "data/blobs/docker-public"
     },
@@ -919,7 +901,6 @@
    },
    {
     "blobCount": 5,
-    "capacityInBytes": 994610155520,
     "config": {
      "path": "data/blobs/team"
     },
@@ -965,21 +946,21 @@
      {
       "checksumMd5": null,
       "checksumSha1": null,
-      "checksumSha256": "ffcc36f52a919eec52b1e837d1545ea14f42b5070dae99ae92f6e7f951d80ab7",
+      "checksumSha256": "61a8a1ce94d7630cee1c39b4990859695f51c408176a5b142915d85cf8f7c40f",
       "checksumSha512": null,
       "contentType": "application/vnd.docker.distribution.manifest.v2+json",
       "downloadUrl": "/repository/docker-hosted/v2/team/app/manifests/1.0",
       "fileSize": 439,
       "format": "docker",
-      "id": "d65cfb45-6486-4110-aa66-163af963b1c7",
-      "lastModified": "2026-12-27T18:46:30.431661Z",
+      "id": "8ae7828e-7009-4c50-b354-5ecb164dfb29",
+      "lastModified": "2026-12-27T18:52:53.499407Z",
       "path": "v2/team/app/manifests/1.0",
       "repository": "docker-hosted"
      }
     ],
     "format": "docker",
     "group": "team",
-    "id": "ea3ce652-f232-4408-8de6-2801382d8acb",
+    "id": "a8fe6a65-5b25-4f2b-9bc4-f3007127d524",
     "name": "app",
     "repository": "docker-hosted",
     "version": "1.0"
@@ -997,15 +978,15 @@
       "downloadUrl": "/repository/guarded/aopalliance/aopalliance/1.0/aopalliance-1.0.pom",
       "fileSize": 363,
       "format": "maven2",
-      "id": "7787c306-495e-4536-8abf-0699055ed0e2",
-      "lastModified": "2026-12-27T18:46:30.841918Z",
+      "id": "0c5f3a3e-cab7-4708-8027-77fb93872877",
+      "lastModified": "2026-12-27T18:52:53.959736Z",
       "path": "aopalliance/aopalliance/1.0/aopalliance-1.0.pom",
       "repository": "guarded"
      }
     ],
     "format": "maven2",
     "group": "aopalliance",
-    "id": "27406317-d70d-4bff-9177-2dd7d69e07f4",
+    "id": "d33d0e68-2aea-4c1c-a271-53f9c2497507",
     "name": "aopalliance",
     "repository": "guarded",
     "version": "1.0"
@@ -1023,15 +1004,15 @@
       "downloadUrl": "/repository/maven-central/aopalliance/aopalliance/1.0/aopalliance-1.0.jar",
       "fileSize": 4467,
       "format": "maven2",
-      "id": "5d9685da-6a41-43b5-b6ab-2bb4c6e422e0",
-      "lastModified": "2026-12-27T18:46:30.650918Z",
+      "id": "806f44c6-b19f-43a6-b40e-689dd3dd7932",
+      "lastModified": "2026-12-27T18:52:53.704862Z",
       "path": "aopalliance/aopalliance/1.0/aopalliance-1.0.jar",
       "repository": "maven-central"
      }
     ],
     "format": "maven2",
     "group": "aopalliance",
-    "id": "4337e145-6bf1-4f80-9009-99fae68f004c",
+    "id": "66029be3-900c-41a8-9754-01567bca886f",
     "name": "aopalliance",
     "repository": "maven-central",
     "version": "1.0"
@@ -1049,8 +1030,8 @@
       "downloadUrl": "/repository/maven-releases/com/example/upgrade/library/1.0.0/library-1.0.0.jar",
       "fileSize": 266,
       "format": "maven2",
-      "id": "f1654040-acb3-480b-8fab-f13b69b42cbc",
-      "lastModified": "2026-12-27T18:46:30.212017Z",
+      "id": "5137fe61-4cce-424c-8248-34f2df75fe94",
+      "lastModified": "2026-12-27T18:52:53.288358Z",
       "path": "com/example/upgrade/library/1.0.0/library-1.0.0.jar",
       "repository": "maven-releases"
      },
@@ -1063,15 +1044,15 @@
       "downloadUrl": "/repository/maven-releases/com/example/upgrade/library/1.0.0/library-1.0.0.pom",
       "fileSize": 189,
       "format": "maven2",
-      "id": "685c6bbb-0542-4d71-8db0-6f8017435d93",
-      "lastModified": "2026-12-27T18:46:30.224251Z",
+      "id": "000cad92-cf6e-43f6-a51c-f6b87f1147d4",
+      "lastModified": "2026-12-27T18:52:53.300675Z",
       "path": "com/example/upgrade/library/1.0.0/library-1.0.0.pom",
       "repository": "maven-releases"
      }
     ],
     "format": "maven2",
     "group": "com.example.upgrade",
-    "id": "098a4f3e-5fee-4984-918b-04c7b06218ec",
+    "id": "f6ece033-4e41-42fe-a8cc-789a463e81d6",
     "name": "library",
     "repository": "maven-releases",
     "version": "1.0.0"
@@ -1089,8 +1070,8 @@
       "downloadUrl": "/repository/maven-snapshots/com/example/upgrade/library/1.1.0-SNAPSHOT/library-1.1.0-20260101.120000-1.jar",
       "fileSize": 275,
       "format": "maven2",
-      "id": "99d59179-b851-46ca-9b6b-f080476f9780",
-      "lastModified": "2026-12-27T18:46:30.235924Z",
+      "id": "0468ca75-2fc1-46df-8489-6338bccebcfc",
+      "lastModified": "2026-12-27T18:52:53.313794Z",
       "path": "com/example/upgrade/library/1.1.0-SNAPSHOT/library-1.1.0-20260101.120000-1.jar",
       "repository": "maven-snapshots"
      },
@@ -1103,15 +1084,15 @@
       "downloadUrl": "/repository/maven-snapshots/com/example/upgrade/library/1.1.0-SNAPSHOT/library-1.1.0-20260101.120000-1.pom",
       "fileSize": 198,
       "format": "maven2",
-      "id": "6209d176-c377-402c-bb45-3ccd3216cd77",
-      "lastModified": "2026-12-27T18:46:30.242919Z",
+      "id": "577f7882-6dc2-4d91-932d-d5b44fba787b",
+      "lastModified": "2026-12-27T18:52:53.322845Z",
       "path": "com/example/upgrade/library/1.1.0-SNAPSHOT/library-1.1.0-20260101.120000-1.pom",
       "repository": "maven-snapshots"
      }
     ],
     "format": "maven2",
     "group": "com.example.upgrade",
-    "id": "4db198ff-6bd6-46e2-a32d-5dff1ab91d32",
+    "id": "d0bc60bb-7a30-4419-93e3-d97f6730a8ba",
     "name": "library",
     "repository": "maven-snapshots",
     "version": "1.1.0-SNAPSHOT"
@@ -1121,23 +1102,23 @@
    {
     "assets": [
      {
-      "checksumMd5": "3704e5b76517734214f65b29139d769b",
-      "checksumSha1": "00b54e9270adcc3b9b8b6744fe952e7e7350f0e1",
-      "checksumSha256": "d6f013d10a1f2b1e44b508549d8111d64ec00781188d59aad245bf06a49985c5",
-      "checksumSha512": "6a2b9af7e0f6cb52845d22cff895b591e3d5ce6780a206ec7cf01e02c1e07860abc400f1835b07d87fbf5a825213ab73ba018b5092bc39538476d6f9053949b6",
+      "checksumMd5": "288f5d3ab2ad70686bb0c19a34ffd201",
+      "checksumSha1": "72c7034385ca3ba52f3a1f838bed3c102107aa1d",
+      "checksumSha256": "66d5e276325662df8ad8d6ca699552689d75d8b99778d1b07bd8b5591b0bb7b7",
+      "checksumSha512": "56ac3f56f04a6d72ab949f8779025d3b4032d20b395c09b5fa77e226f61f19f88b35cafab260fe1c27b518714b8c84f921679386c383a27afeb03c8e442c10aa",
       "contentType": "application/gzip",
       "downloadUrl": "/repository/npm-hosted/@upgrade/scoped/-/scoped-1.0.0.tgz",
       "fileSize": 206,
       "format": "npm",
-      "id": "f54cbae9-7039-4d05-97fb-5087d6f01be8",
-      "lastModified": "2026-12-27T18:46:30.316573Z",
+      "id": "9b4759f6-9ad6-4871-bd2b-20411d037c13",
+      "lastModified": "2026-12-27T18:52:53.398363Z",
       "path": "@upgrade/scoped/-/scoped-1.0.0.tgz",
       "repository": "npm-hosted"
      }
     ],
     "format": "npm",
     "group": "@upgrade",
-    "id": "101149a4-9323-412e-87c3-b9c1c20accf6",
+    "id": "3bf07b8c-bb75-41fc-b9f6-4ad9ba72b663",
     "name": "scoped",
     "repository": "npm-hosted",
     "version": "1.0.0"
@@ -1145,23 +1126,23 @@
    {
     "assets": [
      {
-      "checksumMd5": "27f2e1c8a3ac3017cfa08d5137dad210",
-      "checksumSha1": "cfcd26e0ef0f79ba86e514047c1fa74e4fc39577",
-      "checksumSha256": "7e7bfa069f4c52f08dd329e8af13c55ff68aa839d36d637d607089b72048df90",
-      "checksumSha512": "c97edc17c3c749363af9e5c75db5876b89608eb46778b8c10adb162654788d47b5a8310e10c72929bce066e275702941ab94ac6d02de2c5bea589ead0eac544f",
+      "checksumMd5": "fd247437af82c8e1439fe68fc2c7fb3d",
+      "checksumSha1": "4cf40e119ed85ebbef56a9a66e54b680153f9331",
+      "checksumSha256": "a254bf27c66b38c19e5926f5cff7752d8ca7c4d8aa806fab8f3f7d968b318357",
+      "checksumSha512": "de4dfc2f8013146887d2421023e662a895b805f99a40847368c1bc9db67bf79c562bdb3c9a3f0cf4a34c09da826824a99c8fc082eaecc0f362c9391108b02d03",
       "contentType": "application/gzip",
       "downloadUrl": "/repository/npm-hosted/-/upgrade-library-1.1.0.tgz",
       "fileSize": 206,
       "format": "npm",
-      "id": "520aa68c-e0de-4c10-b5d9-47f7e83c45fd",
-      "lastModified": "2026-12-27T18:46:30.302058Z",
+      "id": "55fb57db-1ac2-4073-a741-a76b4ba7699f",
+      "lastModified": "2026-12-27T18:52:53.383706Z",
       "path": "-/upgrade-library-1.1.0.tgz",
       "repository": "npm-hosted"
      }
     ],
     "format": "npm",
     "group": null,
-    "id": "3576fab2-c68e-4af2-a303-ed6f9f191ee5",
+    "id": "3a23c290-3168-4afc-80bf-29848a98c0d5",
     "name": "upgrade-library",
     "repository": "npm-hosted",
     "version": "1.1.0"
@@ -1169,23 +1150,23 @@
    {
     "assets": [
      {
-      "checksumMd5": "4eb87705fab6dbc7645a29a4dbd15f44",
-      "checksumSha1": "0adf8cd04e537fa9edb8941fc62da9ae3a707961",
-      "checksumSha256": "eae71149802cf777374d50f697d34a19b224740a6c0bfecc33847861da09d467",
-      "checksumSha512": "465ff24c910c2dbe96a308565fd613050d027a03d184318444ddbcdc48779d73e9110bcb9f3a2e0014d49ba67cc99b43cc6edc6239c012a21a25d8346b89cffb",
+      "checksumMd5": "802d31581a1539311ae6a256e4edbf60",
+      "checksumSha1": "5b2198d4daa47fe3bfaa3e4715eddafa63eef93e",
+      "checksumSha256": "9c58566ec023adbe0bf488026c4fc3d69b7ee04bbfb29937bc3a3d6014c9661b",
+      "checksumSha512": "f9eabfb02fa2fa2fcd8bc416a85b11bddfff585919d87fa5b98d23bcd5c875cb87226dc71bf20fd57bf7f6e2f9964e7d62d939950caee7f213f868f8515758d0",
       "contentType": "application/gzip",
       "downloadUrl": "/repository/npm-hosted/-/upgrade-library-1.0.0.tgz",
       "fileSize": 206,
       "format": "npm",
-      "id": "b6d24500-c6ff-41e7-a654-8f4408313eb2",
-      "lastModified": "2026-12-27T18:46:30.282035Z",
+      "id": "8bb9a448-3134-4485-a092-80140525826c",
+      "lastModified": "2026-12-27T18:52:53.363792Z",
       "path": "-/upgrade-library-1.0.0.tgz",
       "repository": "npm-hosted"
      }
     ],
     "format": "npm",
     "group": null,
-    "id": "480e719f-cf21-4c9b-9ce3-3601dc5ec750",
+    "id": "2620f2a9-8153-4f26-ba79-ad03361a7c9b",
     "name": "upgrade-library",
     "repository": "npm-hosted",
     "version": "1.0.0"
@@ -1203,8 +1184,8 @@
       "downloadUrl": "/repository/nuget-hosted/v3-flatcontainer/upgrade.library/1.0.0/upgrade.library.1.0.0.nupkg",
       "fileSize": 507,
       "format": "nuget",
-      "id": "69dc4a12-d29a-4929-b669-302f76bd1466",
-      "lastModified": "2026-12-27T18:46:30.369238Z",
+      "id": "eddf8f84-4bfa-462d-8803-090e90893750",
+      "lastModified": "2026-12-27T18:52:53.444916Z",
       "path": "v3-flatcontainer/upgrade.library/1.0.0/upgrade.library.1.0.0.nupkg",
       "repository": "nuget-hosted"
      },
@@ -1217,15 +1198,15 @@
       "downloadUrl": "/repository/nuget-hosted/v3-flatcontainer/upgrade.library/1.0.0/upgrade.library.nuspec",
       "fileSize": 245,
       "format": "nuget",
-      "id": "b39a255d-a374-42d9-a3e5-e6a6f20c1fb4",
-      "lastModified": "2026-12-27T18:46:30.369238Z",
+      "id": "8d571734-0abb-40fd-a6c0-0062b2976e28",
+      "lastModified": "2026-12-27T18:52:53.444916Z",
       "path": "v3-flatcontainer/upgrade.library/1.0.0/upgrade.library.nuspec",
       "repository": "nuget-hosted"
      }
     ],
     "format": "nuget",
     "group": null,
-    "id": "39a6fbe2-3634-4372-93cf-0d0736425849",
+    "id": "47a1431f-b197-4d0b-bce2-73b69b6a0e64",
     "name": "upgrade.library",
     "repository": "nuget-hosted",
     "version": "1.0.0"
@@ -1243,15 +1224,15 @@
       "downloadUrl": "/repository/partner/aopalliance/aopalliance/1.0/aopalliance-1.0.jar",
       "fileSize": 4467,
       "format": "maven2",
-      "id": "335eae83-85da-46df-8e58-0607343bb98e",
-      "lastModified": "2026-12-27T18:46:30.718564Z",
+      "id": "d89024b7-91a4-4499-b602-1382c77f519b",
+      "lastModified": "2026-12-27T18:52:53.847582Z",
       "path": "aopalliance/aopalliance/1.0/aopalliance-1.0.jar",
       "repository": "partner"
      }
     ],
     "format": "maven2",
     "group": "aopalliance",
-    "id": "fca9a678-d632-414b-a0b3-ddac9596d8a2",
+    "id": "6ebbec46-4631-4fdb-af61-e242b04690e0",
     "name": "aopalliance",
     "repository": "partner",
     "version": "1.0"
@@ -1269,15 +1250,15 @@
       "downloadUrl": "/repository/pypi-hosted/packages/upgrade_library-1.0.0-py3-none-any.whl",
       "fileSize": 367,
       "format": "pypi",
-      "id": "0cdb4f8e-b24f-4256-bbb7-3d1812167e07",
-      "lastModified": "2026-12-27T18:46:30.341999Z",
+      "id": "532842d1-c1ed-491f-9b5d-1579990edf35",
+      "lastModified": "2026-12-27T18:52:53.420735Z",
       "path": "packages/upgrade_library-1.0.0-py3-none-any.whl",
       "repository": "pypi-hosted"
      }
     ],
     "format": "pypi",
     "group": null,
-    "id": "9116e82d-fff1-4c62-a857-feb442be3b22",
+    "id": "bd706dcc-12d9-4242-bb60-cb7d4858d6d3",
     "name": "upgrade-library",
     "repository": "pypi-hosted",
     "version": "1.0.0"
@@ -1295,15 +1276,15 @@
       "downloadUrl": "/repository/raw-hosted/hello.txt",
       "fileSize": 30,
       "format": "raw",
-      "id": "4dd14b2e-66c8-4a60-a139-e837bc6cf191",
-      "lastModified": "2026-12-27T18:46:30.394148Z",
+      "id": "91c345e2-aa31-43dc-9686-ae2019446092",
+      "lastModified": "2026-12-27T18:52:53.465901Z",
       "path": "hello.txt",
       "repository": "raw-hosted"
      }
     ],
     "format": "raw",
     "group": null,
-    "id": "1d4ff683-4bc0-480d-a641-6ace5c9e4bc1",
+    "id": "66ae19f4-27b7-4eab-83b1-1d4110f66b6f",
     "name": "hello.txt",
     "repository": "raw-hosted",
     "version": "1"
@@ -1321,15 +1302,15 @@
       "downloadUrl": "/repository/team-files/docs/every-byte.bin",
       "fileSize": 256,
       "format": "raw",
-      "id": "b558abcd-4aba-43e5-a72b-97fa136cd74f",
-      "lastModified": "2026-12-27T18:46:30.378300Z",
+      "id": "032f0625-c492-40a4-a142-8a3fcc859e1a",
+      "lastModified": "2026-12-27T18:52:53.454139Z",
       "path": "docs/every-byte.bin",
       "repository": "team-files"
      }
     ],
     "format": "raw",
     "group": "docs",
-    "id": "c639b4b4-7e42-49bc-ba2c-7441248b9255",
+    "id": "60852ecf-02ff-4ddd-ade3-71ec0b83e379",
     "name": "every-byte.bin",
     "repository": "team-files",
     "version": "1"
@@ -1347,8 +1328,8 @@
       "downloadUrl": "/repository/team-releases/com/example/upgrade/library/2.0.0/library-2.0.0.jar",
       "fileSize": 266,
       "format": "maven2",
-      "id": "e046e435-0506-45d9-a8d8-40c4d31b226a",
-      "lastModified": "2026-12-27T18:46:30.254951Z",
+      "id": "26c8fa4e-5e58-4186-9926-94c08d2558d0",
+      "lastModified": "2026-12-27T18:52:53.335789Z",
       "path": "com/example/upgrade/library/2.0.0/library-2.0.0.jar",
       "repository": "team-releases"
      },
@@ -1361,15 +1342,15 @@
       "downloadUrl": "/repository/team-releases/com/example/upgrade/library/2.0.0/library-2.0.0.pom",
       "fileSize": 189,
       "format": "maven2",
-      "id": "d840723b-7180-45b7-a6cf-ae983085a7f6",
-      "lastModified": "2026-12-27T18:46:30.261932Z",
+      "id": "2f85113e-06a8-4b38-9aca-a03c1d41e40d",
+      "lastModified": "2026-12-27T18:52:53.343706Z",
       "path": "com/example/upgrade/library/2.0.0/library-2.0.0.pom",
       "repository": "team-releases"
      }
     ],
     "format": "maven2",
     "group": "com.example.upgrade",
-    "id": "12fbf0cc-a102-430d-87d4-d2957deaa998",
+    "id": "27c43635-7ff3-40ea-bbf8-91ee491a85f0",
     "name": "library",
     "repository": "team-releases",
     "version": "2.0.0"
@@ -1907,7 +1888,7 @@
   ],
   "/api/v1/routing-rules": [
    {
-    "createdAt": "2026-12-27T18:46:30.888693Z",
+    "createdAt": "2026-12-27T18:52:54.002182Z",
     "description": "Upgrade test",
     "matchers": [
      "^/com/example/.*"
@@ -1957,7 +1938,7 @@
   ],
   "/api/v1/security/repository-permissions": {
    "enforced": true,
-   "updatedAt": "2026-12-27T18:46:30.921739Z",
+   "updatedAt": "2026-12-27T18:52:54.033680Z",
    "updatedBy": "admin"
   },
   "/api/v1/security/roles": [
@@ -2124,7 +2105,7 @@
     "config": {},
     "cronExpression": "0 30 2 * * ?",
     "enabled": true,
-    "id": "a4347fa5-0929-4b0a-8ca5-ee990f60fe72",
+    "id": "15ebbaa3-8bdf-400d-843f-429cd1401696",
     "name": "Advisory sync (repository firewall)",
     "type": "security.advisory.sync"
    },
@@ -2132,7 +2113,7 @@
     "config": {},
     "cronExpression": "0 */15 * * * ?",
     "enabled": true,
-    "id": "79109df0-c6e1-41ec-945a-d6bb4355f6a1",
+    "id": "94573bd8-04ce-468a-ba5d-b8a2519fcf16",
     "name": "Firewall quarantine re-evaluation",
     "type": "security.firewall.quarantine.reevaluate"
    },
@@ -2140,7 +2121,7 @@
     "config": {},
     "cronExpression": "0 0 6 * * ?",
     "enabled": true,
-    "id": "4c4a1729-e2dc-413e-a75e-109db4e2f99b",
+    "id": "9ba5e390-ffac-4aa1-9ae1-74c07a94b2bf",
     "name": "Firewall exemption expiry",
     "type": "security.firewall.exemption.expiry"
    },
@@ -2148,7 +2129,7 @@
     "config": {},
     "cronExpression": "0 3/10 * * * ?",
     "enabled": true,
-    "id": "662623bf-2875-4382-852a-909b2e9f6504",
+    "id": "fb351193-76bb-454a-b88d-3125518277e8",
     "name": "Firewall component facts resolution",
     "type": "security.firewall.facts.resolve"
    },
@@ -2156,7 +2137,7 @@
     "config": {},
     "cronExpression": "0 0 4 * * ?",
     "enabled": true,
-    "id": "16cca299-83d6-4ea1-b5c5-08bd57a73dba",
+    "id": "ed95398b-1759-4e89-9434-e75725e3de72",
     "name": "Purge old audit log entries",
     "type": "audit.purge"
    },
@@ -2164,7 +2145,7 @@
     "config": {},
     "cronExpression": "0 0 5 ? * SUN",
     "enabled": true,
-    "id": "59e4ad91-3488-40c9-ae40-90050e29bbd8",
+    "id": "c87e9ed0-667c-42e8-9bb4-feb7a805b706",
     "name": "Check blob stores",
     "type": "blobstore.check"
    },
@@ -2172,7 +2153,7 @@
     "config": {},
     "cronExpression": "0 0 1 * * ?",
     "enabled": true,
-    "id": "ac5c5f18-9e3e-4849-bb38-66eeaacd687a",
+    "id": "d14ccee6-d94e-4a5c-b16f-35213eb5d112",
     "name": "Cleanup repositories",
     "type": "repository.cleanup"
    },
@@ -2182,7 +2163,7 @@
     },
     "cronExpression": "0 0 2 * * ?",
     "enabled": true,
-    "id": "5cec64ee-0263-4576-8fa8-c66183dab4f8",
+    "id": "1b0e73df-5643-41fb-af58-1805052d7f12",
     "name": "Compact blob store",
     "type": "blobstore.compact"
    },
@@ -2190,7 +2171,7 @@
     "config": {},
     "cronExpression": "0 */15 * * * ?",
     "enabled": true,
-    "id": "f247a6d6-3e98-4219-8e19-2b57cf5b1609",
+    "id": "4b3573da-7242-4ada-aef9-8dd2bf3a1343",
     "name": "Purge negative cache",
     "type": "proxy.negative-cache.purge"
    },
@@ -2198,7 +2179,7 @@
     "config": {},
     "cronExpression": "0 0 3 * * ?",
     "enabled": true,
-    "id": "871ec53c-7098-4ab7-bed1-aa216cbfaa29",
+    "id": "153d01c1-36ec-4f18-bee3-80f24aabc133",
     "name": "NVD firewall sync",
     "type": "security.nvd.sync"
    }
@@ -2242,17 +2223,17 @@
   },
   {
    "path": "/repository/npm-hosted/-/upgrade-library-1.0.0.tgz",
-   "sha256": "eae71149802cf777374d50f697d34a19b224740a6c0bfecc33847861da09d467",
+   "sha256": "9c58566ec023adbe0bf488026c4fc3d69b7ee04bbfb29937bc3a3d6014c9661b",
    "size": 206
   },
   {
    "path": "/repository/npm-hosted/-/upgrade-library-1.1.0.tgz",
-   "sha256": "7e7bfa069f4c52f08dd329e8af13c55ff68aa839d36d637d607089b72048df90",
+   "sha256": "a254bf27c66b38c19e5926f5cff7752d8ca7c4d8aa806fab8f3f7d968b318357",
    "size": 206
   },
   {
    "path": "/repository/npm-hosted/@upgrade/scoped/-/scoped-1.0.0.tgz",
-   "sha256": "d6f013d10a1f2b1e44b508549d8111d64ec00781188d59aad245bf06a49985c5",
+   "sha256": "66d5e276325662df8ad8d6ca699552689d75d8b99778d1b07bd8b5591b0bb7b7",
    "size": 206
   },
   {
@@ -2281,14 +2262,14 @@
    "size": 86
   },
   {
-   "path": "/v2/team/app/blobs/sha256:0f0c35c31c327ace87753e09dc6f5f4875b912e15e079f1e051583dc3c03e3e8",
-   "sha256": "0f0c35c31c327ace87753e09dc6f5f4875b912e15e079f1e051583dc3c03e3e8",
+   "path": "/v2/team/app/blobs/sha256:2cff7a4fc3d2632de21d82d1c42a71e2b54a35378893d627e0a197c789d338a6",
+   "sha256": "2cff7a4fc3d2632de21d82d1c42a71e2b54a35378893d627e0a197c789d338a6",
    "size": 108
   },
   {
    "accept": "application/vnd.docker.distribution.manifest.v2+json",
    "path": "/v2/team/app/manifests/1.0",
-   "sha256": "ffcc36f52a919eec52b1e837d1545ea14f42b5070dae99ae92f6e7f951d80ab7",
+   "sha256": "61a8a1ce94d7630cee1c39b4990859695f51c408176a5b142915d85cf8f7c40f",
    "size": 439
   },
   {

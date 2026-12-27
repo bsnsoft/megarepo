@@ -48,7 +48,7 @@ SINCE_0_12 = [
     "/api/v1/security/repository-permissions",
     "/api/v1/system/network",
 ]
-VOLATILE = {"availableSpaceInBytes", "configuredTrustedProxies", "currentState", "ignoredProxies", "lastDownloaded",
+VOLATILE = {"availableSpaceInBytes", "capacityInBytes", "configuredTrustedProxies", "currentState", "ignoredProxies", "lastDownloaded",
             "lastRun", "lastRunResult", "message", "nextRun", "summary", "violations"}
 
 
