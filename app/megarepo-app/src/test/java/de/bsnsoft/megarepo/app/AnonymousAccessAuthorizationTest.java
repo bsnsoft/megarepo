@@ -500,7 +500,7 @@ class AnonymousAccessAuthorizationTest {
         @Bean
         JwtTokenProvider jwtTokenProvider() {
             return new JwtTokenProvider(
-                    "test-secret-that-is-long-enough-to-sign-hs256", Duration.ofHours(1), Duration.ofHours(1));
+                    "test-secret-that-is-long-enough-to-sign-hs256", Duration.ofHours(1));
         }
 
         @Bean

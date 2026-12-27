@@ -126,7 +126,7 @@ class AdvisorySyncTaskTest {
     void hookIsSwitchableOff() {
         when(ingestService.syncAll(any())).thenReturn(List.of(ok("OSV")));
         QuarantineProperties noHook = new QuarantineProperties(
-                true, 200, Duration.ofMinutes(5), Duration.ofHours(6), false, Duration.ofDays(90));
+                true, 200, Duration.ofMinutes(5), Duration.ofHours(6), false);
         AdvisorySyncTask task = task(AdvisorySyncProperties.defaults(), noHook, source("OSV"));
 
         task.execute();

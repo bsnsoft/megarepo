@@ -117,7 +117,6 @@ megarepo:
       # additionally renews the token periodically while it is open (sliding
       # session), so active users are never logged out mid-work.
       access-token-expiry: 12h
-      refresh-token-expiry: 7d
     # Password of "admin" on a new installation. Leave empty to have a random one
     # generated and written to <data-directory>/admin.password. Applied only while
     # nobody has chosen a password; never overwrites one.

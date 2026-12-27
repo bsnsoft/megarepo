@@ -137,7 +137,7 @@ class FirewallQuarantineControllerTest {
         ArgumentCaptor<QuarantineQuery> query = ArgumentCaptor.forClass(QuarantineQuery.class);
         verify(quarantine).queue(query.capture(), any());
         assertThat(query.getValue().state())
-                .as("defaulting to QUARANTINED here would make the retention window invisible")
+                .as("defaulting to QUARANTINED here would hide the audit trail")
                 .isNull();
     }
 

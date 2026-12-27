@@ -13,7 +13,7 @@ Affordable artifact repository manager by [bsnsoft.de](https://bsnsoft.de). A So
 
 ## Features
 
-- **4 Formats** -- Maven, PyPI, npm, Raw
+- **6 Formats** -- Maven, PyPI, npm, NuGet, Docker, Raw
 - **3 Repository Types** -- Hosted, Proxy (upstream caching), Group (aggregation)
 - **Security** -- JWT + HTTP Basic auth, RBAC, LDAP, configurable anonymous access
 - **Search** -- Full-text search across all repositories (PostgreSQL pg_trgm)
@@ -26,13 +26,14 @@ Affordable artifact repository manager by [bsnsoft.de](https://bsnsoft.de). A So
 ## Quick Start
 
 ```bash
-docker compose up
+cp .env.example .env     # then set POSTGRES_PASSWORD in it
+docker compose -f docker-compose.prod.yml up -d
 ```
 
 The first start generates a random password for `admin` and writes it to a file:
 
 ```bash
-docker compose exec megarepo cat /opt/megarepo/data/admin.password
+docker compose -f docker-compose.prod.yml exec megarepo cat /opt/megarepo/data/admin.password
 ```
 
 Open [http://localhost:8080](http://localhost:8080), log in as `admin` with that password and choose your own. The file is deleted then.
@@ -171,7 +172,7 @@ docker compose up --build
 
 ## Architecture
 
-MegaRepo is a 15-module Gradle multi-project with a plugin-based format system.
+MegaRepo is a Gradle multi-project with a plugin-based format system.
 
 ```
 megarepo-app                  Spring Boot assembly (single deployable JAR)
@@ -187,6 +188,8 @@ megarepo-app                  Spring Boot assembly (single deployable JAR)
   megarepo-format-maven       Maven2 layout, metadata, checksums
   megarepo-format-pypi        PyPI Simple API
   megarepo-format-npm         npm registry protocol
+  megarepo-format-nuget       NuGet V3 protocol, V2 read API
+  megarepo-format-docker      Docker Registry V2 API
   megarepo-format-raw         Generic binary asset storage
 ```
 
@@ -232,14 +235,12 @@ MegaRepo is configured via `application.yml` or environment variables. Key prope
 | `spring.datasource.url`                   | `jdbc:postgresql://...`    | PostgreSQL JDBC URL                  |
 | `spring.datasource.username`              | `megarepo`                 | Database username                    |
 | `spring.datasource.password`              | `megarepo`                 | Database password                    |
-| `megarepo.data-directory`                 | `./data`                   | Base path for all file storage       |
-| `megarepo.blob-stores.default-path`       | `./data/blobs/default`     | Default blob store file path         |
+| `megarepo.data-directory`                 | `./data`                   | Everything MegaRepo keeps on disk: blob stores with a relative path, and `admin.password` |
 | `megarepo.security.jwt.secret`            | (generated)                | JWT signing secret, >= 32 bytes. If empty, a random one is generated and kept in the database |
 | `megarepo.security.jwt.access-token-expiry`  | `12h`                   | UI session token lifetime            |
-| `megarepo.security.jwt.refresh-token-expiry` | `7d`                    | Refresh token lifetime               |
 | `megarepo.security.default-admin-password`| (generated)                | Initial admin password. If empty, a random one is written to `<data-directory>/admin.password` |
-| `megarepo.proxy.connect-timeout`          | `30s`                      | Proxy repository connect timeout     |
-| `megarepo.proxy.read-timeout`             | `60s`                      | Proxy repository read timeout        |
+| `megarepo.proxy.connect-timeout`          | `10s`                      | Proxy repository connect timeout     |
+| `megarepo.proxy.read-timeout`             | `30s`                      | Proxy repository read timeout        |
 | `megarepo.outbound-proxy.enabled`         | `false`                    | Route upstream traffic through a corporate forward proxy |
 | `megarepo.outbound-proxy.host` / `.port`  | – / `3128`                 | Forward proxy address                |
 | `megarepo.outbound-proxy.username` / `.password` | –                   | Proxy authentication (Basic)         |
@@ -277,10 +278,10 @@ variant.
 ### Docker Compose (recommended)
 
 ```bash
-docker compose up -d
+docker compose -f docker-compose.prod.yml up -d
 ```
 
-This starts MegaRepo and PostgreSQL 16. Data is persisted in Docker volumes (`megarepo-data` and `postgres-data`).
+This starts MegaRepo and PostgreSQL 16. Data is persisted in the Docker volumes `megarepo-data` and `megarepo-postgres-data`. The file runs a fixed version; to upgrade, follow [docs/upgrade-guide.md](docs/upgrade-guide.md).
 
 ### Standalone JAR
 
@@ -308,7 +309,7 @@ SPRING_DATASOURCE_PASSWORD=a-strong-password
 
 ## Tech Stack
 
-- Java 21 + Spring Boot 4.1
+- Java 21 + Spring Boot 4
 - PostgreSQL 16
 - React + Tailwind CSS (Web UI)
 - Docker / Docker Compose / Helm

@@ -107,8 +107,6 @@ auth:
   # The web UI renews the token periodically while open (sliding session).
   # Leave empty to use the application default (12h).
   accessTokenExpiry: ""
-  # Lifetime of refresh tokens (e.g. 7d). Leave empty for the default (7d).
-  refreshTokenExpiry: ""
   # There is no default password and no default signing key. Unless you set them
   # under "env" below, a random password for "admin" is written to a file in the
   # pod (`helm status` shows how to read it) and a random signing key is kept in
@@ -165,10 +163,12 @@ postgresql:
       enabled: true
       size: 8Gi
 
-# If postgresql.enabled is false, provide an external database URL.
+# If postgresql.enabled is false, provide an external database.
 externalDatabase:
   host: ""
   port: 5432
   database: megarepo
   username: megarepo
+  # Written to a Secret. Leave it empty to manage the Secret yourself: it has to be
+  # called <release>-megarepo-db-secret and hold the password under the key "password".
   password: ""

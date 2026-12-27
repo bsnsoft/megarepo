@@ -4,6 +4,10 @@
 **Date**: 2026-03-28
 **Scope**: Full backend codebase (`app/` directory, 230 production Java files, 73 test files)
 
+> This is a review of the state at that date and is not kept up to date. NuGet and the
+> repository firewall came later. [architecture-arc42.md](architecture-arc42.md) describes
+> the current structure.
+
 ---
 
 ## 1. Executive Summary

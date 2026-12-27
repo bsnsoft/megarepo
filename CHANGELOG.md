@@ -52,6 +52,10 @@
   installation, which it could not do before, and a missing data directory is an error
   instead of a backup without artifacts. **If you use the script, check its result
   after the update.**
+- **Helm: `externalDatabase.password` is used** — it had no effect, and the Secret had
+  to be created by hand. That still works if the value is empty.
+- **Documented API calls** — the examples for creating Maven repositories, users and
+  roles in the admin and the migration guide were rejected with 400.
 
 ### Changed
 - **MegaRepo refuses to start on a database of a newer version** and says how to go on.
@@ -61,6 +65,13 @@
   `MEGAREPO_VERSION` (`.env`), the Helm chart the release it belongs to. With `latest`,
   any pull or rescheduled pod could install a new version and migrate the database
   without a backup.
+
+### Removed
+- **Settings without effect** — remove them from your configuration if you have set them:
+  `megarepo.blob-stores.default-path` (`MEGAREPO_BLOB_STORES_DEFAULT_PATH`), which only the
+  health check read; `megarepo.security.jwt.refresh-token-expiry` (`auth.refreshTokenExpiry`
+  in the Helm chart), because MegaRepo issues no refresh tokens; and
+  `megarepo.firewall.quarantine.retention`, because decided quarantine entries are kept.
 
 ### Security
 - **An uploaded page cannot take over a session** — artifacts are served from the same

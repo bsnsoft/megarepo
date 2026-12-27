@@ -1,6 +1,10 @@
 # MegaRepo Architecture (arc42)
 
-**Version**: 0.2-beta | **Date**: 2026-03-28 | **Author**: bsnsoft.de
+**Date**: 2026-03-28, corrected 2026-12-27 | **Author**: bsnsoft.de
+
+> The numbers and the violations in section 5 date from March 2026. Since then the NuGet
+> format and the repository firewall have been added; the firewall is described in
+> [design/repository-firewall.md](design/repository-firewall.md).
 
 ---
 
@@ -10,14 +14,14 @@
 
 MegaRepo is an affordable artifact repository manager -- a Sonatype Nexus alternative
 targeting small companies and individuals. It stores, proxies, and serves build artifacts
-for Maven, PyPI, npm, Docker, and raw formats. Commercial license at $200/month flat fee
+for Maven, PyPI, npm, NuGet, Docker, and raw formats. Commercial license at $200/month flat fee
 (no per-seat pricing).
 
 ### Business Goals
 
 | # | Goal | Priority |
 |---|------|----------|
-| 1 | Support 5 artifact formats (Maven, PyPI, npm, Docker, raw) with hosted/proxy/group repos | Must |
+| 1 | Support 6 artifact formats (Maven, PyPI, npm, NuGet, Docker, raw) with hosted/proxy/group repos | Must |
 | 2 | Drop-in replacement for Nexus with lower cost and simpler operations | Must |
 | 3 | Single-binary deployment (Docker image) with PostgreSQL as only dependency | Must |
 | 4 | Extensible format system -- add new formats without touching core | High |
@@ -54,7 +58,7 @@ for Maven, PyPI, npm, Docker, and raw formats. Commercial license at $200/month 
 |------------|--------|
 | Small team | 3 dev agents per sprint + 1 DevOps + 1 reviewer |
 | Rapid cadence | Sprint-based, release every 10 sprints |
-| CI/CD | GitLab CI, images published to Docker Hub |
+| CI/CD | GitHub Actions, images published to Docker Hub |
 
 ---
 
@@ -99,7 +103,7 @@ External integrations:
 | **Repository types** | Three core abstractions -- hosted (local storage), proxy (remote cache), group (virtual merge) -- handled by the repository engine, not by format plugins. |
 | **Schema flexibility** | JSONB `attributes` column on `RepositoryEntity` holds format-specific config. Avoids table-per-format proliferation. |
 | **Storage abstraction** | `BlobStore` port in core, implemented by `FileBlobStore` (local disk) and `S3BlobStore`. Selected per repository. |
-| **Security** | JWT-based authentication, RBAC with privileges per repository, optional LDAP integration. |
+| **Security** | JWT-based authentication, roles (administrator or not), optional LDAP integration. Privileges per repository are modelled but not enforced, see 9.1. |
 | **Search** | PostgreSQL full-text search over component/asset metadata. No Elasticsearch dependency. |
 | **Deployment** | Single fat JAR in Alpine-based Docker image. Helm chart for Kubernetes. |
 
@@ -109,17 +113,19 @@ External integrations:
 
 ### 5.1 Module Overview
 
-17 Gradle modules, 230 production Java files, 73 test files.
+18 Gradle modules, including the BOM and the integration tests; about 500 production
+Java files and 240 test classes (December 2026). The largest part is the repository
+firewall in `megarepo-repository` (`firewall/`, `advisory/`, `nvd/`).
 
 ```
 megarepo-app ....................... Spring Boot assembly (main class, fat JAR)
   |
   +-- megarepo-rest-api ........... Management REST API (/api/v1/**)
-  |     21 controllers, DTOs (XO suffix), GlobalExceptionHandler
+  |     33 controllers, DTOs (XO suffix), GlobalExceptionHandler
   |
   +-- megarepo-repository ......... Repository engine
   |     RepositoryRouter, HostedHandler, GroupHandler, ProxyFetchService,
-  |     AssetService, ComponentService, AuditService
+  |     AssetService, ComponentService, AuditService, repository firewall
   |
   +-- megarepo-core ............... Domain ports, SPI, value types
   |     FormatPlugin, FormatRequestHandler, FormatResponse (sealed),
@@ -127,7 +133,7 @@ megarepo-app ....................... Spring Boot assembly (main class, fat JAR)
   |     PrivilegeEvaluator, domain exceptions, events
   |
   +-- megarepo-database ........... JPA entities, Flyway migrations
-  |     16 entities, 16 JPA repositories, JSONB converter
+  |     35 entities and JPA repositories, JSONB converter
   |
   +-- megarepo-storage ............ Blob store implementations
   |     FileBlobStore, S3BlobStore, BlobStoreManager, MultiDigestInputStream
@@ -142,6 +148,7 @@ megarepo-app ....................... Spring Boot assembly (main class, fat JAR)
   +-- megarepo-format-maven ....... Maven2 format plugin
   +-- megarepo-format-pypi ........ PyPI format plugin
   +-- megarepo-format-npm ......... npm format plugin
+  +-- megarepo-format-nuget ....... NuGet V3 format plugin (V2 read API)
   +-- megarepo-format-docker ...... Docker Registry V2 plugin
   +-- megarepo-format-raw ......... Raw (generic) format plugin
   |
@@ -167,7 +174,7 @@ megarepo-repository
   --> megarepo-storage          OK (blob operations)
   --> spring-boot-starter-web   !! VIOLATION: RepositoryRouter is a @RestController here
 
-megarepo-format-* (maven, pypi, npm, docker, raw)
+megarepo-format-* (maven, pypi, npm, nuget, docker, raw)
   --> megarepo-core             OK (implements FormatPlugin SPI)
   --> megarepo-repository       OK (uses AssetService, ComponentService)
   --> megarepo-database         !! VIOLATION: direct JPA repository usage
@@ -455,7 +462,7 @@ Client            SearchController      SearchService         PostgreSQL
 
 - Image: `eclipse-temurin:21-jre-alpine` (~180 MB)
 - Runs as non-root user `megarepo`
-- Health check: `wget http://localhost:8080/api/v1/status`
+- Health check: `wget http://localhost:8080/actuator/health`, which also covers the database
 - Blob storage: local filesystem volume or S3
 
 ### 8.2 Kubernetes / Helm
@@ -499,7 +506,7 @@ Helm chart: `app/helm/megarepo/` with support for:
 | Layer | Mechanism |
 |-------|-----------|
 | **Authentication** | JWT tokens (JJWT library), issued via `/api/v1/security/auth/login` |
-| **Authorization** | RBAC with privileges per repository (read/write/admin). `PrivilegeEvaluator` port in core, implemented in megarepo-security. |
+| **Authorization** | In the filter chain of `SecurityConfig` only: administration needs the role `nx-admin`, publishing needs an account. Privileges per repository can be managed, and `PrivilegeEvaluatorImpl` can evaluate them, but nothing calls it yet: every account may publish to every hosted repository. |
 | **Anonymous access** | Configurable per-instance (allow/deny read for unauthenticated users) |
 | **LDAP** | Optional external authentication source, configured via admin API |
 | **Secrets** | JWT secret generated on first start and kept in the database (`instance_secrets`), so that all instances share it; `MEGAREPO_SECURITY_JWT_SECRET` overrides it. Initial admin password generated into `<data-directory>/admin.password` or set via `MEGAREPO_SECURITY_DEFAULT_ADMIN_PASSWORD` |
@@ -561,7 +568,7 @@ Queries that filter by format attributes use PostgreSQL JSONB operators.
 
 ### ADR-3: Plugin SPI over Monolith
 
-**Context**: Supporting 5+ artifact formats in one codebase risks a monolith where
+**Context**: Supporting 6 artifact formats in one codebase risks a monolith where
 format-specific code is tangled with core logic.
 
 **Decision**: `FormatPlugin` SPI interface in megarepo-core. Each format is an
