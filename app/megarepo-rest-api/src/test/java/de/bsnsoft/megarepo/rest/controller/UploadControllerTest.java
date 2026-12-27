@@ -11,6 +11,7 @@ import de.bsnsoft.megarepo.core.format.FormatResponse.ErrorResponse;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfigService;
 import de.bsnsoft.megarepo.core.repository.RepositoryType;
+import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.repository.ActivityBroadcaster;
 import de.bsnsoft.megarepo.repository.AuditService;
 import org.junit.jupiter.api.BeforeEach;
@@ -59,12 +60,15 @@ class UploadControllerTest {
     @Mock
     private ComponentUploadHandler uploadHandler;
 
+    @Mock
+    private AssetJpaRepository assetJpaRepository;
+
     private UploadController controller;
 
     @BeforeEach
     void setUp() {
         controller = new UploadController(
-                repositoryConfigService, formatRegistry, auditService, activityBroadcaster);
+                repositoryConfigService, formatRegistry, auditService, activityBroadcaster, assetJpaRepository);
     }
 
     private static RepositoryConfig repo(RepositoryType type, String format) {

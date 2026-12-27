@@ -419,8 +419,9 @@ class ArtifactDeletionAuthorizationTest {
                 RepositoryConfigService configService,
                 FormatRegistry formatRegistry,
                 AuditService auditService,
-                ActivityBroadcaster broadcaster) {
-            return new UploadController(configService, formatRegistry, auditService, broadcaster);
+                ActivityBroadcaster broadcaster,
+                AssetJpaRepository assetRepo) {
+            return new UploadController(configService, formatRegistry, auditService, broadcaster, assetRepo);
         }
 
         @Bean

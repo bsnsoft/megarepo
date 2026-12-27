@@ -13,6 +13,8 @@ import de.bsnsoft.megarepo.core.format.UnsupportedFormatException;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfigService;
 import de.bsnsoft.megarepo.core.repository.RepositoryType;
+import de.bsnsoft.megarepo.database.entity.AssetEntity;
+import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.repository.ActivityBroadcaster;
 import de.bsnsoft.megarepo.repository.ActivityEvent;
 import de.bsnsoft.megarepo.repository.AuditService;
@@ -35,6 +37,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.Optional;
 
 /**
@@ -54,19 +57,23 @@ public class UploadController {
     private final FormatRegistry formatRegistry;
     private final AuditService auditService;
     private final ActivityBroadcaster activityBroadcaster;
+    private final AssetJpaRepository assetJpaRepository;
 
     public UploadController(
             RepositoryConfigService repositoryConfigService,
             FormatRegistry formatRegistry,
             AuditService auditService,
-            ActivityBroadcaster activityBroadcaster) {
+            ActivityBroadcaster activityBroadcaster,
+            AssetJpaRepository assetJpaRepository) {
         this.repositoryConfigService = repositoryConfigService;
         this.formatRegistry = formatRegistry;
         this.auditService = auditService;
         this.activityBroadcaster = activityBroadcaster;
+        this.assetJpaRepository = assetJpaRepository;
     }
 
-    public record UploadResultXO(String repository, String path) {}
+    /** @param componentId the component the file belongs to, to show it; {@code null} if it has none */
+    public record UploadResultXO(String repository, String path, UUID componentId) {}
 
     @PostMapping(value = "/upload", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<UploadResultXO> upload(
@@ -112,7 +119,7 @@ public class UploadController {
                         Instant.now(), upload.username(), "UPLOAD", repo.name(), created.path(), repo.format(),
                         totalSize, 0L, null));
                 yield ResponseEntity.status(HttpStatus.CREATED)
-                        .body(new UploadResultXO(repo.name(), created.path()));
+                        .body(new UploadResultXO(repo.name(), created.path(), componentOf(repo, created.path())));
             }
             case FormatResponse.ErrorResponse error -> {
                 if (error.statusCode() >= 400 && error.statusCode() < 500) {
@@ -126,6 +133,13 @@ public class UploadController {
                 throw new ValidationException(refusal.message());
             default -> throw new IllegalStateException("Unexpected upload result: " + result.getClass().getSimpleName());
         };
+    }
+
+    private UUID componentOf(RepositoryConfig repo, String path) {
+        return assetJpaRepository
+                .findByRepositoryIdAndPath(repo.id(), path)
+                .map(AssetEntity::getComponentId)
+                .orElse(null);
     }
 
     private ComponentUpload buildUpload(MultipartHttpServletRequest request) {

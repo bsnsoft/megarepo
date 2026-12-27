@@ -132,6 +132,55 @@ class WebUiEndpointsEndToEndTest extends HostedRepositoryTestBase {
     }
 
     @Test
+    @DisplayName("an upload says which component it has become")
+    void uploads() {
+        var packages = Map.of(
+                "maven2", new Object[] {"ui-lib-1.0.jar", "ui-lib"},
+                "npm", new Object[] {"ui-lib-1.0.0.tgz", "ui-lib"},
+                "nuget", new Object[] {"Ui.Lib.1.0.0.nupkg", "Ui.Lib"},
+                "pypi", new Object[] {"ui_lib-1.0-py3-none-any.whl", "ui-lib"},
+                "raw", new Object[] {"notes.txt", "notes.txt"});
+        packages.forEach((format, expected) -> {
+            givenRepository("ui-upload-" + format, format, "HOSTED", Map.of());
+            var fields = new java.util.LinkedHashMap<String, Object>();
+            if (format.equals("maven2")) {
+                fields.putAll(Map.of("groupId", "org.ui", "artifactId", "ui-lib", "version", "1.0", "generatePom", "true"));
+            }
+            fields.put("file", switch (format) {
+                case "npm" -> tarball(Map.of("name", "ui-lib", "version", "1.0.0"));
+                case "nuget" -> nupkg("Ui.Lib", "1.0.0");
+                default -> "content".getBytes(StandardCharsets.UTF_8);
+            });
+            var uploaded = postForm(
+                    "/api/v1/components/upload?repository=ui-upload-" + format, (String) expected[0], fields);
+            assertThat(uploaded.status()).as(uploaded.body()).isEqualTo(201);
+
+            var component = get("/api/v1/components/" + uploaded.json().path("componentId").asText());
+            assertThat(component.status()).as(format + " " + uploaded.body()).isEqualTo(200);
+            assertThat(component.json().path("name").asText()).isEqualToIgnoringCase((String) expected[1]);
+        });
+    }
+
+    /** The UI sends back what it has read. The setting was not in there, so saving the members dropped it. */
+    @Test
+    @DisplayName("changing the members of a group keeps the one that takes its uploads")
+    void groupMembers() {
+        givenRepository("group-a", "raw", "HOSTED", Map.of());
+        givenRepository("group-b", "raw", "HOSTED", Map.of());
+        givenRepository("writable-group", "raw", "GROUP",
+                Map.of("group", Map.of("memberNames", List.of("group-a"), "writableMember", "group-a")));
+
+        assertThat(putJson("/api/v1/repositories/writable-group/members", List.of("group-b", "group-a")).status())
+                .isEqualTo(200);
+
+        var group = get("/api/v1/repositories/writable-group").json().path("attributes").path("group");
+        assertThat(group.path("memberNames")).extracting(JsonNode::asText).containsExactly("group-b", "group-a");
+        assertThat(group.path("writableMember").asText()).isEqualTo("group-a");
+        assertThat(put("/repository/writable-group/via-group.txt", "content").status()).isEqualTo(201);
+        assertThat(get("/repository/group-a/via-group.txt").status()).isEqualTo(200);
+    }
+
+    @Test
     @DisplayName("the filters of the audit log apply together, also with an open end")
     void auditFilters() {
         givenRepository("audited", "raw", "HOSTED", Map.of());
@@ -266,9 +315,7 @@ class WebUiEndpointsEndToEndTest extends HostedRepositoryTestBase {
     // ---------------------------------------------------------------- helpers
 
     private void givenRepository(String name, String format, String type, Map<String, Object> attributes) {
-        var created = postJson("/api/v1/repositories", Map.of(
-                "name", name, "format", format, "type", type, "online", true,
-                "blobStoreName", "default", "attributes", attributes));
+        var created = createRepository(name, format, type, attributes);
         assertThat(created.status()).as(created.body()).isEqualTo(201);
     }
 
