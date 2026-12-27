@@ -52,6 +52,7 @@ public class ProxyFetchService {
     private final NegativeCacheService negativeCacheService;
     private final BlacklistService blacklistService;
     private final AuditService auditService;
+    private final UpstreamHealth upstreamHealth;
 
     /**
      * In-flight request coalescing map. When multiple threads request the same artifact
@@ -70,7 +71,8 @@ public class ProxyFetchService {
             BlobStoreManager blobStoreManager,
             NegativeCacheService negativeCacheService,
             BlacklistService blacklistService,
-            AuditService auditService) {
+            AuditService auditService,
+            UpstreamHealth upstreamHealth) {
         this.remoteHttpClient = remoteHttpClient;
         this.assetRepository = assetRepository;
         this.componentRepository = componentRepository;
@@ -78,6 +80,7 @@ public class ProxyFetchService {
         this.negativeCacheService = negativeCacheService;
         this.blacklistService = blacklistService;
         this.auditService = auditService;
+        this.upstreamHealth = upstreamHealth;
     }
 
     /**
@@ -358,7 +361,37 @@ public class ProxyFetchService {
 
     private RemoteHttpClient.RemoteResponse fetchFromRemote(
             RepositoryConfig repo, String fullUrl, Map<String, String> extraHeaders) throws IOException {
-        Optional<ProxyAuth> auth = getProxyAuth(repo);
+        RemoteHttpClient.RemoteResponse response;
+        try {
+            response = send(repo, fullUrl, extraHeaders, getProxyAuth(repo));
+        } catch (IOException e) {
+            upstreamHealth.failed(repo.id(), e);
+            throw e;
+        }
+        upstreamHealth.answered(repo.id(), response.statusCode());
+        return response;
+    }
+
+    /**
+     * Asks the upstream for its start page, with the settings a client request would use, and
+     * notes the outcome in {@link UpstreamHealth}. Nothing is stored.
+     */
+    public void checkUpstream(RepositoryConfig repo) {
+        // The login of a registry depends on the image. Without one, 401 is the answer to expect.
+        boolean registry = "docker".equals(repo.format());
+        String url = registry ? getRemoteUrl(repo) + "/v2/" : getRemoteUrl(repo);
+        try {
+            var response = send(repo, url, Map.of(), registry ? Optional.empty() : getProxyAuth(repo));
+            closeQuietly(response.body());
+            upstreamHealth.answered(repo.id(), registry && response.statusCode() == 401 ? 200 : response.statusCode());
+        } catch (IOException e) {
+            upstreamHealth.failed(repo.id(), e);
+        }
+    }
+
+    private RemoteHttpClient.RemoteResponse send(
+            RepositoryConfig repo, String fullUrl, Map<String, String> extraHeaders, Optional<ProxyAuth> auth)
+            throws IOException {
         Optional<RemoteHttpClient.HttpProxyConfig> httpProxy = getHttpProxyConfig(repo);
         Map<String, String> headers = extraHeaders == null ? Map.of() : extraHeaders;
 

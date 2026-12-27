@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.core.security.SecretAttributes;
 import de.bsnsoft.megarepo.repository.proxy.RemoteHttpClient;
+import de.bsnsoft.megarepo.repository.proxy.UpstreamHealth;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -94,19 +95,21 @@ public class UpstreamServiceIndexResolver {
     }
 
     private final RemoteHttpClient remoteHttpClient;
+    private final UpstreamHealth upstreamHealth;
     private final Clock clock;
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final ConcurrentHashMap<UUID, CacheEntry> cache = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<UUID, FailureEntry> failures = new ConcurrentHashMap<>();
 
     @Autowired
-    public UpstreamServiceIndexResolver(RemoteHttpClient remoteHttpClient) {
-        this(remoteHttpClient, Clock.systemUTC());
+    public UpstreamServiceIndexResolver(RemoteHttpClient remoteHttpClient, UpstreamHealth upstreamHealth) {
+        this(remoteHttpClient, upstreamHealth, Clock.systemUTC());
     }
 
     /** Test seam: lets tests step over the cache TTL and the failure backoff without sleeping. */
-    UpstreamServiceIndexResolver(RemoteHttpClient remoteHttpClient, Clock clock) {
+    UpstreamServiceIndexResolver(RemoteHttpClient remoteHttpClient, UpstreamHealth upstreamHealth, Clock clock) {
         this.remoteHttpClient = remoteHttpClient;
+        this.upstreamHealth = upstreamHealth;
         this.clock = clock;
     }
 
@@ -265,6 +268,19 @@ public class UpstreamServiceIndexResolver {
 
     /** Fetches a URL applying the repository's upstream credentials, if configured. */
     public RemoteHttpClient.RemoteResponse fetchWithRepoAuth(RepositoryConfig repo, String url) throws IOException {
+        try {
+            RemoteHttpClient.RemoteResponse response = send(repo, url);
+            if (response != null) {
+                upstreamHealth.answered(repo.id(), response.statusCode());
+            }
+            return response;
+        } catch (IOException e) {
+            upstreamHealth.failed(repo.id(), e);
+            throw e;
+        }
+    }
+
+    private RemoteHttpClient.RemoteResponse send(RepositoryConfig repo, String url) throws IOException {
         Object proxyObj = repo.attributes().get("proxy");
         if (proxyObj instanceof Map<?, ?> proxyMap
                 && proxyMap.get("username") instanceof String username

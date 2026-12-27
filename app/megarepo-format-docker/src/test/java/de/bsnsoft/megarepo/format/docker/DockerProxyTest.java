@@ -10,6 +10,7 @@ import de.bsnsoft.megarepo.core.repository.RepositoryType;
 import de.bsnsoft.megarepo.core.storage.BlobRef;
 import de.bsnsoft.megarepo.repository.proxy.OutboundProxyProperties;
 import de.bsnsoft.megarepo.repository.proxy.RemoteHttpClient;
+import de.bsnsoft.megarepo.repository.proxy.UpstreamHealth;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -97,7 +98,7 @@ class DockerProxyTest extends DockerRegistryTest {
         forwardProxy.start();
         remoteHttpClient = new RemoteHttpClient(
                 Duration.ofSeconds(5), Duration.ofSeconds(2), "MegaRepo", 0, outbound("corp", "proxy password"));
-        return new DockerProxyClient(remoteHttpClient, Duration.ofSeconds(2), "MegaRepo", new DockerProperties(
+        return new DockerProxyClient(remoteHttpClient, new UpstreamHealth(), Duration.ofSeconds(2), "MegaRepo", new DockerProperties(
                 new DockerProperties.Gc(GRACE_PERIOD),
                 new DockerProperties.Proxy(List.of("trusting.example=tokens.example"))));
     }

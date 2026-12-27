@@ -79,6 +79,8 @@ class ProxyFetchServiceTest {
     @Mock
     private ComponentCoordinateExtractor extractor;
 
+    private final UpstreamHealth upstreamHealth = new UpstreamHealth();
+
     private ProxyFetchService service;
 
     private static final UUID REPO_ID = UUID.randomUUID();
@@ -100,7 +102,8 @@ class ProxyFetchServiceTest {
                 blobStoreManager,
                 negativeCacheService,
                 blacklistService,
-                auditService);
+                auditService,
+                upstreamHealth);
     }
 
     @Test

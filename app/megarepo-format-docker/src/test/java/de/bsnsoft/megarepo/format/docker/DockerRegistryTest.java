@@ -21,6 +21,7 @@ import de.bsnsoft.megarepo.repository.UnreferencedBlobs;
 import de.bsnsoft.megarepo.repository.proxy.OutboundProxyProperties;
 import de.bsnsoft.megarepo.repository.proxy.ProxyCacheChecker;
 import de.bsnsoft.megarepo.repository.proxy.RemoteHttpClient;
+import de.bsnsoft.megarepo.repository.proxy.UpstreamHealth;
 import de.bsnsoft.megarepo.storage.BlobStoreManager;
 import de.bsnsoft.megarepo.storage.file.BlobStoreDirectories;
 import de.bsnsoft.megarepo.tasks.TaskRunner;
@@ -180,6 +181,7 @@ abstract class DockerRegistryTest {
         return new DockerProxyClient(
                 new RemoteHttpClient(Duration.ofSeconds(5), Duration.ofSeconds(5), "MegaRepo", 0,
                         OutboundProxyProperties.disabled()),
+                new UpstreamHealth(),
                 Duration.ofSeconds(5), "MegaRepo", properties);
     }
 

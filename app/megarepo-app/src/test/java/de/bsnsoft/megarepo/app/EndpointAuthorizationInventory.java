@@ -338,6 +338,12 @@ final class EndpointAuthorizationInventory {
                             + "path in that the handler verifies the current password first."),
             authenticated(
                     HttpMethod.GET,
+                    "/api/v1/docker/registry",
+                    "The name of the repository behind /v2/, which the web UI needs to show the right "
+                            + "docker pull command to every account. Docker clients find out the same by "
+                            + "pulling, and it is one of the names in the repository list."),
+            authenticated(
+                    HttpMethod.GET,
                     "/api/v1/system/license",
                     "The license banner, fetched by the sidebar and the dashboard on every page load for "
                             + "every logged-in user. The deliberate exception inside the nx-admin rule over "
@@ -421,7 +427,9 @@ final class EndpointAuthorizationInventory {
                     "Bulk repository import and export, the list of artifacts without content (paths from "
                             + "every repository), and the Nexus migration runner. The import accepts "
                             + "a YAML document describing repositories to create; the migration executes "
-                            + "against a remote Nexus with credentials the caller supplies."),
+                            + "against a remote Nexus with credentials the caller supplies. Also the state of "
+                            + "the upstreams, which names internal servers, and the check that makes MegaRepo "
+                            + "send one a request with the stored credentials."),
             adminSubtree(
                     "/api/v1/firewall/exemptions/**",
                     "Everything about an exemption except filing one. The list enumerates what the "

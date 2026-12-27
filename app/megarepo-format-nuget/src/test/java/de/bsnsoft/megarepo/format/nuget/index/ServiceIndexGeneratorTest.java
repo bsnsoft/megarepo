@@ -8,6 +8,7 @@ import de.bsnsoft.megarepo.core.repository.RepositoryType;
 import de.bsnsoft.megarepo.format.nuget.proxy.UpstreamServiceIndexResolver;
 import de.bsnsoft.megarepo.format.nuget.proxy.UpstreamServiceIndexResolver.UpstreamResources;
 import de.bsnsoft.megarepo.repository.proxy.RemoteHttpClient;
+import de.bsnsoft.megarepo.repository.proxy.UpstreamHealth;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
@@ -153,7 +154,7 @@ class ServiceIndexGeneratorTest {
                 Map.of("proxy", Map.of("remoteUrl", upstreamIndexUrl)));
 
         Optional<UpstreamResources> resolved =
-                new UpstreamServiceIndexResolver(remoteHttpClient).resolve(proxyOfUs);
+                new UpstreamServiceIndexResolver(remoteHttpClient, new UpstreamHealth()).resolve(proxyOfUs);
 
         assertTrue(resolved.isPresent(), "our own index must resolve to a complete resource map");
         assertEquals("https://repo.example.com/repository/nuget-hosted/v3-flatcontainer",

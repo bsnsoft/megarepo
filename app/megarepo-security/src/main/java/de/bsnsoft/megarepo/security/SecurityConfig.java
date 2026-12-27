@@ -211,7 +211,9 @@ public class SecurityConfig {
     /**
      * Bulk repository import/export and the Nexus migration runner. The import
      * accepts a YAML document describing repositories to create, and the
-     * migration executes against a remote Nexus with supplied credentials.
+     * migration executes against a remote Nexus with supplied credentials. The
+     * state of the upstreams is here as well: it names internal servers, and a
+     * check makes MegaRepo send a request with the stored credentials.
      *
      * <p>Also covers {@link #FIREWALL_ADMIN_PATH_PATTERN}, which stays listed
      * separately: it is the narrower and better-documented rule, it is asserted
@@ -365,6 +367,12 @@ public class SecurityConfig {
      * from storage as well as the row.
      */
     public static final String ASSET_ITEM_PATH_PATTERN = "/api/v1/assets/*";
+
+    /**
+     * Which repository answers Docker clients under {@code /v2/}. Every account needs it to
+     * know the address to pull from, and it carries nothing but the name.
+     */
+    public static final String DOCKER_REGISTRY_PATH = "/api/v1/docker/registry";
 
     /**
      * Issues a new token for the caller. Carved out of the public
@@ -622,6 +630,8 @@ public class SecurityConfig {
                         .hasRole(ADMIN_ROLE)
                         .requestMatchers(HttpMethod.DELETE, ASSET_ITEM_PATH_PATTERN)
                         .hasRole(ADMIN_ROLE)
+                        .requestMatchers(HttpMethod.GET, DOCKER_REGISTRY_PATH)
+                        .authenticated()
                         .requestMatchers("/actuator/health", "/actuator/info")
                         .permitAll()
                         .requestMatchers("/actuator/**")

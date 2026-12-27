@@ -4,6 +4,7 @@ import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.core.repository.RepositoryType;
 import de.bsnsoft.megarepo.format.nuget.proxy.UpstreamServiceIndexResolver.UpstreamResources;
 import de.bsnsoft.megarepo.repository.proxy.RemoteHttpClient;
+import de.bsnsoft.megarepo.repository.proxy.UpstreamHealth;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
@@ -62,7 +63,7 @@ class UpstreamServiceIndexResolverTest {
     void resolve_extractsResourceBasesAndPrefersSemver2Registrations() throws IOException {
         when(remoteHttpClient.fetch(eq(UPSTREAM_INDEX), any())).thenReturn(response(200, SERVICE_INDEX_JSON));
 
-        var resolver = new UpstreamServiceIndexResolver(remoteHttpClient);
+        var resolver = new UpstreamServiceIndexResolver(remoteHttpClient, new UpstreamHealth());
         Optional<UpstreamResources> resources = resolver.resolve(proxyRepo());
 
         assertTrue(resources.isPresent());
@@ -75,7 +76,7 @@ class UpstreamServiceIndexResolverTest {
     void resolve_cachesResultWithinTtl() throws IOException {
         when(remoteHttpClient.fetch(eq(UPSTREAM_INDEX), any())).thenReturn(response(200, SERVICE_INDEX_JSON));
 
-        var resolver = new UpstreamServiceIndexResolver(remoteHttpClient);
+        var resolver = new UpstreamServiceIndexResolver(remoteHttpClient, new UpstreamHealth());
         RepositoryConfig repo = proxyRepo();
         resolver.resolve(repo);
         resolver.resolve(repo);
@@ -87,7 +88,7 @@ class UpstreamServiceIndexResolverTest {
     void resolve_upstreamError_returnsEmpty() throws IOException {
         when(remoteHttpClient.fetch(eq(UPSTREAM_INDEX), any())).thenReturn(response(503, ""));
 
-        var resolver = new UpstreamServiceIndexResolver(remoteHttpClient);
+        var resolver = new UpstreamServiceIndexResolver(remoteHttpClient, new UpstreamHealth());
         assertTrue(resolver.resolve(proxyRepo()).isEmpty());
     }
 
@@ -96,7 +97,7 @@ class UpstreamServiceIndexResolverTest {
         when(remoteHttpClient.fetch(eq(UPSTREAM_INDEX), any()))
                 .thenReturn(response(200, "{\"resources\":[]}"));
 
-        var resolver = new UpstreamServiceIndexResolver(remoteHttpClient);
+        var resolver = new UpstreamServiceIndexResolver(remoteHttpClient, new UpstreamHealth());
         assertTrue(resolver.resolve(proxyRepo()).isEmpty());
     }
 
@@ -109,7 +110,7 @@ class UpstreamServiceIndexResolverTest {
         when(remoteHttpClient.fetchWithAuth(eq(UPSTREAM_INDEX), eq("alice"), eq("secret")))
                 .thenReturn(response(200, SERVICE_INDEX_JSON));
 
-        var resolver = new UpstreamServiceIndexResolver(remoteHttpClient);
+        var resolver = new UpstreamServiceIndexResolver(remoteHttpClient, new UpstreamHealth());
         assertTrue(resolver.resolve(repo).isPresent());
         verify(remoteHttpClient, times(1)).fetchWithAuth(eq(UPSTREAM_INDEX), eq("alice"), eq("secret"));
     }
@@ -124,7 +125,7 @@ class UpstreamServiceIndexResolverTest {
                 resource("https://upstream.example/flat/", "PackageBaseAddress/3.0.0"));
         when(remoteHttpClient.fetch(eq(UPSTREAM_INDEX), any())).thenReturn(response(200, index));
 
-        var resolver = new UpstreamServiceIndexResolver(remoteHttpClient);
+        var resolver = new UpstreamServiceIndexResolver(remoteHttpClient, new UpstreamHealth());
         Optional<UpstreamResources> resources = resolver.resolve(proxyRepo());
 
         assertTrue(resources.isPresent());
@@ -141,7 +142,7 @@ class UpstreamServiceIndexResolverTest {
                 resource("https://upstream.example/flat/", "PackageBaseAddress"));
         when(remoteHttpClient.fetch(eq(UPSTREAM_INDEX), any())).thenReturn(response(200, index));
 
-        var resolver = new UpstreamServiceIndexResolver(remoteHttpClient);
+        var resolver = new UpstreamServiceIndexResolver(remoteHttpClient, new UpstreamHealth());
         Optional<UpstreamResources> resources = resolver.resolve(proxyRepo());
 
         assertTrue(resources.isPresent());
@@ -167,7 +168,7 @@ class UpstreamServiceIndexResolverTest {
                 .thenReturn(response(200, serviceIndex(entries)))
                 .thenReturn(response(200, serviceIndex(reversed)));
 
-        var resolver = new UpstreamServiceIndexResolver(remoteHttpClient);
+        var resolver = new UpstreamServiceIndexResolver(remoteHttpClient, new UpstreamHealth());
         Optional<UpstreamResources> forward = resolver.resolve(proxyRepo());
         Optional<UpstreamResources> backward = resolver.resolve(proxyRepo());
 
@@ -186,7 +187,7 @@ class UpstreamServiceIndexResolverTest {
                 resource("https://upstream.example/registration-versioned/", "RegistrationsBaseUrl/Versioned"));
         when(remoteHttpClient.fetch(eq(UPSTREAM_INDEX), any())).thenReturn(response(200, index));
 
-        var resolver = new UpstreamServiceIndexResolver(remoteHttpClient);
+        var resolver = new UpstreamServiceIndexResolver(remoteHttpClient, new UpstreamHealth());
         Optional<UpstreamResources> resources = resolver.resolve(proxyRepo());
 
         assertTrue(resources.isPresent());
@@ -202,7 +203,7 @@ class UpstreamServiceIndexResolverTest {
                 resource("https://upstream.example/query-secondary", "SearchQueryService/3.5.0"));
         when(remoteHttpClient.fetch(eq(UPSTREAM_INDEX), any())).thenReturn(response(200, index));
 
-        var resolver = new UpstreamServiceIndexResolver(remoteHttpClient);
+        var resolver = new UpstreamServiceIndexResolver(remoteHttpClient, new UpstreamHealth());
         Optional<UpstreamResources> resources = resolver.resolve(proxyRepo());
 
         assertTrue(resources.isPresent());
@@ -216,7 +217,7 @@ class UpstreamServiceIndexResolverTest {
                 resource("https://upstream.example/flat-new/", "PackageBaseAddress/3.0.0"));
         when(remoteHttpClient.fetch(eq(UPSTREAM_INDEX), any())).thenReturn(response(200, index));
 
-        var resolver = new UpstreamServiceIndexResolver(remoteHttpClient);
+        var resolver = new UpstreamServiceIndexResolver(remoteHttpClient, new UpstreamHealth());
         Optional<UpstreamResources> resources = resolver.resolve(proxyRepo());
 
         assertTrue(resources.isPresent());
@@ -234,7 +235,7 @@ class UpstreamServiceIndexResolverTest {
                 resource("https://upstream.example/vulns", "VulnerabilityInfo/6.7.0"));
         when(remoteHttpClient.fetch(eq(UPSTREAM_INDEX), any())).thenReturn(response(200, index));
 
-        var resolver = new UpstreamServiceIndexResolver(remoteHttpClient);
+        var resolver = new UpstreamServiceIndexResolver(remoteHttpClient, new UpstreamHealth());
         Optional<UpstreamResources> resources = resolver.resolve(proxyRepo());
 
         assertTrue(resources.isPresent());
@@ -256,7 +257,7 @@ class UpstreamServiceIndexResolverTest {
                         "SearchQueryService", "SearchQueryService/3.0.0-beta"));
         when(remoteHttpClient.fetch(eq(UPSTREAM_INDEX), any())).thenReturn(response(200, index));
 
-        var resolver = new UpstreamServiceIndexResolver(remoteHttpClient);
+        var resolver = new UpstreamServiceIndexResolver(remoteHttpClient, new UpstreamHealth());
         Optional<UpstreamResources> resources = resolver.resolve(proxyRepo());
 
         assertTrue(resources.isPresent());
@@ -273,7 +274,7 @@ class UpstreamServiceIndexResolverTest {
                         "SearchQueryService/3.5.0", "SearchAutocompleteService/3.5.0"));
         when(remoteHttpClient.fetch(eq(UPSTREAM_INDEX), any())).thenReturn(response(200, index));
 
-        var resolver = new UpstreamServiceIndexResolver(remoteHttpClient);
+        var resolver = new UpstreamServiceIndexResolver(remoteHttpClient, new UpstreamHealth());
         Optional<UpstreamResources> resources = resolver.resolve(proxyRepo());
 
         assertTrue(resources.isPresent());
@@ -291,7 +292,7 @@ class UpstreamServiceIndexResolverTest {
                 resource("https://upstream.example/query-string", "SearchQueryService/3.5.0"));
         when(remoteHttpClient.fetch(eq(UPSTREAM_INDEX), any())).thenReturn(response(200, index));
 
-        var resolver = new UpstreamServiceIndexResolver(remoteHttpClient);
+        var resolver = new UpstreamServiceIndexResolver(remoteHttpClient, new UpstreamHealth());
         Optional<UpstreamResources> resources = resolver.resolve(proxyRepo());
 
         assertTrue(resources.isPresent());
@@ -306,7 +307,7 @@ class UpstreamServiceIndexResolverTest {
                 "{\"@id\":\"https://upstream.example/objects\",\"@type\":[{\"x\":\"SearchQueryService\"}]}");
         when(remoteHttpClient.fetch(eq(UPSTREAM_INDEX), any())).thenReturn(response(200, index));
 
-        var resolver = new UpstreamServiceIndexResolver(remoteHttpClient);
+        var resolver = new UpstreamServiceIndexResolver(remoteHttpClient, new UpstreamHealth());
         Optional<UpstreamResources> resources = resolver.resolve(proxyRepo());
 
         assertTrue(resources.isPresent());
@@ -323,7 +324,7 @@ class UpstreamServiceIndexResolverTest {
                 resource("https://upstream.example/autocomplete/", "SearchAutocompleteService"));
         when(remoteHttpClient.fetch(eq(UPSTREAM_INDEX), any())).thenReturn(response(200, index));
 
-        var resolver = new UpstreamServiceIndexResolver(remoteHttpClient);
+        var resolver = new UpstreamServiceIndexResolver(remoteHttpClient, new UpstreamHealth());
         Optional<UpstreamResources> resources = resolver.resolve(proxyRepo());
 
         assertTrue(resources.isPresent());
@@ -340,7 +341,7 @@ class UpstreamServiceIndexResolverTest {
                 resource("https://upstream.example/autocomplete-350", "SearchAutocompleteService/3.5.0"));
         when(remoteHttpClient.fetch(eq(UPSTREAM_INDEX), any())).thenReturn(response(200, index));
 
-        var resolver = new UpstreamServiceIndexResolver(remoteHttpClient);
+        var resolver = new UpstreamServiceIndexResolver(remoteHttpClient, new UpstreamHealth());
         Optional<UpstreamResources> resources = resolver.resolve(proxyRepo());
 
         assertTrue(resources.isPresent());
@@ -354,7 +355,7 @@ class UpstreamServiceIndexResolverTest {
         when(remoteHttpClient.fetch(eq(UPSTREAM_INDEX), any())).thenReturn(response(503, ""));
 
         var clock = new TestClock();
-        var resolver = new UpstreamServiceIndexResolver(remoteHttpClient, clock);
+        var resolver = new UpstreamServiceIndexResolver(remoteHttpClient, new UpstreamHealth(), clock);
         RepositoryConfig repo = proxyRepo();
 
         assertTrue(resolver.resolve(repo).isEmpty());
@@ -371,7 +372,7 @@ class UpstreamServiceIndexResolverTest {
         when(remoteHttpClient.fetch(eq(UPSTREAM_INDEX), any()))
                 .thenReturn(response(200, "{\"resources\":[]}"));
 
-        var resolver = new UpstreamServiceIndexResolver(remoteHttpClient, new TestClock());
+        var resolver = new UpstreamServiceIndexResolver(remoteHttpClient, new UpstreamHealth(), new TestClock());
         RepositoryConfig repo = proxyRepo();
 
         assertTrue(resolver.resolve(repo).isEmpty());
@@ -387,7 +388,7 @@ class UpstreamServiceIndexResolverTest {
                 .thenReturn(response(200, SERVICE_INDEX_JSON));
 
         var clock = new TestClock();
-        var resolver = new UpstreamServiceIndexResolver(remoteHttpClient, clock);
+        var resolver = new UpstreamServiceIndexResolver(remoteHttpClient, new UpstreamHealth(), clock);
         RepositoryConfig repo = proxyRepo();
 
         assertTrue(resolver.resolve(repo).isEmpty());
@@ -406,7 +407,7 @@ class UpstreamServiceIndexResolverTest {
         when(remoteHttpClient.fetch(eq(UPSTREAM_INDEX), any())).thenReturn(response(503, ""));
 
         var clock = new TestClock();
-        var resolver = new UpstreamServiceIndexResolver(remoteHttpClient, clock);
+        var resolver = new UpstreamServiceIndexResolver(remoteHttpClient, new UpstreamHealth(), clock);
         RepositoryConfig repo = proxyRepo();
 
         resolver.resolve(repo); // failure 1 → 30s
@@ -432,7 +433,7 @@ class UpstreamServiceIndexResolverTest {
                 .thenReturn(response(503, ""));
 
         var clock = new TestClock();
-        var resolver = new UpstreamServiceIndexResolver(remoteHttpClient, clock);
+        var resolver = new UpstreamServiceIndexResolver(remoteHttpClient, new UpstreamHealth(), clock);
         RepositoryConfig repo = proxyRepo();
 
         assertTrue(resolver.resolve(repo).isPresent());
@@ -456,7 +457,7 @@ class UpstreamServiceIndexResolverTest {
                 .thenReturn(response(503, ""))
                 .thenReturn(response(200, SERVICE_INDEX_JSON));
 
-        var resolver = new UpstreamServiceIndexResolver(remoteHttpClient, new TestClock());
+        var resolver = new UpstreamServiceIndexResolver(remoteHttpClient, new UpstreamHealth(), new TestClock());
         RepositoryConfig repo = proxyRepo();
 
         assertTrue(resolver.resolve(repo).isEmpty());

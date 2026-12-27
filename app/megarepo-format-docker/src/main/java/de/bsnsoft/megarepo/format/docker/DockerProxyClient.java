@@ -6,6 +6,7 @@ import de.bsnsoft.megarepo.core.exception.ValidationException;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.core.validation.UrlSsrfValidator;
 import de.bsnsoft.megarepo.repository.proxy.RemoteHttpClient;
+import de.bsnsoft.megarepo.repository.proxy.UpstreamHealth;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -67,6 +68,7 @@ public class DockerProxyClient {
     private static final Pattern CHALLENGE_PARAMETER = Pattern.compile("(\\w+)\\s*=\\s*(?:\"([^\"]*)\"|([^\\s,\"]+))");
 
     private final RemoteHttpClient remoteHttpClient;
+    private final UpstreamHealth upstreamHealth;
     private final Duration readTimeout;
     private final String userAgent;
     private final Map<String, String> tokenServers = new HashMap<>();
@@ -97,10 +99,12 @@ public class DockerProxyClient {
 
     public DockerProxyClient(
             RemoteHttpClient remoteHttpClient,
+            UpstreamHealth upstreamHealth,
             @Value("${megarepo.proxy.read-timeout:30s}") Duration readTimeout,
             @Value("${megarepo.proxy.user-agent:MegaRepo/1.0}") String userAgent,
             DockerProperties properties) {
         this.remoteHttpClient = remoteHttpClient;
+        this.upstreamHealth = upstreamHealth;
         this.readTimeout = readTimeout;
         this.userAgent = userAgent;
         DockerUpstream.DOCKER_HUB_HOSTS.forEach(host -> this.tokenServers.put(host, "auth.docker.io"));
@@ -125,6 +129,30 @@ public class DockerProxyClient {
      * @throws IOException            if there is no answer
      */
     public UpstreamResponse send(
+            String method, RepositoryConfig repo, String image, String path, Map<String, String> headers)
+            throws IOException {
+        UpstreamResponse response;
+        try {
+            response = sendWithLogin(method, repo, image, path, headers);
+        } catch (UpstreamLoginException e) {
+            upstreamHealth.failed(repo.id(), "does not accept the credentials stored for this repository");
+            throw e;
+        } catch (UpstreamRateLimitException e) {
+            upstreamHealth.failed(repo.id(), "refuses more requests for now, its rate limit is reached");
+            throw e;
+        } catch (IOException e) {
+            upstreamHealth.failed(repo.id(), e);
+            throw e;
+        }
+        // Docker Hub answers 401 for images that do not exist, whoever asks. Credentials it
+        // really refuses end in an UpstreamLoginException.
+        if (response.status() != 401) {
+            upstreamHealth.answered(repo.id(), response.status());
+        }
+        return response;
+    }
+
+    private UpstreamResponse sendWithLogin(
             String method, RepositoryConfig repo, String image, String path, Map<String, String> headers)
             throws IOException {
         DockerUpstream upstream = DockerUpstream.of(repo);
