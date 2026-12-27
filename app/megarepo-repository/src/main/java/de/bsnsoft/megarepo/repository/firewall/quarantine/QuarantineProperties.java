@@ -35,9 +35,6 @@ import java.time.Duration;
  *     {@code UNKNOWN_COMPONENT} answer, and waiting up to a quarter of an hour
  *     after it is a quarter of an hour of a build failing for data that has
  *     already arrived
- * @param retention how long decided entries are kept before a cleanup may remove
- *     them. Released and blocked rows are the audit trail of what the firewall
- *     did to which build; they are not garbage the moment they are decided
  */
 @ConfigurationProperties(prefix = "megarepo.firewall.quarantine")
 public record QuarantineProperties(
@@ -45,8 +42,7 @@ public record QuarantineProperties(
         @DefaultValue("200") int reevaluationBatchSize,
         @DefaultValue("5m") Duration minReevaluationInterval,
         @DefaultValue("6h") Duration maxReevaluationInterval,
-        @DefaultValue("true") boolean reevaluateAfterAdvisorySync,
-        @DefaultValue("90d") Duration retention) {
+        @DefaultValue("true") boolean reevaluateAfterAdvisorySync) {
 
     public QuarantineProperties {
         reevaluationBatchSize = Math.clamp(reevaluationBatchSize, 1, 10_000);
@@ -55,19 +51,18 @@ public record QuarantineProperties(
         if (maxReevaluationInterval.compareTo(minReevaluationInterval) < 0) {
             maxReevaluationInterval = minReevaluationInterval;
         }
-        retention = positive(retention, Duration.ofDays(90));
     }
 
     /** Defaults — the shape a deployment that never configured quarantine gets. */
     public static QuarantineProperties defaults() {
         return new QuarantineProperties(
-                true, 200, Duration.ofMinutes(5), Duration.ofHours(6), true, Duration.ofDays(90));
+                true, 200, Duration.ofMinutes(5), Duration.ofHours(6), true);
     }
 
     /** The same defaults with quarantine switched off. For tests. */
     public static QuarantineProperties disabled() {
         return new QuarantineProperties(
-                false, 200, Duration.ofMinutes(5), Duration.ofHours(6), true, Duration.ofDays(90));
+                false, 200, Duration.ofMinutes(5), Duration.ofHours(6), true);
     }
 
     private static Duration positive(Duration value, Duration fallback) {

@@ -63,8 +63,7 @@ import java.util.stream.Collectors;
  * <p>There is no {@code DELETE}. A decided entry is the audit trail of what the
  * firewall did to somebody's build, and a queue whose rows can be made to
  * disappear cannot answer whether the thing that made a component unacceptable
- * actually went away. Old rows age out through
- * {@code megarepo.firewall.quarantine.retention}, not through this API.
+ * actually went away. Decided entries are kept for good.
  *
  * <h2>Access</h2>
  *
@@ -122,7 +121,7 @@ public class FirewallQuarantineController {
      * <p>All filters are optional and each one means "do not filter on this".
      * {@code state} defaults to nothing rather than to {@code QUARANTINED}: the
      * released and blocked rows are the audit trail, and a list that silently
-     * hid them would make the retention window invisible. The UI asks for
+     * hid them would look as if nothing had ever been held. The UI asks for
      * {@code state=QUARANTINED} when it wants the working queue.
      */
     @GetMapping

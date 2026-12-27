@@ -49,12 +49,15 @@ export SERVER_SSL_KEY_STORE_TYPE=PKCS12
 ```bash
 ./gradlew :megarepo-app:bootRun
 # or with Docker:
-docker run -p 443:443 \
+docker run -p 443:8080 \
   -v /path/to/keystore.p12:/keystore.p12 \
+  -v megarepo-data:/opt/megarepo/data \
   -e SERVER_SSL_ENABLED=true \
   -e SERVER_SSL_KEY_STORE=file:/keystore.p12 \
   -e SERVER_SSL_KEY_STORE_PASSWORD=changeit \
-  bsnsoft/megarepo
+  -e SPRING_DATASOURCE_URL='jdbc:postgresql://db-host:5432/megarepo?stringtype=unspecified' \
+  -e SPRING_DATASOURCE_PASSWORD=... \
+  bsnsoft/megarepo:0.11.0
 ```
 
 ## Using Let's Encrypt Certificates

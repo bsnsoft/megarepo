@@ -104,6 +104,43 @@
   The compose file in `docs/nginx-docker-proxy.md` had the same mistake.
 - **Helm: `springConfig` takes effect** — it was mounted where Spring Boot does not
   look for it.
+- **`megarepo.data-directory` decides where artifacts are stored** — the setting
+  (`MEGAREPO_DATA_DIRECTORY`) was documented but ignored; blob stores were always
+  created below the working directory. **Existing files are found where they are**, also
+  if the setting names another place, with a warning that lists them. The absolute
+  path of every blob store is logged at startup, together with a warning if one is
+  empty although the database lists artifacts in it. See the
+  [upgrade guide](docs/upgrade-guide.md#the-data-directory-setting-takes-effect).
+- **The health check looks at the directories in use** — it checked a path from the
+  configuration. It is `DOWN` if the blob store of any hosted or proxy repository is
+  missing or not writable, and lists the directories for administrators.
+- **Restoring a backup by the documentation lost the artifacts** — the archive of
+  `tools/backup.sh` was unpacked one level too deep, so every download answered 404.
+  Script and instructions fit together now, and have been tested by restoring into an
+  empty environment. `backup.sh -c docker-compose.prod.yml` backs up a Compose
+  installation, which it could not do before, and a missing data directory is an error
+  instead of a backup without artifacts. **If you use the script, check its result
+  after the update.**
+- **Helm: `externalDatabase.password` is used** — it had no effect, and the Secret had
+  to be created by hand. That still works if the value is empty.
+- **Documented API calls** — the examples for creating Maven repositories, users and
+  roles in the admin and the migration guide were rejected with 400.
+
+### Changed
+- **MegaRepo refuses to start on a database of a newer version** and says how to go on.
+  An older image used to start after a failed upgrade and work with tables it does not
+  know. This protects from 0.11.0 on; earlier versions only log a warning.
+- **A fixed version instead of `latest`** — `docker-compose.prod.yml` runs the version in
+  `MEGAREPO_VERSION` (`.env`), the Helm chart the release it belongs to. With `latest`,
+  any pull or rescheduled pod could install a new version and migrate the database
+  without a backup.
+
+### Removed
+- **Settings without effect** — remove them from your configuration if you have set them:
+  `megarepo.blob-stores.default-path` (`MEGAREPO_BLOB_STORES_DEFAULT_PATH`), which only the
+  health check read; `megarepo.security.jwt.refresh-token-expiry` (`auth.refreshTokenExpiry`
+  in the Helm chart), because MegaRepo issues no refresh tokens; and
+  `megarepo.firewall.quarantine.retention`, because decided quarantine entries are kept.
 
 ### Security
 - **An uploaded page cannot take over a session** — artifacts are served from the same

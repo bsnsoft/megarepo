@@ -50,7 +50,7 @@ class QuarantineReevaluationTaskTest {
     @DisplayName("one tick sweeps at most one batch")
     void sweepIsBounded() {
         QuarantineProperties properties = new QuarantineProperties(
-                true, 25, Duration.ofMinutes(5), Duration.ofHours(6), true, Duration.ofDays(90));
+                true, 25, Duration.ofMinutes(5), Duration.ofHours(6), true);
 
         task(properties).execute();
 

@@ -104,7 +104,6 @@ public abstract class BaseIntegrationTest {
         // Create the directories up front — the disk-space and blob-store health
         // indicators report DOWN (=> 503 on /actuator/health) when they are missing.
         registry.add("megarepo.data-directory", () -> createdDirectory(tempDir.resolve("data")));
-        registry.add("megarepo.blob-stores.default-path", () -> createdDirectory(tempDir.resolve("blobs")));
     }
 
     private static String createdDirectory(Path path) {

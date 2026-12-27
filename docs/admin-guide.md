@@ -9,7 +9,7 @@ Create a `docker-compose.yml`:
 ```yaml
 services:
   megarepo:
-    image: bsnsoft/megarepo:latest
+    image: bsnsoft/megarepo:0.11.0
     ports:
       - "8080:8080"
     environment:
@@ -17,7 +17,6 @@ services:
       SPRING_DATASOURCE_USERNAME: megarepo
       SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-megarepo}
       MEGAREPO_DATA_DIRECTORY: /opt/megarepo/data
-      MEGAREPO_BLOB_STORES_DEFAULT_PATH: /opt/megarepo/data/blobs/default
     volumes:
       - megarepo-data:/opt/megarepo/data
     depends_on:
@@ -88,8 +87,8 @@ Key values in `values.yaml`:
 | Value | Default | Description |
 |---|---|---|
 | `image.repository` | `bsnsoft/megarepo` | Container image |
-| `image.tag` | `latest` | Image tag — pin a release tag for reproducible deployments |
-| `image.pullPolicy` | `Always` | Keep `Always` when using the mutable `latest` tag |
+| `image.tag` | `""` | Image tag. Empty: the release the chart belongs to. Avoid `latest`, see [Upgrading](#8-upgrading) |
+| `image.pullPolicy` | `""` | Empty: the default of Kubernetes, `Always` for `latest` and `IfNotPresent` otherwise |
 | `persistence.enabled` | `true` | Enable PVC for blob storage |
 | `persistence.size` | `20Gi` | Blob store PVC size |
 | `persistence.mountPath` | `/opt/megarepo/data` | Mount path inside the container. With any other path the artifacts are not on the volume |
@@ -97,6 +96,7 @@ Key values in `values.yaml`:
 | `postgresql.enabled` | `true` | Deploy bundled PostgreSQL |
 | `postgresql.auth.password` | `megarepo` | DB password (change this!) |
 | `externalDatabase.host` | `""` | External DB when subchart disabled |
+| `externalDatabase.password` | `""` | Its password. Empty: read from the Secret `<release>-megarepo-db-secret`, key `password`, which you create |
 | `ingress.enabled` | `false` | Enable Ingress resource |
 | `resources.requests.memory` | `256Mi` | Memory request |
 | `resources.limits.memory` | `1Gi` | Memory limit |
@@ -144,12 +144,11 @@ Requirements: Java 21+, PostgreSQL 16+.
 3. Run (JDK 21.0.13.1 or newer; on an older JDK add `-XX:-UseBASE64Intrinsics`
    to mitigate CVE-2026-114938):
    ```bash
-   java --enable-preview -jar megarepo-app.jar \
-     --spring.datasource.url=jdbc:postgresql://localhost:5432/megarepo?stringtype=unspecified \
+   java -jar megarepo.jar \
+     --spring.datasource.url='jdbc:postgresql://localhost:5432/megarepo?stringtype=unspecified' \
      --spring.datasource.username=megarepo \
      --spring.datasource.password=<password> \
-     --megarepo.data-directory=/var/lib/megarepo/data \
-     --megarepo.blob-stores.default-path=/var/lib/megarepo/data/blobs/default
+     --megarepo.data-directory=/var/lib/megarepo/data
    ```
 
 4. Read the initial password of `admin` from
@@ -211,7 +210,6 @@ megarepo:
     jwt:
       secret: ""                        # Empty: generate one and keep it in the database
       access-token-expiry: 12h          # UI session token lifetime (work-day friendly)
-      refresh-token-expiry: 7d          # Refresh token lifetime
 ```
 
 **Signing secret**: whoever knows it can issue an administrator token, so there is
@@ -240,16 +238,35 @@ screen — the `WWW-Authenticate: Basic` challenge (and with it the browser's
 native credentials popup) is only sent on the repository endpoints
 (`/repository/**`, `/v2/**`), where Maven, npm, pip and Docker clients need it.
 
-In the Helm chart both lifetimes are exposed as `auth.accessTokenExpiry` and
-`auth.refreshTokenExpiry`.
+In the Helm chart the lifetime is exposed as `auth.accessTokenExpiry`.
 
-### Blob Store
+### Data Directory and Blob Stores
+
+The data directory holds the artifacts and, on a new installation, `admin.password`. Each
+default repository has a blob store of its own, `blobs/<repository>` in the data
+directory.
+
+The path of a blob store is stored in the database, not in the configuration. When you
+create one:
+
+- A **relative path** belongs to the data directory. A leading `data/` stands for the data
+  directory itself, so `data/blobs/team` and `blobs/team` are the same place.
+- An **absolute path** is used as it is. In a container it has to be on a volume.
+
+At startup the log names the absolute path of every blob store:
+
+```
+Initialized blob store 'maven-releases' (type=File, directory=/opt/megarepo/data/blobs/maven-releases)
+```
+
+It also warns when a blob store is empty although the database lists artifacts in it,
+which usually means that the data directory or its volume is not the one it was before.
+Installations from before 0.11.0 may have blob stores in the working directory instead,
+see the [upgrade guide](upgrade-guide.md#the-data-directory-setting-takes-effect).
 
 ```yaml
 megarepo:
-  data-directory: ./data
-  blob-stores:
-    default-path: ./data/blobs/default  # File system path for the default blob store
+  data-directory: ./data     # Relative to the working directory; better use an absolute path
 ```
 
 ### Audit Log
@@ -438,16 +455,16 @@ megarepo:
 
 On first run (empty database), MegaRepo automatically creates:
 
-**Blob store:** `default` (file-based, at the configured `blob-stores.default-path`)
+**Blob stores:** `default`, and one per repository with the same name (file-based, in the [data directory](#data-directory-and-blob-stores))
 
 **Repositories (18 total):**
 
 | Name | Format | Type | Remote URL |
 |---|---|---|---|
-| `maven-releases` | maven | hosted | -- |
-| `maven-snapshots` | maven | hosted | -- |
-| `maven-central` | maven | proxy | https://repo1.maven.org/maven2/ |
-| `maven-public` | maven | group | maven-central, maven-releases, maven-snapshots |
+| `maven-releases` | maven2 | hosted | -- |
+| `maven-snapshots` | maven2 | hosted | -- |
+| `maven-central` | maven2 | proxy | https://repo1.maven.org/maven2/ |
+| `maven-public` | maven2 | group | maven-central, maven-releases, maven-snapshots |
 | `npm-hosted` | npm | hosted | -- |
 | `npm-proxy` | npm | proxy | https://registry.npmjs.org/ |
 | `npm-public` | npm | group | npm-proxy, npm-hosted |
@@ -488,6 +505,11 @@ MegaRepo uses a role-based access control model with three layers:
 - **Privileges** define fine-grained permissions: an action (`read`, `browse`, `*`), a format (`maven`, `*`), and a repository pattern (`maven-central`, `*`).
 - **Roles** bundle one or more privileges. Roles can nest other roles.
 - **Users** are assigned one or more roles.
+
+> **Privileges per repository are not enforced yet.** They can be managed and assigned,
+> but what counts today is whether somebody is an administrator (`nx-admin`), has an
+> account, or has none. Every account can read and publish in every repository, whatever
+> its roles say. Do not rely on a role to keep a team out of a repository.
 
 Built-in (read-only) roles:
 
@@ -537,7 +559,7 @@ curl -X POST http://localhost:8080/api/v1/security/roles \
       "nx-repository-view-*-*-read",
       "nx-repository-view-*-*-browse"
     ],
-    "nestedRoles": []
+    "roles": []
   }'
 ```
 
@@ -679,7 +701,7 @@ curl -X POST http://localhost:8080/api/v1/repositories \
   -H 'Content-Type: application/json' \
   -d '{
     "name": "maven-internal",
-    "format": "maven",
+    "format": "maven2",
     "type": "HOSTED",
     "online": true,
     "blobStoreName": "default",
@@ -695,7 +717,7 @@ curl -X POST http://localhost:8080/api/v1/repositories \
   -H 'Content-Type: application/json' \
   -d '{
     "name": "jcenter-proxy",
-    "format": "maven",
+    "format": "maven2",
     "type": "PROXY",
     "online": true,
     "blobStoreName": "default",
@@ -921,8 +943,8 @@ matches derived from a CPE product name are recorded but never block on their
 own, because two unrelated packages can share a product name. Set
 `"minConfidence": "HEURISTIC"` in a rule's `config` to change that. Rules with
 action `WARN` record and never block. The rule types `LICENSE`, `MIN_AGE`,
-`UNKNOWN_COMPONENT`, `TYPOSQUAT` and `NAMESPACE_CONFUSION` exist in the schema
-but are not implemented yet; a rule row of those types is ignored.
+`UNKNOWN_COMPONENT`, `TYPOSQUAT` and `NAMESPACE_CONFUSION` are not part of the default
+policy; the policy editor explains each of them.
 
 **A blocked download** answers `403` with a readable body naming the component,
 the rule and the advisory ids, so the reason is visible in a Maven/npm build log
@@ -950,35 +972,18 @@ database — no advisory feed is contacted on the download path.
 
 Two things to back up:
 
-1. **PostgreSQL database** (metadata, users, roles, repository config, and the
-   generated JWT signing secret; keep the dump as private as a password):
-   ```bash
-   pg_dump -h localhost -U megarepo megarepo > megarepo-backup-$(date +%F).sql
-   ```
-   Or in Docker:
-   ```bash
-   docker compose exec db pg_dump -U megarepo megarepo > megarepo-backup-$(date +%F).sql
-   ```
+1. **PostgreSQL database**: users, roles, repositories, the list of artifacts, and the
+   generated JWT signing secret. Keep the dump as private as a password.
+2. **Data directory**: the artifacts themselves.
 
-2. **Blob store directory** (actual artifact files):
-   ```bash
-   tar czf megarepo-blobs-$(date +%F).tar.gz /opt/megarepo/data/blobs/
-   ```
-   Or back up the Docker volume:
-   ```bash
-   docker run --rm -v megarepo-data:/data -v $(pwd):/backup alpine \
-     tar czf /backup/megarepo-blobs-$(date +%F).tar.gz /data
-   ```
+```bash
+./tools/backup.sh -c docker-compose.prod.yml -d /var/backups/megarepo
+```
 
 ### Restore
 
-1. Stop MegaRepo.
-2. Restore the database:
-   ```bash
-   psql -h localhost -U megarepo megarepo < megarepo-backup-2026-03-28.sql
-   ```
-3. Restore the blob store to the same path.
-4. Start MegaRepo. Flyway will skip already-applied migrations.
+Both parts, from the same backup. [backup-restore.md](backup-restore.md) has the commands
+for Docker, Kubernetes and bare metal, and says what to do when only one part is lost.
 
 ---
 
@@ -1005,8 +1010,8 @@ This endpoint is used by Kubernetes liveness/readiness probes and Docker health 
 MegaRepo logs to stdout (standard for containers). Key log messages:
 
 - `MegaRepo started on port 8080` -- successful startup
-- `Initialized blob store 'default' (type=file)` -- blob store ready
-- `Created default repository: maven-central (maven/PROXY)` -- first-run setup
+- `Initialized blob store 'default' (type=file, directory=/opt/megarepo/data/blobs/default)` -- blob store ready, and where it is
+- `Created default repository: maven-central (maven2/PROXY)` -- first-run setup
 - `Failed to initialize blob store` -- blob store misconfiguration
 
 In Docker Compose, view logs with:
@@ -1026,12 +1031,14 @@ For Prometheus and Grafana, see [monitoring.md](monitoring.md).
 
 ### Docker Compose
 
+Make a backup, set `MEGAREPO_VERSION` in `.env` to the new version, then:
+
 ```bash
-docker compose pull megarepo
-docker compose up -d megarepo
+docker compose -f docker-compose.prod.yml pull megarepo
+docker compose -f docker-compose.prod.yml up -d megarepo
 ```
 
-Flyway runs automatically on startup and applies any pending database migrations. No manual SQL scripts are needed.
+Pending database migrations are applied at startup. The [upgrade guide](upgrade-guide.md) has the whole procedure, the way back, and what changes in each version.
 
 ### Kubernetes / Helm
 
@@ -1046,23 +1053,10 @@ helm upgrade megarepo ./helm/megarepo --set image.tag=<new-version> --reset-then
 
 **Upgrading to 0.11.0:** earlier versions of the chart did not store the artifacts on the volume, and the upgrade deletes them with the old pod. Save them first, see [upgrade-guide.md](upgrade-guide.md#helm-artifacts-were-not-stored-on-the-volume).
 
-When staying on the default `latest` tag, simply run `helm upgrade` again with
-your existing values: the chart stamps a per-release rollout annotation into
-the pod template, so the deployment restarts and (with the default
-`pullPolicy: Always`) pulls the newest image.
-
-> **Note:** Chart versions before 2026-06-12 used `pullPolicy: IfNotPresent`
-> and no rollout annotation. With those chart versions a `helm upgrade` on
-> `latest` changed nothing — the pod kept running, and even a manual restart
-> reused the node-cached old image. Update the chart from the repository
-> first; the next `helm upgrade` then rolls out correctly. Alternatively force
-> a one-off fresh pull with:
->
-> ```bash
-> kubectl rollout restart deployment <release-name>-megarepo
-> ```
->
-> (only effective once the pod spec carries `imagePullPolicy: Always`).
+Without `image.tag` the chart installs the release it belongs to, so an upgrade of the
+chart is an upgrade of MegaRepo. Earlier charts installed `latest`. If your values still
+say so, remove `image.tag` and `image.pullPolicy`: with `latest`, a pod that is merely
+rescheduled may come back as a new version and migrate the database, without a backup.
 
 ### Bare Metal
 
@@ -1105,6 +1099,14 @@ Migration checksum mismatch
 
 This means a migration file was modified after being applied. Never edit applied migrations. Contact support if this occurs after an upgrade.
 
+### Database Was Used by a Newer Version
+
+```
+The database was last used by a newer version of MegaRepo.
+```
+
+MegaRepo has been started in an older version than before. Start the newer one again, or restore the backup from before the upgrade: [Rollback Procedure](upgrade-guide.md#rollback-procedure).
+
 ### Cannot Write the Initial Administrator Password
 
 ```
@@ -1134,7 +1136,7 @@ Failed to initialize blob store 'default'
 
 - Ensure the data directory exists and is writable by the application user
 - In Docker, check the volume mount: `megarepo-data:/opt/megarepo/data`
-- On bare metal, ensure the configured `megarepo.blob-stores.default-path` directory has correct permissions
+- On bare metal, check the permissions of `megarepo.data-directory`. The log names the directory of every blob store, and `/actuator/health` lists them for administrators
 
 ### Out of Memory
 

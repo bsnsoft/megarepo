@@ -33,6 +33,12 @@ spring:
     enabled: true
     locations: classpath:db/migration
     placeholder-replacement: false
+    # Refuse to start on a database that a newer version has migrated (Flyway's own
+    # default is "*:future", which lets it pass). See SchemaVersionGuard.
+    ignore-migration-patterns: ""
+    # Released migrations only ever get higher numbers. A database with a gap comes from
+    # a development branch and is not repaired silently.
+    out-of-order: false
   http:
     converters:
       # Spring Boot 4 defaults to Jackson 3 (tools.jackson). The code base still uses
@@ -99,9 +105,10 @@ management:
       application: megarepo
 
 megarepo:
+  # Everything MegaRepo keeps on disk: the blob stores (unless one has an absolute path)
+  # and admin.password. Relative to the working directory. The absolute path of every
+  # blob store is logged at startup.
   data-directory: ./data
-  blob-stores:
-    default-path: ./data/blobs/default
   security:
     jwt:
       # Leave empty to have a random secret generated on first start and kept in
@@ -112,7 +119,6 @@ megarepo:
       # additionally renews the token periodically while it is open (sliding
       # session), so active users are never logged out mid-work.
       access-token-expiry: 12h
-      refresh-token-expiry: 7d
     # Password of "admin" on a new installation. Leave empty to have a random one
     # generated and written to <data-directory>/admin.password. Applied only while
     # nobody has chosen a password; never overwrites one.

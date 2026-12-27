@@ -58,10 +58,11 @@ PostgreSQL is running as a subchart.
   Username: {{ .Values.postgresql.auth.username }}
 {{- end }}
 
-{{- if and .Values.persistence.enabled (ne (.Values.persistence.mountPath | trimSuffix "/") "/opt/megarepo/data") }}
+{{- $dataDirectory := .Values.env.MEGAREPO_DATA_DIRECTORY | default "/opt/megarepo/data" | trimSuffix "/" }}
+{{- if and .Values.persistence.enabled (ne (.Values.persistence.mountPath | trimSuffix "/") $dataDirectory) }}
 
 WARNING: The volume is mounted at {{ .Values.persistence.mountPath }}, but MegaRepo stores its
-artifacts in /opt/megarepo/data. Unless you have created all blob stores under
+artifacts in {{ $dataDirectory }}. Unless you have created all blob stores under
 {{ .Values.persistence.mountPath }} yourself, they are NOT on the volume and are lost with the pod.
 If you did not choose this path, it comes from an earlier version of the chart,
 carried over by "helm upgrade --reuse-values". Before you change it, save what is in

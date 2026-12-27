@@ -3,18 +3,25 @@ package de.bsnsoft.megarepo.storage;
 import de.bsnsoft.megarepo.core.storage.BlobStore;
 import de.bsnsoft.megarepo.core.storage.BlobStoreMetrics;
 import de.bsnsoft.megarepo.core.storage.BlobStoreType;
+import de.bsnsoft.megarepo.storage.file.BlobStoreDirectories;
 import de.bsnsoft.megarepo.storage.file.FileBlobStore;
 import de.bsnsoft.megarepo.storage.s3.S3BlobStore;
-import org.springframework.stereotype.Service;
 
+import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 
-@Service
 public class BlobStoreManager {
 
     private final Map<String, BlobStore> stores = new ConcurrentHashMap<>();
+    private final BlobStoreDirectories directories;
+
+    public BlobStoreManager(BlobStoreDirectories directories) {
+        this.directories = directories;
+    }
 
     public BlobStore get(String name) {
         BlobStore store = stores.get(name);
@@ -29,9 +36,18 @@ public class BlobStoreManager {
             case FILE -> new FileBlobStore(name);
             case S3 -> new S3BlobStore(name);
         };
+        if (type == BlobStoreType.FILE) {
+            config = new HashMap<>(config);
+            config.put("path", directories.expected((String) config.get("path")).toString());
+        }
         store.init(config);
         stores.put(name, store);
         return store;
+    }
+
+    /** Where the files of a blob store are; empty if it is not on disk or not initialized. */
+    public Optional<Path> directory(String name) {
+        return stores.get(name) instanceof FileBlobStore store ? Optional.of(store.directory()) : Optional.empty();
     }
 
     public void delete(String name) {

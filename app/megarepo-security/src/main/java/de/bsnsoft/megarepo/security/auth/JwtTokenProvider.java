@@ -22,20 +22,17 @@ public class JwtTokenProvider {
 
     private final SecretKey signingKey;
     private final Duration accessTokenExpiry;
-    private final Duration refreshTokenExpiry;
 
     @Autowired
     public JwtTokenProvider(
             JwtSigningSecret signingSecret,
-            @Value("${megarepo.security.jwt.access-token-expiry}") Duration accessTokenExpiry,
-            @Value("${megarepo.security.jwt.refresh-token-expiry}") Duration refreshTokenExpiry) {
-        this(signingSecret.value(), accessTokenExpiry, refreshTokenExpiry);
+            @Value("${megarepo.security.jwt.access-token-expiry}") Duration accessTokenExpiry) {
+        this(signingSecret.value(), accessTokenExpiry);
     }
 
-    public JwtTokenProvider(String secret, Duration accessTokenExpiry, Duration refreshTokenExpiry) {
+    public JwtTokenProvider(String secret, Duration accessTokenExpiry) {
         this.signingKey = Keys.hmacShaKeyFor(padSecret(secret));
         this.accessTokenExpiry = accessTokenExpiry;
-        this.refreshTokenExpiry = refreshTokenExpiry;
     }
 
     public String generateAccessToken(String userId, Set<String> roles) {
@@ -62,17 +59,6 @@ public class JwtTokenProvider {
                 .claim("type", GUEST_TYPE)
                 .issuedAt(Date.from(now))
                 .expiration(Date.from(now.plus(accessTokenExpiry)))
-                .signWith(signingKey)
-                .compact();
-    }
-
-    public String generateRefreshToken(String userId) {
-        Instant now = Instant.now();
-        return Jwts.builder()
-                .subject(userId)
-                .claim("type", "refresh")
-                .issuedAt(Date.from(now))
-                .expiration(Date.from(now.plus(refreshTokenExpiry)))
                 .signWith(signingKey)
                 .compact();
     }

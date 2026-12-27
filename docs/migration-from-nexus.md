@@ -12,7 +12,7 @@ This guide covers migrating from Sonatype Nexus Repository Manager (OSS or Pro) 
 | Proxy repository | Proxy repository | Same concept; MegaRepo caches remotely fetched artifacts |
 | Group repository | Group repository | Same concept; ordered member list, merged responses |
 | Blob store (file) | Blob store (file) | Default blob store created automatically |
-| Blob store (S3) | Not yet supported | File-based only for now |
+| Blob store (S3) | Blob store (S3) | Create it via the admin UI or `/api/v1/blobstores/s3` |
 | Realms | JWT + RBAC | MegaRepo uses JWT tokens, not session-based auth |
 | Roles | Roles | Privilege-based roles, nestable |
 | Privileges | Privileges | Format/repository/action scoped, same model |
@@ -34,6 +34,38 @@ Nexus and `<megarepo-password>` the one of MegaRepo (see
 
 ## 2. Repository Migration
 
+### Import the Repository Definitions
+
+MegaRepo can read the list of repositories from your Nexus and create the missing ones:
+in the admin UI on the **Repositories** page, or with the API. The preview only shows what
+would happen.
+
+```bash
+TOKEN=$(curl -s -X POST http://megarepo:8080/api/v1/security/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"username":"admin","password":"<megarepo-password>"}' | jq -r '.token')
+
+for step in preview execute; do
+  curl -X POST http://megarepo:8080/api/v1/admin/migrate/nexus/$step \
+    -H "Authorization: Bearer $TOKEN" \
+    -H 'Content-Type: application/json' \
+    -d '{"nexusUrl": "https://nexus.example.com", "username": "admin", "password": "<nexus-password>"}'
+done
+```
+
+This covers names, types and upstream URLs of Maven, npm, PyPI, Docker and raw
+repositories. Repositories that exist already are left alone, so `maven-releases` and the
+other default names keep their MegaRepo settings. Still to be done by hand:
+
+- the members of group repositories: check them, Nexus does not include them in this list
+- NuGet repositories, which are skipped
+- logins for upstream servers, see [Upstream credentials](admin-guide.md#upstream-credentials)
+- artifacts (section 3), users and roles (section 4)
+
+To copy the definitions of one MegaRepo to another, see
+[Exporting and importing repositories](admin-guide.md#exporting-and-importing-repositories).
+Sections 2.1 to 2.3 do the same step by step.
+
 ### 2.1 Inventory Your Nexus Repositories
 
 List all repositories in Nexus:
@@ -46,7 +78,7 @@ Note each repository's format, type (hosted/proxy/group), remote URL (for proxie
 
 ### 2.2 Create Matching Repositories in MegaRepo
 
-MegaRepo creates 15 default repositories on first run (see the Admin Guide, Section 3). If your Nexus setup uses standard names, many will already exist. For additional repositories:
+MegaRepo creates 18 default repositories on first run (see the Admin Guide, Section 3). If your Nexus setup uses standard names, many will already exist. For additional repositories:
 
 ```bash
 # Authenticate
@@ -60,7 +92,7 @@ curl -X POST http://megarepo:8080/api/v1/repositories \
   -H 'Content-Type: application/json' \
   -d '{
     "name": "my-maven-releases",
-    "format": "maven",
+    "format": "maven2",
     "type": "HOSTED",
     "online": true,
     "blobStoreName": "default",
@@ -73,7 +105,7 @@ curl -X POST http://megarepo:8080/api/v1/repositories \
   -H 'Content-Type: application/json' \
   -d '{
     "name": "jcenter-proxy",
-    "format": "maven",
+    "format": "maven2",
     "type": "PROXY",
     "online": true,
     "blobStoreName": "default",
@@ -88,7 +120,7 @@ curl -X POST http://megarepo:8080/api/v1/repositories \
   -H 'Content-Type: application/json' \
   -d '{
     "name": "maven-all",
-    "format": "maven",
+    "format": "maven2",
     "type": "GROUP",
     "online": true,
     "blobStoreName": "default",
@@ -237,7 +269,7 @@ curl -X POST http://megarepo:8080/api/v1/security/users \
     "userId": "jdoe",
     "firstName": "Jane",
     "lastName": "Doe",
-    "email": "jdoe@example.com",
+    "emailAddress": "jdoe@example.com",
     "password": "tempPassword123",
     "status": "CHANGE_PASSWORD",
     "roles": ["nx-anonymous"]
@@ -262,7 +294,7 @@ curl -X POST http://megarepo:8080/api/v1/security/roles \
       "nx-repository-view-*-*-read",
       "nx-repository-view-*-*-browse"
     ],
-    "nestedRoles": []
+    "roles": []
   }'
 ```
 

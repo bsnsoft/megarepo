@@ -45,6 +45,12 @@ public interface AssetJpaRepository extends JpaRepository<AssetEntity, UUID> {
 
     List<AssetEntity> findByRepositoryIdAndChecksumSha256(UUID repositoryId, String checksumSha256);
 
+    /** The blobs most recently written to a blob store, as {@code store@id}, newest first. */
+    @Query("SELECT a.blobRef FROM AssetEntity a WHERE a.blobRef IS NOT NULL AND a.repositoryId IN "
+            + "(SELECT r.id FROM RepositoryEntity r WHERE r.blobStoreName = :blobStoreName) "
+            + "ORDER BY a.lastModified DESC")
+    List<String> findNewestBlobRefs(@Param("blobStoreName") String blobStoreName, Limit limit);
+
     @Query("SELECT COALESCE(SUM(a.size), 0) FROM AssetEntity a")
     long sumTotalSize();
 

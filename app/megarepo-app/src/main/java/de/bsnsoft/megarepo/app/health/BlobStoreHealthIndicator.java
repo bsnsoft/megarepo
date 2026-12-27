@@ -1,50 +1,72 @@
 package de.bsnsoft.megarepo.app.health;
 
-import org.springframework.beans.factory.annotation.Value;
+import de.bsnsoft.megarepo.database.entity.BlobStoreEntity;
+import de.bsnsoft.megarepo.database.repository.BlobStoreJpaRepository;
+import de.bsnsoft.megarepo.database.repository.RepositoryJpaRepository;
+import de.bsnsoft.megarepo.storage.BlobStoreManager;
+import org.springframework.boot.health.contributor.AbstractHealthIndicator;
 import org.springframework.boot.health.contributor.Health;
-import org.springframework.boot.health.contributor.HealthIndicator;
 import org.springframework.stereotype.Component;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
 
 /**
- * Health indicator that checks whether the default blob store directory exists and is writable.
+ * Reports DOWN when the directory of a file blob store is missing or not writable, and
+ * lists where the blob stores are.
+ *
+ * <p>Only blob stores that a hosted or proxy repository uses count. One that is left over
+ * from an attempt to create it, or that belongs to a group and stays empty, is no reason
+ * to take the instance out of service.
  */
 @Component
-public class BlobStoreHealthIndicator implements HealthIndicator {
+public class BlobStoreHealthIndicator extends AbstractHealthIndicator {
 
-    private final Path blobStorePath;
+    private final BlobStoreManager blobStoreManager;
+    private final BlobStoreJpaRepository blobStoreJpaRepository;
+    private final RepositoryJpaRepository repositoryJpaRepository;
 
-    public BlobStoreHealthIndicator(@Value("${megarepo.blob-stores.default-path:./data/blobs/default}") String path) {
-        this.blobStorePath = Path.of(path);
+    public BlobStoreHealthIndicator(
+            BlobStoreManager blobStoreManager,
+            BlobStoreJpaRepository blobStoreJpaRepository,
+            RepositoryJpaRepository repositoryJpaRepository) {
+        super("Blob store health check failed");
+        this.blobStoreManager = blobStoreManager;
+        this.blobStoreJpaRepository = blobStoreJpaRepository;
+        this.repositoryJpaRepository = repositoryJpaRepository;
     }
 
     @Override
-    public Health health() {
-        if (!Files.exists(blobStorePath)) {
-            return Health.down()
-                    .withDetail("path", blobStorePath.toString())
-                    .withDetail("reason", "Blob store directory does not exist")
-                    .build();
-        }
+    protected void doHealthCheck(Health.Builder builder) {
+        Set<String> inUse = repositoryJpaRepository.findBlobStoreNamesInUse();
 
-        if (!Files.isDirectory(blobStorePath)) {
-            return Health.down()
-                    .withDetail("path", blobStorePath.toString())
-                    .withDetail("reason", "Blob store path is not a directory")
-                    .build();
+        Map<String, String> stores = new TreeMap<>();
+        builder.up();
+        for (BlobStoreEntity store : blobStoreJpaRepository.findAll()) {
+            if (!"file".equalsIgnoreCase(store.getType())) {
+                continue;
+            }
+            Path directory = blobStoreManager.directory(store.getName()).orElse(null);
+            String problem = problemWith(directory);
+            stores.put(store.getName(), (directory == null ? store.getConfig().get("path") : directory)
+                    + (problem == null ? "" : " (" + problem + ")"));
+            if (problem != null && inUse.contains(store.getName())) {
+                builder.down();
+            }
         }
+        builder.withDetail("directories", stores);
+    }
 
-        if (!Files.isWritable(blobStorePath)) {
-            return Health.down()
-                    .withDetail("path", blobStorePath.toString())
-                    .withDetail("reason", "Blob store directory is not writable")
-                    .build();
+    private static String problemWith(Path directory) {
+        if (directory == null) {
+            return "not initialized, the log says why";
         }
-
-        return Health.up()
-                .withDetail("path", blobStorePath.toString())
-                .build();
+        if (!Files.isDirectory(directory)) {
+            return "directory does not exist";
+        }
+        return Files.isWritable(directory) ? null : "directory is not writable";
     }
 }

@@ -5,6 +5,6 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Configuration;
 
 @Configuration
-@EnableConfigurationProperties({MegaRepoProperties.class, OutboundProxyProperties.class})
+@EnableConfigurationProperties(OutboundProxyProperties.class)
 public class MegaRepoConfig {
 }

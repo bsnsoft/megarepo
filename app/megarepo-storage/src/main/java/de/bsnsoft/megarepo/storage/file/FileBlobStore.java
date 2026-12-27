@@ -55,6 +55,11 @@ public class FileBlobStore implements BlobStore {
         return BlobStoreType.FILE;
     }
 
+    /** Where the files are. */
+    public Path directory() {
+        return config.basePath();
+    }
+
     @Override
     public void init(Map<String, Object> config) {
         this.config = FileBlobStoreConfig.fromMap(config);

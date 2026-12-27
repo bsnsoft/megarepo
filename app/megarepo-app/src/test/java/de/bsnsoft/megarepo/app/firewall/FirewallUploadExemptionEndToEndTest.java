@@ -155,7 +155,6 @@ class FirewallUploadExemptionEndToEndTest {
         registry.add("megarepo.security.jwt.secret", () -> "firewall-exemption-end-to-end-secret");
         registry.add("megarepo.security.default-admin-password", () -> ADMIN_PASSWORD);
         registry.add("megarepo.data-directory", () -> directory(WORK_DIR.resolve("data")));
-        registry.add("megarepo.blob-stores.default-path", () -> directory(WORK_DIR.resolve("blobs")));
         // Longer than this class can run: a refusal has to mean the policy, never
         // a cache that lapsed.
         registry.add("megarepo.firewall.enforcement.settings-refresh-interval", () -> "10m");
