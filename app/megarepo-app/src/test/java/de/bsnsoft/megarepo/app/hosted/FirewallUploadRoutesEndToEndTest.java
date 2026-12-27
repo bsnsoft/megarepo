@@ -14,6 +14,7 @@ import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
 import de.bsnsoft.megarepo.database.repository.FirewallQuarantineJpaRepository;
 import de.bsnsoft.megarepo.database.repository.FirewallViolationJpaRepository;
 import de.bsnsoft.megarepo.database.repository.RepositoryJpaRepository;
+import de.bsnsoft.megarepo.storage.BlobStoreManager;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -22,7 +23,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.HexFormat;
@@ -46,6 +46,7 @@ class FirewallUploadRoutesEndToEndTest extends HostedRepositoryTestBase {
 
     private static final Map<String, Object> ALLOW = Map.of("storage", Map.of("writePolicy", "ALLOW"));
 
+    @Autowired private BlobStoreManager blobStores;
     @Autowired private AdvisoryJpaRepository advisories;
     @Autowired private AdvisoryAffectedJpaRepository affected;
     @Autowired private RepositoryJpaRepository repositories;
@@ -341,7 +342,7 @@ class FirewallUploadRoutesEndToEndTest extends HostedRepositoryTestBase {
     }
 
     private long blobCount() throws Exception {
-        try (var files = Files.walk(Path.of("data/blobs/default"))) {
+        try (var files = Files.walk(blobStores.directory("default").orElseThrow())) {
             return files.filter(file -> file.toString().endsWith(".bytes")).count();
         }
     }
