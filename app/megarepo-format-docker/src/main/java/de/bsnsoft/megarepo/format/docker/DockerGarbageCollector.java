@@ -1,31 +1,37 @@
 package de.bsnsoft.megarepo.format.docker;
 
-import de.bsnsoft.megarepo.core.storage.BlobRef;
-import de.bsnsoft.megarepo.database.entity.AssetEntity;
-import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.database.repository.RepositoryJpaRepository;
-import de.bsnsoft.megarepo.storage.BlobStoreManager;
+import de.bsnsoft.megarepo.format.docker.DockerAssets.ManifestRow;
+import de.bsnsoft.megarepo.format.docker.DockerAssets.StoredRow;
 import de.bsnsoft.megarepo.tasks.TaskRunner;
 import jakarta.annotation.PostConstruct;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.annotation.Transactional;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
-
+import java.io.IOException;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CancellationException;
+import java.util.stream.Collectors;
 
 /**
  * Garbage collector for Docker repositories.
  *
- * <p>Finds blob assets (layers and configs) that are not referenced by any manifest
- * and deletes them from both the blob store and the database. This handles orphaned
- * blobs that remain after manifest deletion.
+ * <p>Deletes layers and configs that no manifest of the repository refers to, which is what
+ * remains after a manifest was deleted or a push was given up. Manifests are never deleted
+ * here: every manifest counts as an image, also one that has no tag, belongs to an index, or
+ * is attached to another image as a signature.
+ *
+ * <p>A push uploads the layers first and the manifest last. Until then nothing refers to the
+ * layers, so they are left alone for a grace period; see {@link DockerAssets} for how that is
+ * kept up when a push relies on a layer that was there before.
  *
  * <p>Registered as task type {@code docker.gc} in the task framework.
  */
@@ -36,22 +42,23 @@ public class DockerGarbageCollector {
     private static final String TASK_TYPE = "docker.gc";
     private static final String FORMAT = "docker";
 
-    private final AssetJpaRepository assetRepository;
+    private final DockerAssets assets;
+    private final DockerUploads uploads;
     private final RepositoryJpaRepository repositoryRepository;
-    private final BlobStoreManager blobStoreManager;
     private final TaskRunner taskRunner;
-    private final ObjectMapper objectMapper;
+    private final Duration gracePeriod;
 
     public DockerGarbageCollector(
-            AssetJpaRepository assetRepository,
+            DockerAssets assets,
+            DockerUploads uploads,
             RepositoryJpaRepository repositoryRepository,
-            BlobStoreManager blobStoreManager,
-            TaskRunner taskRunner) {
-        this.assetRepository = assetRepository;
+            TaskRunner taskRunner,
+            DockerProperties properties) {
+        this.assets = assets;
+        this.uploads = uploads;
         this.repositoryRepository = repositoryRepository;
-        this.blobStoreManager = blobStoreManager;
         this.taskRunner = taskRunner;
-        this.objectMapper = new ObjectMapper();
+        this.gracePeriod = properties.gc().gracePeriod();
     }
 
     @PostConstruct
@@ -59,188 +66,95 @@ public class DockerGarbageCollector {
         taskRunner.registerHandler(TASK_TYPE, this::execute);
     }
 
-    @Transactional
+    /**
+     * @throws IllegalStateException if a repository was left out because one of its manifests
+     *     cannot be read; all others have been cleaned up by then
+     */
     public void execute() {
         log.info("Starting Docker garbage collection");
+        uploads.discardIdle();
 
         var dockerRepos = repositoryRepository.findByFormat(FORMAT);
-        if (dockerRepos.isEmpty()) {
-            log.info("No Docker repositories found, skipping GC");
-            return;
-        }
-
         int totalDeleted = 0;
-
+        List<String> skipped = new ArrayList<>();
         for (var repo : dockerRepos) {
-            int deleted = collectGarbage(repo.getId(), repo.getName(), repo.getBlobStoreName());
-            totalDeleted += deleted;
+            try {
+                totalDeleted += collectGarbage(repo.getId(), repo.getName());
+            } catch (UnreadableManifestException e) {
+                log.error("Docker GC skipped repository '{}': {}", repo.getName(), e.getMessage(), e.getCause());
+                skipped.add("'" + repo.getName() + "': " + e.getMessage());
+            }
         }
 
         log.info("Docker GC complete: deleted {} orphaned blob(s) across {} repository(ies)",
-                totalDeleted, dockerRepos.size());
+                totalDeleted, dockerRepos.size() - skipped.size());
+        if (!skipped.isEmpty()) {
+            throw new IllegalStateException("Nothing was deleted from " + String.join("; ", skipped)
+                    + " Without this manifest it is unknown which layers are in use. Push the image again or"
+                    + " delete the manifest.");
+        }
     }
 
-    private int collectGarbage(UUID repoId, String repoName, String blobStoreName) {
-        // Step 1: Find all manifest assets and collect their referenced digests
-        Set<String> referencedDigests = collectReferencedDigests(repoId);
-
-        // Step 2: Find all blob assets in this repo
-        List<AssetEntity> blobAssets = assetRepository.findByRepositoryIdAndPathStartingWith(
-                repoId, "v2/");
-
-        // Filter to only blob assets (not manifests, not tags lists, etc.)
-        List<AssetEntity> candidateBlobs = blobAssets.stream()
-                .filter(a -> a.getPath().contains("/blobs/"))
-                .toList();
-
-        if (candidateBlobs.isEmpty()) {
-            log.debug("No blob assets found in Docker repo '{}'", repoName);
+    private int collectGarbage(UUID repoId, String repoName) {
+        Instant cutoff = Instant.now().minus(gracePeriod);
+        List<StoredRow> candidates = assets.blobsUntouchedSince(repoId, cutoff);
+        if (candidates.isEmpty()) {
+            log.debug("Docker GC for repo '{}': nothing older than {}", repoName, cutoff);
             return 0;
         }
+        Set<String> referenced = referencedDigests(assets.manifests(repoId));
 
-        // Step 3: Delete blobs not referenced by any manifest
         int deleted = 0;
-        for (var blobAsset : candidateBlobs) {
-            String digest = extractDigestFromPath(blobAsset.getPath());
-            if (digest == null) {
-                continue;
-            }
-
-            if (!referencedDigests.contains(digest)) {
-                deleteOrphanedBlob(blobAsset, blobStoreName);
+        for (StoredRow blob : candidates) {
+            stopIfInterrupted();
+            String digest = blob.path().substring(blob.path().indexOf("/blobs/") + "/blobs/".length());
+            if (!referenced.contains(digest) && assets.deleteIfUntouchedSince(blob, cutoff)) {
+                log.debug("Deleted orphaned Docker blob: {}", blob.path());
                 deleted++;
             }
         }
-
-        if (deleted > 0) {
-            log.info("Docker GC for repo '{}': deleted {} orphaned blob(s)", repoName, deleted);
-        } else {
-            log.debug("Docker GC for repo '{}': no orphaned blobs found", repoName);
-        }
-
+        log.info("Docker GC for repo '{}': deleted {} orphaned blob(s)", repoName, deleted);
         return deleted;
     }
 
-    /**
-     * Collects all blob digests referenced by manifests in a repository.
-     * Parses each manifest to find layer and config digests.
-     * Also handles manifest lists by including referenced child manifest digests.
-     */
-    private Set<String> collectReferencedDigests(UUID repoId) {
-        Set<String> referencedDigests = new HashSet<>();
+    private Set<String> referencedDigests(List<ManifestRow> manifests) {
+        // The tags of a manifest and its digest are separate rows with the same content.
+        Collection<List<ManifestRow>> byContent = manifests.stream()
+                .collect(Collectors.groupingBy(row -> row.checksum() == null ? row.path() : row.checksum()))
+                .values();
 
-        List<AssetEntity> manifestAssets = assetRepository.findByRepositoryIdAndPathStartingWith(
-                repoId, "v2/");
+        Set<String> digests = new HashSet<>();
+        for (List<ManifestRow> copies : byContent) {
+            stopIfInterrupted();
+            digests.addAll(readAny(copies));
+        }
+        return digests;
+    }
 
-        List<AssetEntity> manifests = manifestAssets.stream()
-                .filter(a -> a.getPath().contains("/manifests/"))
-                .toList();
-
-        for (var manifestAsset : manifests) {
-            if (manifestAsset.getBlobRef() == null) {
-                continue;
-            }
-
+    /** One readable copy is enough. */
+    private Set<String> readAny(List<ManifestRow> copies) {
+        Exception cause = null;
+        for (ManifestRow copy : copies) {
             try {
-                BlobRef blobRef = BlobRef.parse(manifestAsset.getBlobRef());
-                var blobStore = blobStoreManager.get(blobRef.blobStoreName());
-                var blobOpt = blobStore.get(blobRef);
-
-                if (blobOpt.isEmpty()) {
-                    continue;
-                }
-
-                try (var blob = blobOpt.get()) {
-                    byte[] manifestBytes = blob.inputStream().readAllBytes();
-                    JsonNode root = objectMapper.readTree(manifestBytes);
-
-                    String mediaType = manifestAsset.getContentType();
-                    if (mediaType == null && root.has("mediaType")) {
-                        mediaType = root.get("mediaType").asText();
-                    }
-
-                    if (isManifestList(mediaType)) {
-                        // Manifest list: references child manifests by digest
-                        extractManifestListDigests(root, referencedDigests);
-                    } else {
-                        // Regular manifest: references config and layers
-                        extractManifestDigests(root, referencedDigests);
-                    }
-                }
-            } catch (Exception e) {
-                log.warn("Failed to parse manifest {} for GC: {}",
-                        manifestAsset.getPath(), e.getMessage());
+                return DockerManifestContent.digestsIn(assets.readContent(copy.blobRef()));
+            } catch (IOException | RuntimeException e) {
+                cause = e;
             }
         }
-
-        return referencedDigests;
+        throw new UnreadableManifestException(copies, cause);
     }
 
-    private boolean isManifestList(String mediaType) {
-        if (mediaType == null) {
-            return false;
-        }
-        return mediaType.equals("application/vnd.docker.distribution.manifest.list.v2+json")
-                || mediaType.equals("application/vnd.oci.image.index.v1+json");
-    }
-
-    /**
-     * Extracts config and layer digests from a regular Docker/OCI manifest.
-     */
-    private void extractManifestDigests(JsonNode root, Set<String> digests) {
-        // Config digest
-        if (root.has("config") && root.get("config").has("digest")) {
-            digests.add(root.get("config").get("digest").asText());
-        }
-
-        // Layer digests
-        if (root.has("layers")) {
-            for (JsonNode layer : root.get("layers")) {
-                if (layer.has("digest")) {
-                    digests.add(layer.get("digest").asText());
-                }
-            }
+    private static void stopIfInterrupted() {
+        if (Thread.interrupted()) {
+            throw new CancellationException("Docker garbage collection was interrupted");
         }
     }
 
-    /**
-     * Extracts child manifest digests from a manifest list / OCI index.
-     */
-    private void extractManifestListDigests(JsonNode root, Set<String> digests) {
-        if (root.has("manifests")) {
-            for (JsonNode manifest : root.get("manifests")) {
-                if (manifest.has("digest")) {
-                    digests.add(manifest.get("digest").asText());
-                }
-            }
-        }
-    }
+    private static final class UnreadableManifestException extends RuntimeException {
 
-    /**
-     * Extracts the digest (e.g., "sha256:abc123") from a blob asset path.
-     * Path format: v2/{imageName}/blobs/{digest}
-     */
-    private String extractDigestFromPath(String path) {
-        int blobsIdx = path.indexOf("/blobs/");
-        if (blobsIdx < 0) {
-            return null;
+        UnreadableManifestException(List<ManifestRow> copies, Exception cause) {
+            super(copies.stream().map(ManifestRow::path).sorted().collect(Collectors.joining(", "))
+                    + " cannot be read (" + cause.getMessage() + ").", cause);
         }
-        return path.substring(blobsIdx + "/blobs/".length());
-    }
-
-    private void deleteOrphanedBlob(AssetEntity asset, String blobStoreName) {
-        if (asset.getBlobRef() != null) {
-            try {
-                BlobRef blobRef = BlobRef.parse(asset.getBlobRef());
-                var blobStore = blobStoreManager.get(blobRef.blobStoreName());
-                blobStore.delete(blobRef);
-            } catch (Exception e) {
-                log.warn("Failed to delete blob {} for orphaned asset {}: {}",
-                        asset.getBlobRef(), asset.getPath(), e.getMessage());
-            }
-        }
-
-        assetRepository.delete(asset);
-        log.debug("Deleted orphaned Docker blob: {}", asset.getPath());
     }
 }

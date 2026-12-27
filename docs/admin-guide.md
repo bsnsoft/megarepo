@@ -373,9 +373,9 @@ Notes:
 
 - **Proxy auth for HTTPS upstreams**: the JDK disables Basic authentication for
   CONNECT tunneling by default (`jdk.http.auth.tunneling.disabledSchemes=Basic`).
-  When `megarepo.outbound-proxy` is enabled with credentials, MegaRepo clears
-  this property programmatically at startup so authenticated proxies also work
-  for `https://` upstreams. If you set the property yourself (e.g. via
+  MegaRepo clears this property when it starts, so authenticated proxies also work
+  for `https://` upstreams, whether they are configured here, in the UI or for a single
+  repository. If you set the property yourself (e.g. via
   `JAVA_TOOL_OPTIONS`), your value wins and is left untouched.
 - **UI configuration takes precedence.** The values above are the
   *deployment-side defaults*. An administrator can override them at runtime under
@@ -855,6 +855,77 @@ feed is not supported — use a V3 proxy upstream), and it implements the read
 functions clients actually call rather than the full OData query grammar
 (`$filter` / `$orderby` / `$top` / `$skip` are not interpreted). For new setups,
 prefer the V3 endpoints.
+
+### Docker
+
+#### Deleting images
+
+| Request | Effect |
+|---|---|
+| `DELETE /v2/<image>/manifests/<tag>` | Deletes the tag. The image can still be pulled by its digest and by other tags. |
+| `DELETE /v2/<image>/manifests/<digest>` | Deletes the image and all its tags. |
+
+Neither deletes layers, because other images can use them. That is what the task type
+`docker.gc` (**System → Tasks**, "Docker Garbage Collection") is for: it deletes layers and
+configs no manifest of the repository refers to. It is not set up by default. Create it with
+a schedule if you delete images or use cleanup policies; otherwise no disk space is freed.
+
+- An image without a tag, for instance the previous `latest`, still counts as an image and
+  keeps its layers until it is deleted by its digest or by a cleanup policy.
+- A push uploads the layers first and the manifest last, so layers without a manifest are
+  left alone for `megarepo.docker.gc.grace-period` (`MEGAREPO_DOCKER_GC_GRACEPERIOD`,
+  default `24h`). Set it to more than your longest push takes. An upload that has received
+  nothing for that long is given up.
+- If a manifest cannot be read, the task deletes nothing from that repository and shows
+  `ERROR` with the name of the manifest. Push that image again or delete the manifest.
+
+#### Cleanup policies
+
+Policies apply to tags and manifests, never to layers. A manifest stays while a tag that
+stays points to it, while an index (multi-platform image) lists it, or while it is attached
+to an image, as signatures are. "Last downloaded" counts every request for a tag or its
+digest, also from a client that has the image already and only checks for a new version. An
+index and its platforms may take two runs to go. The disk space is freed by `docker.gc`.
+
+#### Proxy repositories
+
+- **Upstream login.** With `proxy.username` and `proxy.password`, MegaRepo logs in at the
+  registry. Use it for private images, and for Docker Hub also because its pull limit is
+  lower without an account.
+- **Where the password goes.** Only to the host of the remote URL and, for Docker Hub, to its
+  token server `auth.docker.io`. Some registries let another host issue the tokens. MegaRepo
+  then asks that host for a token without the password and logs a warning with both names.
+  If the host is the right one, allow it:
+
+  ```yaml
+  megarepo:
+    docker:
+      proxy:
+        token-servers:
+          - registry.gitlab.com=gitlab.com
+  ```
+
+  or `MEGAREPO_DOCKER_PROXY_TOKENSERVERS=registry.gitlab.com=gitlab.com`. The token server
+  has to use `https`.
+- **Tags** are checked again when they are older than `proxy.metadataMaxAge` (default 5
+  minutes), with a request that Docker Hub does not count as a pull. If the upstream does not
+  answer, has reached its limit or refuses the login, the cached tag is served and the log
+  says so. An image that is not cached is answered with `429` or `502` then.
+- **Official images** of Docker Hub can be pulled by their short name (`nginx` instead of
+  `library/nginx`).
+
+#### Finding damaged images
+
+```bash
+curl -s http://localhost:8080/api/v1/admin/missing-blobs?repository=docker-hosted \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+lists artifacts whose content is missing from the blob store, for repositories of every
+format, and Docker images that lack a layer (`missingParts`). It only reads. A response covers
+as many artifacts as can be checked in 20 seconds; `continuationToken` leads to the next. See the
+[upgrade guide](upgrade-guide.md#docker-images-that-earlier-versions-have-damaged) for a
+script and for what to do about the results.
 
 ### Proxy Cache Behavior
 

@@ -418,7 +418,8 @@ final class EndpointAuthorizationInventory {
                             + "and the quarantine release."),
             adminSubtree(
                     "/api/v1/admin/**",
-                    "Bulk repository import and export, and the Nexus migration runner. The import accepts "
+                    "Bulk repository import and export, the list of artifacts without content (paths from "
+                            + "every repository), and the Nexus migration runner. The import accepts "
                             + "a YAML document describing repositories to create; the migration executes "
                             + "against a remote Nexus with credentials the caller supplies."),
             adminSubtree(

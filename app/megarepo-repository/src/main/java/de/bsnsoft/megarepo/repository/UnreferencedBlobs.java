@@ -15,7 +15,9 @@ import org.springframework.stereotype.Component;
  * the first of these rows breaks the others.
  *
  * <p>An asset that starts to share the blob between the check and the deletion is not
- * noticed. Whoever shares blobs has to expect that and check that the blob still exists.
+ * noticed. Whoever adds an asset for an existing blob therefore holds a lock on one that has
+ * it already, until the new one is committed. A deletion waits for that lock, and the check
+ * after it finds the new asset. The Docker format does so.
  */
 @Component
 public class UnreferencedBlobs {

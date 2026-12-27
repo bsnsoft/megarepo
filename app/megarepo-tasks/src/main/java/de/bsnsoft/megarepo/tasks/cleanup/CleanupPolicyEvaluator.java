@@ -5,6 +5,8 @@ import de.bsnsoft.megarepo.database.entity.CleanupPolicyEntity;
 import de.bsnsoft.megarepo.database.entity.ComponentEntity;
 import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
 import de.bsnsoft.megarepo.repository.DownloadTracker;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.time.Instant;
@@ -18,10 +20,28 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 @Component
 public class CleanupPolicyEvaluator {
+
+    private final Map<String, CleanupGuard> guards;
+
+    @Autowired
+    public CleanupPolicyEvaluator(ObjectProvider<CleanupGuard> guards) {
+        this(guards.stream().toList());
+    }
+
+    public CleanupPolicyEvaluator(List<CleanupGuard> guards) {
+        this.guards = guards.stream().collect(Collectors.toMap(CleanupGuard::format, Function.identity()));
+    }
+
+    /** Without the rules of any format. */
+    public CleanupPolicyEvaluator() {
+        this(List.of());
+    }
 
     /**
      * Evaluates whether an asset should be deleted based on the given cleanup policy.
@@ -99,11 +119,14 @@ public class CleanupPolicyEvaluator {
     List<AssetEntity> evaluateForDeletion(
             CleanupPolicyEntity policy, List<AssetEntity> assets, Optional<Set<UUID>> surplusVersions) {
         // A policy without criteria deletes nothing; shouldDelete takes care of that.
-        return assets.stream()
+        var matching = assets.stream()
                 .filter(asset -> shouldDelete(policy, asset))
                 .filter(asset -> surplusVersions.isEmpty()
                         || (asset.getComponentId() != null && surplusVersions.get().contains(asset.getComponentId())))
                 .toList();
+        // All assets are from one repository, and that has one format.
+        var guard = matching.isEmpty() ? null : guards.get(matching.getFirst().getFormat());
+        return guard == null ? matching : guard.deletable(matching);
     }
 
     /**

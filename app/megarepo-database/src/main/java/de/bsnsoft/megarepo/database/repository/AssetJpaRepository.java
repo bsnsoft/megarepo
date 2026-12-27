@@ -84,8 +84,10 @@ public interface AssetJpaRepository extends JpaRepository<AssetEntity, UUID> {
      */
     @Modifying
     @Transactional
-    @Query("DELETE FROM AssetEntity a WHERE a.id = :id AND a.blobRef IS NOT DISTINCT FROM :blobRef")
-    int deleteIfUnchanged(@Param("id") UUID id, @Param("blobRef") String blobRef);
+    @Query("DELETE FROM AssetEntity a WHERE a.id = :id AND a.blobRef IS NOT DISTINCT FROM :blobRef"
+            + " AND a.updatedAt = :updatedAt")
+    int deleteIfUnchanged(
+            @Param("id") UUID id, @Param("blobRef") String blobRef, @Param("updatedAt") Instant updatedAt);
 
     /**
      * Notes that assets were downloaded, at most once a day for each of them.

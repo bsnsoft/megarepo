@@ -118,7 +118,8 @@ public class CleanupTask {
             return 0;
         }
         var deleted = transactionTemplate.execute(status -> assets.stream()
-                .filter(asset -> assetRepository.deleteIfUnchanged(asset.getId(), asset.getBlobRef()) == 1)
+                .filter(asset -> assetRepository.deleteIfUnchanged(
+                                asset.getId(), asset.getBlobRef(), asset.getUpdatedAt()) == 1)
                 .toList());
 
         for (var asset : deleted) {

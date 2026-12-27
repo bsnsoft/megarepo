@@ -242,5 +242,17 @@ megarepo:
       reevaluation-cache-size: 10000
   docker:
     default-repository: docker-hosted
+    gc:
+      # How long the garbage collection (task type docker.gc) leaves layers alone that no
+      # image refers to. A push uploads its layers first and names them last, so this has to
+      # be longer than the longest push. An upload that receives nothing for this long is
+      # given up.
+      grace-period: 24h
+    proxy:
+      # The credentials of a proxy repository are sent to the host of its remote URL only.
+      # Some registries let another host issue the login tokens; list it here to allow
+      # that, as registry-host=token-server-host. Docker Hub (auth.docker.io) is built in.
+      # Example: ["registry.gitlab.com=gitlab.com"]
+      token-servers: []
   license:
     path: ${MEGAREPO_LICENSE_PATH:./megarepo.license}

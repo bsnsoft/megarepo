@@ -176,8 +176,8 @@ class CleanupTaskTest {
         var newBlob = newBlobRef();
         jdbcTemplate.update("UPDATE assets SET blob_ref = ? WHERE id = ?", newBlob, first.getId());
 
-        assertThat(assets.deleteIfUnchanged(seen.getId(), seen.getBlobRef())).isZero();
-        assertThat(assets.deleteIfUnchanged(seen.getId(), newBlob)).isEqualTo(1);
+        assertThat(assets.deleteIfUnchanged(seen.getId(), seen.getBlobRef(), seen.getUpdatedAt())).isZero();
+        assertThat(assets.deleteIfUnchanged(seen.getId(), newBlob, seen.getUpdatedAt())).isEqualTo(1);
     }
 
     @Test
