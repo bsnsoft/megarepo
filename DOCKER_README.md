@@ -77,7 +77,7 @@ working, but the web UI asks for a new password. See the
 
 ## Pricing
 
-**Free during beta** for everyone. After 1.0: 600 EUR/year per company. Free forever for <50 employees, universities, testing.
+**Free for everyone** below version 1.0. After 1.0: 600 EUR/year per company. Free forever for <50 employees, universities, testing.
 
 ## Links
 

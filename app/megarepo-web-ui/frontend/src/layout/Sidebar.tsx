@@ -232,7 +232,7 @@ export default function Sidebar() {
 
       {/* Version badge */}
       <div className="px-5 py-4 border-t border-white/10 text-[10px] text-slate-600">
-        <div>{version ?? 'loading...'} <span className="ml-1 px-1.5 py-0.5 bg-slate-800 text-slate-400 rounded text-[9px] font-medium">beta</span></div>
+        <div>{version ?? 'loading...'}</div>
         <a href="mailto:ticket@bsnsoft.de" className="block mt-2 text-slate-500 hover:text-slate-300 transition-colors">
           Support: ticket@bsnsoft.de
         </a>

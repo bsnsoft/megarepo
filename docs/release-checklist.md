@@ -37,8 +37,7 @@ that run fails, the finding is in a dependency of the release: publish a new ver
 
 ## Tag & build
 
-- [ ] `git tag X.Y.Z` on `main` (dash-format follows automatically; use
-      `-beta` while the line is pre-1.0)
+- [ ] `git tag X.Y.Z` on `main` (dash-format follows automatically)
 - [ ] `git push origin X.Y.Z` — the tag push triggers the same workflow
 - [ ] CI green for the tag
 - [ ] `bsnsoft/megarepo:X.Y.Z` visible on Docker Hub

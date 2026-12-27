@@ -2,7 +2,7 @@ apiVersion: v2
 name: megarepo
 description: MegaRepo - Affordable artifact repository manager
 type: application
-version: 0.1.0
+version: 0.2.0
 # The released image this chart installs. Set by tools/set-release-version.sh.
 appVersion: "0.11.0"
 
