@@ -612,7 +612,8 @@ final class EndpointAuthorizationInventory {
             adminSubtree(
                     "/api/v1/admin/**",
                     "Bulk repository import and export, the list of artifacts without content (paths from "
-                            + "every repository), and the Nexus migration runner. The import accepts "
+                            + "every repository), what the check of the blob stores has found (names and "
+                            + "sizes of files of all repositories), and the Nexus migration runner. The import accepts "
                             + "a YAML document describing repositories to create; the migration executes "
                             + "against a remote Nexus with credentials the caller supplies."),
             adminSubtree(

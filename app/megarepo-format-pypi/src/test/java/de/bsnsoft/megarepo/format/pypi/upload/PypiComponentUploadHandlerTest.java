@@ -13,7 +13,6 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.io.ByteArrayInputStream;
-import java.io.InputStream;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -21,7 +20,6 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
@@ -53,7 +51,7 @@ class PypiComponentUploadHandlerTest {
     @Test
     void upload_wheel_derivesNameAndVersionFromFilename() {
         when(uploadHandler.storeDistribution(
-                        eq(REPO), anyString(), anyString(), anyString(), any(InputStream.class), anyLong(),
+                        eq(REPO), anyString(), anyString(), anyString(), any(),
                         anyString(), any(), any()))
                 .thenReturn(new CreatedResponse("packages/requests-2.31.0-py3-none-any.whl", Map.of()));
 
@@ -63,13 +61,13 @@ class PypiComponentUploadHandlerTest {
         verify(uploadHandler)
                 .storeDistribution(
                         eq(REPO), eq("requests"), eq("2.31.0"), eq("requests-2.31.0-py3-none-any.whl"),
-                        any(InputStream.class), eq(1L), anyString(), eq("admin"), eq("127.0.0.1"));
+                        any(), anyString(), eq("admin"), eq("127.0.0.1"));
     }
 
     @Test
     void upload_sdist_derivesNameAndVersionFromFilename() {
         when(uploadHandler.storeDistribution(
-                        eq(REPO), anyString(), anyString(), anyString(), any(InputStream.class), anyLong(),
+                        eq(REPO), anyString(), anyString(), anyString(), any(),
                         anyString(), any(), any()))
                 .thenReturn(new CreatedResponse("packages/my-pkg-1.0.0.tar.gz", Map.of()));
 
@@ -79,13 +77,13 @@ class PypiComponentUploadHandlerTest {
         verify(uploadHandler)
                 .storeDistribution(
                         eq(REPO), eq("my-pkg"), eq("1.0.0"), eq("my-pkg-1.0.0.tar.gz"),
-                        any(InputStream.class), anyLong(), anyString(), any(), any());
+                        any(), anyString(), any(), any());
     }
 
     @Test
     void upload_explicitFields_overrideFilenameDerivation() {
         when(uploadHandler.storeDistribution(
-                        eq(REPO), anyString(), anyString(), anyString(), any(InputStream.class), anyLong(),
+                        eq(REPO), anyString(), anyString(), anyString(), any(),
                         anyString(), any(), any()))
                 .thenReturn(new CreatedResponse("packages/custom.bin", Map.of()));
 
@@ -96,7 +94,7 @@ class PypiComponentUploadHandlerTest {
         verify(uploadHandler)
                 .storeDistribution(
                         eq(REPO), eq("custom-name"), eq("9.9"), eq("custom.bin"),
-                        any(InputStream.class), anyLong(), anyString(), any(), any());
+                        any(), anyString(), any(), any());
     }
 
     @Test

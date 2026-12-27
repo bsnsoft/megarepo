@@ -275,6 +275,68 @@ megarepo:
   data-directory: ./data     # Relative to the working directory; better use an absolute path
 ```
 
+### Disk Space and Orphaned Files
+
+An artifact is an entry in the database and a file in a blob store. When it is deleted or
+replaced, or its repository is deleted, only the entry goes at once. The file follows:
+
+| Task | When | What it does |
+|---|---|---|
+| **Compact blob store** | daily at 02:00 | Deletes the files of artifacts that were deleted or replaced more than 24 hours ago, unless another artifact uses the same file, as Docker images do |
+| **Check blob stores** | Sundays at 05:00 | Compares the files with the database, in both directions, and reports. Removes what is left of transfers that broke off |
+
+The 24 hours are `megarepo.storage.deletion-grace-period`. They let a download finish that is
+running, and they are the reason why a database backup made before the files still matches them:
+do not make them shorter than your backup takes.
+
+**Orphaned files** are files no artifact uses and no task is going to delete. Before 0.12.0 they
+were left behind whenever an artifact was replaced; now it takes a crash in the middle of an
+upload. The check counts them:
+
+```bash
+curl -s http://localhost:8080/api/v1/admin/blob-store-checks -H "Authorization: Bearer $TOKEN"
+```
+
+```json
+[{
+  "blobStore": "maven-snapshots",
+  "checkedAt": "2027-01-10T05:00:04Z",
+  "report": {
+    "blobs": 48210, "bytes": 96420000000,
+    "orphanedBlobs": 31877, "orphanedBytes": 61200000000,
+    "orphanedExamples": ["vol-12/chap-345/0f8d…"],
+    "orphanedBlobsRemoved": false, "removalPreventedBy": null,
+    "assetsWithoutContent": 0,
+    "remainsRemoved": 2, "remainsBytes": 1048576,
+    "foreignFiles": 0, "foreignBytes": 0, "foreignExamples": []
+  },
+  "waiting": { "blobs": 12, "bytes": 24000000 }
+}]
+```
+
+`waiting` are the files the first task will delete. The log of the check has the same numbers. To
+have the orphaned files deleted as well:
+
+1. Look at the numbers. If they are much higher than you can explain, do not go on; the database
+   may not be the one that belongs to the files.
+2. Make a backup.
+3. Set `megarepo.storage.remove-orphaned-files: true` (`MEGAREPO_STORAGE_REMOVE_ORPHANED_FILES=true`)
+   and restart. The next check notes them for deletion, and **Compact blob store** deletes them
+   after the 24 hours. You can leave the setting on.
+
+Two situations prevent it, whatever the setting says, and `removalPreventedBy` tells: another
+MegaRepo installation uses the same directory or bucket, or none of the files belongs to an
+artifact in this database. Files younger than the grace period are not counted, and **files that
+MegaRepo has not written are never deleted**; they are listed as `foreignFiles`.
+
+> **A copy of your installation**, for a test for example, must not use the bucket or directory of
+> the original. It does not know what the original stores, and it cannot be told apart from it
+> either if its database is a copy.
+
+`assetsWithoutContent` is the opposite: artifacts whose file is missing.
+`GET /api/v1/admin/missing-blobs` [lists them](#finding-damaged-images), for repositories of every
+format.
+
 ### Audit Log
 
 ```yaml
@@ -588,7 +650,8 @@ On first run (empty database), MegaRepo automatically creates:
 
 **Scheduled tasks:**
 - Cleanup repositories: daily at 01:00
-- Compact blob store: daily at 02:00
+- Compact blob store: daily at 02:00, see [Disk Space and Orphaned Files](#disk-space-and-orphaned-files)
+- Check blob stores: Sundays at 05:00
 - Purge negative cache: every 15 minutes
 - Purge old audit log entries: daily at 04:00, see [Audit Log](#audit-log)
 
@@ -1148,7 +1211,7 @@ their personal access token, so it is available without any API scripting on the
 > deleting the account does the same. A persistent, individually revocable
 > personal-access-token model is planned; see the changelog.
 
-Pushing an already existing version returns `409 Conflict` — NuGet versions are immutable. A version can be removed with `dotnet nuget delete MyPackage 1.0.0 --source megarepo --api-key "$TOKEN"` (this deletes the package version; MegaRepo does not keep unlisted-but-restorable versions).
+Pushing an already existing version returns `409 Conflict` — NuGet versions are immutable, whatever the write policy of the repository. `1.0`, `1.0.0` and `1.0.0+build.7` are the same version, and so are `1.0.0-Beta` and `1.0.0-beta`. A version can be removed with `dotnet nuget delete MyPackage 1.0.0 --source megarepo --api-key "$TOKEN"` (this deletes the package version; MegaRepo does not keep unlisted-but-restorable versions).
 
 **Restore** works against the same source:
 
@@ -1224,7 +1287,8 @@ Policies apply to tags and manifests, never to layers. A manifest stays while a 
 stays points to it, while an index (multi-platform image) lists it, or while it is attached
 to an image, as signatures are. "Last downloaded" counts every request for a tag or its
 digest, also from a client that has the image already and only checks for a new version. An
-index and its platforms may take two runs to go. The disk space is freed by `docker.gc`.
+index and its platforms may take two runs to go. The layers go with the next `docker.gc`, and
+their files [24 hours later](#disk-space-and-orphaned-files).
 
 #### Proxy repositories
 
@@ -1323,6 +1387,24 @@ never held in memory. A transfer that breaks off is not cached. An S3 blob store
 size of an object before the upload, so the content passes through a temporary file: provide
 enough space for the largest artifacts in the JVM's temporary directory
 (`-Djava.io.tmpdir`, `/tmp` by default).
+
+#### Large Objects on S3
+
+S3 takes at most 5 GB in one request, so objects of more than 100 MB are uploaded in parts. The
+object appears in the bucket when all parts are there, and not before. If an upload fails, its
+parts are removed at once. If MegaRepo is killed during one, they stay behind: S3 lists them
+nowhere among the objects, and still charges for them. The task **Check blob stores** removes
+them, once they are older than the grace period.
+
+The account needs these permissions for it, in addition to those for reading, writing and
+deleting objects and listing the bucket: `s3:AbortMultipartUpload`, `s3:ListMultipartUploadParts`
+and `s3:ListBucketMultipartUploads`. Without them uploads still work, but parts that are left
+behind stay, and the log has a warning. A lifecycle rule of the bucket
+(`AbortIncompleteMultipartUpload`) does the same job.
+
+A server that speaks S3 but does not know its checksums needs
+`AWS_REQUEST_CHECKSUM_CALCULATION=when_required` in the environment of MegaRepo, for small and
+for large objects alike.
 
 #### When an Upstream Cannot Be Reached
 

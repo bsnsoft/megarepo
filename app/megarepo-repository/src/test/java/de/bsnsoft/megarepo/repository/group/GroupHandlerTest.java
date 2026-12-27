@@ -11,7 +11,7 @@ import de.bsnsoft.megarepo.core.format.FormatResponse.NotFoundResponse;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.core.repository.RepositoryType;
 import de.bsnsoft.megarepo.core.security.CallerPermissions;
-import de.bsnsoft.megarepo.repository.hosted.WritePolicyGuard;
+import de.bsnsoft.megarepo.repository.assets.WritePolicyGuard;
 import de.bsnsoft.megarepo.repository.proxy.UpstreamPatience;
 import jakarta.servlet.http.HttpServletRequest;
 import de.bsnsoft.megarepo.repository.routing.RoutingRules;

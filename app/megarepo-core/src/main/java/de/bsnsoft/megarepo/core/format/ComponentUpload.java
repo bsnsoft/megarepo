@@ -1,7 +1,10 @@
 package de.bsnsoft.megarepo.core.format;
 
+import de.bsnsoft.megarepo.core.storage.BlobContent;
+
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.util.List;
 import java.util.Map;
 
@@ -41,8 +44,16 @@ public record ComponentUpload(
             long size) {
 
         @FunctionalInterface
-        public interface ContentSupplier {
+        public interface ContentSupplier extends BlobContent {
+
             InputStream open() throws IOException;
+
+            @Override
+            default void writeTo(OutputStream out) throws IOException {
+                try (InputStream in = open()) {
+                    in.transferTo(out);
+                }
+            }
         }
     }
 }

@@ -127,7 +127,8 @@ class RoutingRulesEndToEndTest extends HostedRepositoryTestBase {
         var allowed = new ArrayList<String>();
         for (String path : List.of(
                 "rr-pypi/simple/acme-lib/", "rr-pypi/simple/Acme_Lib", "rr-pypi/simple/acme.%6cib/",
-                "rr-nuget/v3-flatcontainer/Acme.Lib/index.json",
+                "rr-nuget/v3-flatcontainer/Acme.Lib/index.json", "rr-nuget/v3-flatcontainer/%41cme.Lib/index.json",
+                "rr-nuget/v3-flatcontainer/ACME.LIB/1.0/acme.lib.1.0.nupkg",
                 "rr-npm/@acme/lib", "rr-npm/@acme%2flib", "rr-npm/@acme/lib/-/lib-1.0.0.tgz",
                 "rr-docker/v2/acme/app/manifests/1.0", "rr-docker/v2/acme/app/tags/list",
                 "rr-maven2/com/acme/app/maven-metadata.xml")) {
@@ -147,6 +148,25 @@ class RoutingRulesEndToEndTest extends HostedRepositoryTestBase {
         assertThat(get("/repository/rr-docker-closed/v2/").status()).isEqualTo(200);
         assertThat(get("/repository/rr-nuget-closed/index.json").status()).isEqualTo(200);
         assertThat(ASKED).isEmpty();
+    }
+
+    @Test
+    @DisplayName("a rule about one version of a NuGet package applies to every spelling of it, and to no other version")
+    void nugetVersion() {
+        createRule("rr-version", "BLOCK", "/v3-flatcontainer/some[.]lib/1[.]0[.]0-beta/.*");
+        createProxy("rr-nuget-version", "nuget", "rr-version");
+        createRepository("rr-nuget-group", "nuget", "GROUP",
+                Map.of("group", Map.of("memberNames", List.of("rr-nuget-version"))));
+
+        for (String version : List.of("1.0.0-beta", "1.0.0-Beta", "1.0-beta", "1.0.0.0-BETA", "1.0.0-beta+7", "1.0.0-beta%2B7")) {
+            String path = "/v3-flatcontainer/Some.Lib/" + version + "/Some.Lib." + version + ".nupkg";
+            assertThat(get("/repository/rr-nuget-version" + path).status()).as(path).isEqualTo(403);
+            assertThat(get("/repository/rr-nuget-group" + path).status()).as(path).isEqualTo(404);
+        }
+        assertThat(ASKED).isEmpty();
+        assertThat(get("/repository/rr-nuget-version/v3-flatcontainer/some.lib/1.0/some.lib.1.0.nupkg").status())
+                .as("the upstream is asked, and is no NuGet server").isEqualTo(502);
+        assertThat(ASKED).isNotEmpty();
     }
 
     @Test

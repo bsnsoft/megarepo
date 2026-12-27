@@ -1,17 +1,17 @@
 package de.bsnsoft.megarepo.format.docker;
 
 import de.bsnsoft.megarepo.core.format.FormatResponse.ContentResponse;
+import de.bsnsoft.megarepo.core.repository.RepositoryType;
 import de.bsnsoft.megarepo.database.repository.NegativeCacheJpaRepository;
 import de.bsnsoft.megarepo.repository.AssetParts;
-import de.bsnsoft.megarepo.repository.AssetService;
 import de.bsnsoft.megarepo.repository.MissingBlobs;
 import de.bsnsoft.megarepo.repository.MissingBlobs.MissingBlob;
 import de.bsnsoft.megarepo.repository.proxy.CacheService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.context.ApplicationEventPublisher;
-import org.springframework.transaction.support.TransactionTemplate;
 
 import java.io.ByteArrayInputStream;
 import java.sql.Connection;
@@ -20,11 +20,13 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -99,24 +101,13 @@ class DockerSharedBlobsTest extends DockerRegistryTest {
     void deleteThroughTheManagementApi() {
         pushImage("app", "1.0", "config", "layer");
         pushImage("app", "latest", "config", "layer");
-        var assetService = new AssetService(
-                assetRepository, blobStores, unreferencedBlobs, mock(ApplicationEventPublisher.class));
-        var transaction = new TransactionTemplate(transactionManager);
-
-        transaction.executeWithoutResult(status ->
-                assetService.deleteAsset(asset("v2/app/manifests/latest").getId()));
+        assetStore.delete(asset("v2/app/manifests/latest").getId());
+        blobDeletions.purge();
         assertThat(pull("app", "1.0")).isEmpty();
 
-        // Content goes after the commit, and not at all if there is none.
-        assertThatThrownBy(() -> transaction.executeWithoutResult(status -> {
-            assetService.deleteAsset(asset("v2/app/manifests/1.0").getId());
-            assetService.deleteAsset(asset("v2/app/manifests/" + digest(manifestOf("config", "layer"))).getId());
-            throw new IllegalStateException("rolled back");
-        })).hasMessage("rolled back");
-        assertThat(pull("app", "1.0")).isEmpty();
-
-        new CacheService(assetRepository, mock(NegativeCacheJpaRepository.class), unreferencedBlobs)
+        new CacheService(assetRepository, mock(NegativeCacheJpaRepository.class), assetStore)
                 .invalidateAsset(hosted, "v2/app/manifests/1.0");
+        blobDeletions.purge();
         assertThat(pull("app", digest(manifestOf("config", "layer")))).isEmpty();
         assertConsistent();
     }
@@ -204,7 +195,7 @@ class DockerSharedBlobsTest extends DockerRegistryTest {
     void deleteWaitsForTheMount() throws Exception {
         pushImage("base", "1", "base config", "shared");
         String shared = digest(bytes("shared"));
-        var other = new DockerAssets(jdbc, transactionManager, blobStores, unreferencedBlobs);
+        var other = new DockerAssets(jdbc, assetStore, new DockerCoordinateExtractor());
         CompletableFuture<Boolean> delete;
 
         try (var connection = jdbc.getDataSource().getConnection()) {
@@ -257,6 +248,42 @@ class DockerSharedBlobsTest extends DockerRegistryTest {
 
         assertThat(clients).allSatisfy(client -> assertThat(client.join()).isEmpty());
         deleter.join();
+        assertConsistent();
+    }
+
+    /** All of them find the tag free when they begin. */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    @DisplayName("of several images pushed to a tag at the same time that must not move, one gets it")
+    void sameTagAtOnce(boolean onceByPolicy) {
+        hosted = onceByPolicy
+                ? repository("docker-once", RepositoryType.HOSTED, Map.of("storage", Map.of("writePolicy", "ALLOW_ONCE")))
+                : hosted.withoutReplacing();
+        int clients = 8;
+        for (int number = 0; number < clients; number++) {
+            pushBlob("app", bytes("config " + number));
+        }
+        pushBlob("app", bytes("layer"));
+        try (var threads = Executors.newFixedThreadPool(clients)) {
+            for (int round = 0; round < 20; round++) {
+                String tag = "1." + round;
+                var ready = new CyclicBarrier(clients);
+                List<CompletableFuture<Integer>> pushes = IntStream.range(0, clients)
+                        .mapToObj(number -> CompletableFuture.supplyAsync(() -> {
+                            var image = image(bytes("config " + number), bytes("layer"));
+                            try {
+                                ready.await();
+                            } catch (Exception e) {
+                                throw new IllegalStateException(e);
+                            }
+                            return status(pushManifest("app", tag, image));
+                        }, threads))
+                        .toList();
+
+                List<Integer> statuses = pushes.stream().map(CompletableFuture::join).toList();
+                assertThat(statuses).containsOnlyOnce(201).containsOnly(201, onceByPolicy ? 400 : 403);
+            }
+        }
         assertConsistent();
     }
 

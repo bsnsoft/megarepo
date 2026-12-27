@@ -1,5 +1,6 @@
 package de.bsnsoft.megarepo.repository;
 
+import de.bsnsoft.megarepo.core.format.CanonicalPaths;
 import de.bsnsoft.megarepo.core.format.FormatPlugin;
 import de.bsnsoft.megarepo.core.format.FormatRegistry;
 import de.bsnsoft.megarepo.core.format.FormatRequestHandler;
@@ -24,7 +25,7 @@ import de.bsnsoft.megarepo.repository.firewall.FirewallEvaluation;
 import de.bsnsoft.megarepo.repository.firewall.FirewallRequestContext;
 import de.bsnsoft.megarepo.repository.firewall.UploadBlockedException;
 import de.bsnsoft.megarepo.repository.group.GroupHandler;
-import de.bsnsoft.megarepo.repository.hosted.WritePolicyGuard;
+import de.bsnsoft.megarepo.repository.assets.WritePolicyGuard;
 import de.bsnsoft.megarepo.repository.nvd.NvdFirewallService;
 import de.bsnsoft.megarepo.repository.routing.RoutingRules;
 import jakarta.servlet.http.HttpServletRequest;
@@ -102,8 +103,8 @@ public class RepositoryRouter {
             HttpServletResponse response)
             throws IOException {
         long startTime = System.currentTimeMillis();
-        String path = extractPath(request, repoName);
-        if (path == null) {
+        String requestedPath = extractPath(request, repoName);
+        if (requestedPath == null) {
             sendError(response, HttpServletResponse.SC_BAD_REQUEST, "Invalid path: path traversal not allowed");
             return;
         }
@@ -120,6 +121,7 @@ public class RepositoryRouter {
                     "Repository '%s' is offline".formatted(repoName));
             return;
         }
+        String path = canonicalPath(repo, requestedPath);
 
         FormatResponse formatResponse;
         // The repository the firewall has to judge, which is not always the one
@@ -399,6 +401,7 @@ public class RepositoryRouter {
                     "DELETE is only supported for hosted repositories");
             return;
         }
+        path = canonicalPath(repo, path);
 
         FormatPlugin plugin = formatRegistry.getPlugin(repo.format());
         FormatRequestHandler handler = plugin.getRequestHandler();
@@ -440,6 +443,13 @@ public class RepositoryRouter {
         // PATCH is used by Docker Registry V2 API for chunked blob uploads.
         // Route through the same path as PUT — the format handler differentiates.
         handlePut(repoName, request, response);
+    }
+
+    /** Several paths can name the same file; from here on there is only the one it is stored under. */
+    private String canonicalPath(RepositoryConfig repo, String path) {
+        return formatRegistry.getPlugin(repo.format()).getRequestHandler() instanceof CanonicalPaths paths
+                ? paths.canonicalPath(path)
+                : path;
     }
 
     /**

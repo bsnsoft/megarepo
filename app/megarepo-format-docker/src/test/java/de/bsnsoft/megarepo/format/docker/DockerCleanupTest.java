@@ -8,7 +8,6 @@ import de.bsnsoft.megarepo.tasks.cleanup.CleanupTask;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -162,7 +161,7 @@ class DockerCleanupTest extends DockerRegistryTest {
 
         pushImage("app", "1.0", "config", "layer");
 
-        assertThat(assetRepository.deleteIfUnchanged(seen.getId(), seen.getBlobRef(), seen.getUpdatedAt())).isZero();
+        assertThat(assetStore.deleteUnchanged(List.of(seen))).isEmpty();
     }
 
     private void cleanUp(Map<String, Object> criteria) {
@@ -176,8 +175,7 @@ class DockerCleanupTest extends DockerRegistryTest {
                 + "ON CONFLICT DO NOTHING", hosted.id());
         new CleanupTask(
                         new CleanupPolicyEvaluator(List.of(new DockerCleanupGuard(assets))), policies, assetRepository,
-                        componentRepository, repositoryRepository, unreferencedBlobs,
-                        new TransactionTemplate(transactionManager), jdbc, mock(TaskRunner.class))
+                        componentRepository, repositoryRepository, assetStore, jdbc, mock(TaskRunner.class))
                 .execute();
     }
 

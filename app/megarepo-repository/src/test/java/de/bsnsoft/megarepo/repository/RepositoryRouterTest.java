@@ -1,5 +1,6 @@
 package de.bsnsoft.megarepo.repository;
 
+import de.bsnsoft.megarepo.core.format.CanonicalPaths;
 import de.bsnsoft.megarepo.core.format.FormatPlugin;
 import de.bsnsoft.megarepo.core.format.FormatRegistry;
 import de.bsnsoft.megarepo.core.format.FormatRequestHandler;
@@ -120,6 +121,7 @@ class RepositoryRouterTest {
                         Mockito.any(), Mockito.anyString(), Mockito.any(), Mockito.anyString(),
                         Mockito.any()))
                 .thenAnswer(invocation -> notEnforcing(invocation.getArgument(3)));
+        Mockito.lenient().when(formatRegistry.getPlugin("maven2")).thenReturn(formatPlugin);
         Mockito.lenient().when(caller.mayKnow(Mockito.any())).thenReturn(true);
         router = new RepositoryRouter(repositoryConfigService, formatRegistry, groupHandler, auditService, activityBroadcaster, nvdFirewallService, firewallDownloadObserver, firewallEnforcementService, FirewallBlockProperties.defaults(), routingRules, caller);
     }
@@ -604,6 +606,33 @@ class RepositoryRouterTest {
         // The legacy NVD firewall shares the hook and had the same blind spot.
         verify(nvdFirewallService).checkDownload(
                 eq(member.id()), eq("some/path"), eq("maven-central"), any());
+    }
+
+    /**
+     * The firewalls find the component by the path. If the handler alone knows that {@code Some/PATH}
+     * is {@code some/path}, it serves a file they have never heard of.
+     */
+    @Test
+    void handleGet_severalPathsForOneFile_everybodySeesTheOneItIsStoredUnder() throws IOException {
+        var repo = new RepositoryConfig(
+                UUID.randomUUID(), "nuget", "nuget", RepositoryType.HOSTED, true, "default", Map.of());
+        FormatRequestHandler handler = Mockito.mock(
+                FormatRequestHandler.class, Mockito.withSettings().extraInterfaces(CanonicalPaths.class));
+        when(((CanonicalPaths) handler).canonicalPath("Some/PATH")).thenReturn("some/path");
+        when(formatRegistry.getPlugin("nuget")).thenReturn(formatPlugin);
+        when(formatPlugin.getRequestHandler()).thenReturn(handler);
+        when(request.getRequestURI()).thenReturn("/repository/nuget/Some/PATH");
+        when(request.getMethod()).thenReturn("GET");
+        when(response.getOutputStream()).thenReturn(new TestServletOutputStream(new ByteArrayOutputStream()));
+        when(repositoryConfigService.getRepository("nuget")).thenReturn(Optional.of(repo));
+        when(handler.handleHostedGet(repo, "some/path", request)).thenReturn(new FormatResponse.ContentResponse(
+                new java.io.ByteArrayInputStream(new byte[1]), "application/zip", 1, Map.of(), Map.of()));
+
+        router.handleGet("nuget", request, response);
+
+        verify(firewallEnforcementService).evaluate(eq(repo.id()), any(), any(), eq("some/path"), any());
+        verify(nvdFirewallService).checkDownload(eq(repo.id()), eq("some/path"), any(), any());
+        verify(firewallDownloadObserver).observeDownload(eq(repo.id()), any(), eq("some/path"), any());
     }
 
     @Test

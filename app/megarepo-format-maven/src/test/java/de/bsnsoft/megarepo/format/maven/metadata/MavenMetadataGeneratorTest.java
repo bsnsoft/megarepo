@@ -1,21 +1,21 @@
 package de.bsnsoft.megarepo.format.maven.metadata;
 
-import de.bsnsoft.megarepo.core.storage.BlobRef;
-import de.bsnsoft.megarepo.core.storage.BlobStore;
+import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
+import de.bsnsoft.megarepo.core.repository.RepositoryType;
 import de.bsnsoft.megarepo.database.entity.AssetEntity;
 import de.bsnsoft.megarepo.database.entity.ComponentEntity;
 import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
-import de.bsnsoft.megarepo.storage.BlobStoreManager;
+import de.bsnsoft.megarepo.repository.assets.AssetStore;
+import de.bsnsoft.megarepo.repository.assets.AssetUpload;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.domain.PageImpl;
-import org.springframework.data.domain.Pageable;
 
-import java.io.InputStream;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -28,7 +28,6 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -42,19 +41,17 @@ class MavenMetadataGeneratorTest {
     private AssetJpaRepository assetJpaRepository;
 
     @Mock
-    private BlobStoreManager blobStoreManager;
-
-    @Mock
-    private BlobStore blobStore;
+    private AssetStore assetStore;
 
     private MavenMetadataGenerator generator;
 
     private static final UUID REPO_ID = UUID.randomUUID();
-    private static final String BLOB_STORE_NAME = "default";
+    private static final RepositoryConfig REPO = new RepositoryConfig(
+            REPO_ID, "maven-releases", "maven2", RepositoryType.HOSTED, true, "default", Map.of());
 
     @BeforeEach
     void setUp() {
-        generator = new MavenMetadataGenerator(componentJpaRepository, assetJpaRepository, blobStoreManager);
+        generator = new MavenMetadataGenerator(componentJpaRepository, assetJpaRepository, assetStore);
     }
 
     @Test
@@ -66,13 +63,8 @@ class MavenMetadataGeneratorTest {
 
         when(componentJpaRepository.findByRepositoryIdAndNamespaceAndName(REPO_ID, "com.example", "my-lib"))
                 .thenReturn(components);
-        when(blobStoreManager.get(BLOB_STORE_NAME)).thenReturn(blobStore);
-        when(blobStore.store(any(InputStream.class), anyLong(), any()))
-                .thenReturn(new BlobRef(BLOB_STORE_NAME, "blob-1"));
-        when(assetJpaRepository.findByRepositoryIdAndPath(any(), any())).thenReturn(Optional.empty());
-        when(assetJpaRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
-        String xml = generator.generateMetadata(REPO_ID, BLOB_STORE_NAME, "com.example", "my-lib");
+        String xml = generator.generateMetadata(REPO, "com.example", "my-lib");
 
         assertNotNull(xml);
         assertTrue(xml.contains("<groupId>com.example</groupId>"));
@@ -88,7 +80,7 @@ class MavenMetadataGeneratorTest {
         assertTrue(idx11 < idx12, "1.1 should come before 1.2");
 
         // Verify asset was stored
-        verify(assetJpaRepository).save(any(AssetEntity.class));
+        assertEquals("com/example/my-lib/maven-metadata.xml", recordedPath());
     }
 
     @Test
@@ -99,13 +91,8 @@ class MavenMetadataGeneratorTest {
 
         when(componentJpaRepository.findByRepositoryIdAndNamespaceAndName(REPO_ID, "org.test", "snap-lib"))
                 .thenReturn(components);
-        when(blobStoreManager.get(BLOB_STORE_NAME)).thenReturn(blobStore);
-        when(blobStore.store(any(InputStream.class), anyLong(), any()))
-                .thenReturn(new BlobRef(BLOB_STORE_NAME, "blob-2"));
-        when(assetJpaRepository.findByRepositoryIdAndPath(any(), any())).thenReturn(Optional.empty());
-        when(assetJpaRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
-        String xml = generator.generateMetadata(REPO_ID, BLOB_STORE_NAME, "org.test", "snap-lib");
+        String xml = generator.generateMetadata(REPO, "org.test", "snap-lib");
 
         assertTrue(xml.contains("<latest>2.0-SNAPSHOT</latest>"));
         assertFalse(xml.contains("<release>"), "No release element when all versions are snapshots");
@@ -159,17 +146,11 @@ class MavenMetadataGeneratorTest {
 
         when(componentJpaRepository.findByRepositoryIdAndNamespaceAndName(REPO_ID, "com.example.deep", "artifact"))
                 .thenReturn(components);
-        when(blobStoreManager.get(BLOB_STORE_NAME)).thenReturn(blobStore);
-        when(blobStore.store(any(InputStream.class), anyLong(), any()))
-                .thenReturn(new BlobRef(BLOB_STORE_NAME, "blob-3"));
-        when(assetJpaRepository.findByRepositoryIdAndPath(any(), any())).thenReturn(Optional.empty());
-        when(assetJpaRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
-        generator.generateMetadata(REPO_ID, BLOB_STORE_NAME, "com.example.deep", "artifact");
+        generator.generateMetadata(REPO, "com.example.deep", "artifact");
 
         // Verify the asset is stored at the correct Maven path
-        verify(assetJpaRepository)
-                .findByRepositoryIdAndPath(REPO_ID, "com/example/deep/artifact/maven-metadata.xml");
+        assertEquals("com/example/deep/artifact/maven-metadata.xml", recordedPath());
     }
 
     @Test
@@ -214,7 +195,7 @@ class MavenMetadataGeneratorTest {
     void generateSnapshotMetadata_nonSnapshotVersion_throwsException() {
         assertThrows(
                 IllegalArgumentException.class,
-                () -> generator.generateSnapshotMetadata(REPO_ID, BLOB_STORE_NAME, "com.example", "lib", "1.0"));
+                () -> generator.generateSnapshotMetadata(REPO, "com.example", "lib", "1.0"));
     }
 
     @Test
@@ -231,18 +212,19 @@ class MavenMetadataGeneratorTest {
                 .thenReturn(Optional.of(component));
         when(assetJpaRepository.findByComponentId(any(), any()))
                 .thenReturn(new PageImpl<>(List.of(asset)));
-        when(blobStoreManager.get(BLOB_STORE_NAME)).thenReturn(blobStore);
-        when(blobStore.store(any(InputStream.class), anyLong(), any()))
-                .thenReturn(new BlobRef(BLOB_STORE_NAME, "blob-snap"));
-        when(assetJpaRepository.findByRepositoryIdAndPath(any(), any())).thenReturn(Optional.empty());
-        when(assetJpaRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
-        String xml = generator.generateSnapshotMetadata(REPO_ID, BLOB_STORE_NAME, "com.example", "snap-lib", "1.0-SNAPSHOT");
+        String xml = generator.generateSnapshotMetadata(REPO, "com.example", "snap-lib", "1.0-SNAPSHOT");
 
         assertTrue(xml.contains("<version>1.0-SNAPSHOT</version>"));
         assertTrue(xml.contains("<snapshot>"));
         assertTrue(xml.contains("<buildNumber>"));
         assertTrue(xml.contains("<timestamp>"));
+    }
+
+    private String recordedPath() {
+        ArgumentCaptor<AssetUpload> upload = ArgumentCaptor.forClass(AssetUpload.class);
+        verify(assetStore).record(upload.capture());
+        return upload.getValue().path();
     }
 
     private ComponentEntity createComponent(String namespace, String name, String version) {

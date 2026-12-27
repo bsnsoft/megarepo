@@ -6,8 +6,9 @@ import de.bsnsoft.megarepo.core.storage.BlobProperties;
 import de.bsnsoft.megarepo.core.storage.BlobRef;
 import de.bsnsoft.megarepo.database.entity.AssetEntity;
 import de.bsnsoft.megarepo.database.entity.RepositoryEntity;
+import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.database.repository.RepositoryJpaRepository;
-import de.bsnsoft.megarepo.repository.AssetService;
+import de.bsnsoft.megarepo.repository.assets.AssetContents;
 import de.bsnsoft.megarepo.repository.firewall.facts.ComponentFactsHttpClient;
 import de.bsnsoft.megarepo.repository.firewall.facts.ComponentFactsProperties;
 import de.bsnsoft.megarepo.repository.firewall.facts.ComponentFactsSource;
@@ -88,15 +89,17 @@ class MavenComponentFactsSourceTest {
 
     private StubHttp http;
     private RepositoryJpaRepository repositories;
-    private AssetService assets;
+    private AssetJpaRepository assets;
+    private AssetContents assetContents;
 
     @BeforeEach
     void setUp() {
         http = new StubHttp();
         repositories = mock(RepositoryJpaRepository.class);
         when(repositories.findByFormat(anyString())).thenReturn(List.of());
-        assets = mock(AssetService.class);
-        when(assets.getAsset(any(), anyString())).thenReturn(Optional.empty());
+        assets = mock(AssetJpaRepository.class);
+        when(assets.findByRepositoryIdAndPath(any(), anyString())).thenReturn(Optional.empty());
+        assetContents = mock(AssetContents.class);
     }
 
     @Test
@@ -240,8 +243,8 @@ class MavenComponentFactsSourceTest {
 
         AssetEntity asset = new AssetEntity();
         asset.setBlobRef("default@blob-1");
-        when(assets.getAsset(eq(id), eq(PATH))).thenReturn(Optional.of(asset));
-        when(assets.getAssetContent(asset)).thenReturn(Optional.of(new Blob(
+        when(assets.findByRepositoryIdAndPath(eq(id), eq(PATH))).thenReturn(Optional.of(asset));
+        when(assetContents.open(asset)).thenReturn(Optional.of(new Blob(
                 new BlobRef("default", "blob-1"),
                 new ByteArrayInputStream(pom.getBytes(StandardCharsets.UTF_8)),
                 new BlobProperties(pom.length(), "application/xml", Map.of(), Instant.now(), Map.of()))));
@@ -250,7 +253,7 @@ class MavenComponentFactsSourceTest {
     private MavenComponentFactsSource source(boolean preferLocal) {
         ComponentFactsProperties properties = new ComponentFactsProperties(
                 true, preferLocal, 1, 100, Duration.ofSeconds(10), 5, Duration.ofDays(30));
-        return new MavenComponentFactsSource(http, properties, repositories, assets, CENTRAL);
+        return new MavenComponentFactsSource(http, properties, repositories, assets, assetContents, CENTRAL);
     }
 
     private static PackageURL purl() throws Exception {

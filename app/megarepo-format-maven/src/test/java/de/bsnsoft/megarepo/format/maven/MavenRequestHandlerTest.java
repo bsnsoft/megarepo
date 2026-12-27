@@ -8,22 +8,17 @@ import de.bsnsoft.megarepo.core.format.FormatResponse.NotFoundResponse;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.core.repository.RepositoryType;
 import de.bsnsoft.megarepo.core.storage.Blob;
-import de.bsnsoft.megarepo.core.storage.BlobProperties;
-import de.bsnsoft.megarepo.core.storage.BlobRef;
-import de.bsnsoft.megarepo.core.storage.BlobStore;
 import de.bsnsoft.megarepo.database.entity.AssetEntity;
-import de.bsnsoft.megarepo.database.entity.ComponentEntity;
 import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
-import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
 import de.bsnsoft.megarepo.format.maven.checksum.ChecksumFileHandler;
 import de.bsnsoft.megarepo.format.maven.metadata.MavenMetadataGenerator;
 import de.bsnsoft.megarepo.format.maven.metadata.MavenMetadataMerger;
 import de.bsnsoft.megarepo.format.maven.policy.LayoutValidator;
 import de.bsnsoft.megarepo.format.maven.policy.VersionPolicyEnforcer;
-import de.bsnsoft.megarepo.repository.firewall.FirewallUploadGate;
+import de.bsnsoft.megarepo.repository.assets.AssetStore;
+import de.bsnsoft.megarepo.repository.assets.AssetUpload;
 import de.bsnsoft.megarepo.repository.proxy.ProxyCacheChecker;
 import de.bsnsoft.megarepo.repository.proxy.ProxyFetchService;
-import de.bsnsoft.megarepo.storage.BlobStoreManager;
 import jakarta.servlet.ReadListener;
 import jakarta.servlet.ServletInputStream;
 import jakarta.servlet.http.HttpServletRequest;
@@ -48,16 +43,16 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -67,13 +62,7 @@ class MavenRequestHandlerTest {
     private AssetJpaRepository assetRepository;
 
     @Mock
-    private ComponentJpaRepository componentRepository;
-
-    @Mock
-    private BlobStoreManager blobStoreManager;
-
-    @Mock
-    private BlobStore blobStore;
+    private AssetStore assetStore;
 
     @Mock
     private ChecksumFileHandler checksumFileHandler;
@@ -100,7 +89,7 @@ class MavenRequestHandlerTest {
             RepositoryType.HOSTED,
             true,
             BLOB_STORE_NAME,
-            Map.of("versionPolicy", "SNAPSHOT"));
+            Map.of("maven", Map.of("versionPolicy", "SNAPSHOT")));
 
     @BeforeEach
     void setUp() {
@@ -108,8 +97,8 @@ class MavenRequestHandlerTest {
         VersionPolicyEnforcer policyEnforcer = new VersionPolicyEnforcer();
         LayoutValidator layoutValidator = new LayoutValidator();
         handler = new MavenRequestHandler(
-                assetRepository, componentRepository, blobStoreManager, extractor, checksumFileHandler,
-                policyEnforcer, layoutValidator, metadataMerger, metadataGenerator, org.mockito.Mockito.mock(FirewallUploadGate.class));
+                assetRepository, assetStore, extractor, checksumFileHandler,
+                policyEnforcer, layoutValidator, metadataMerger, metadataGenerator);
     }
 
     // --- GET tests ---
@@ -126,25 +115,13 @@ class MavenRequestHandlerTest {
     }
 
     @Test
-    void handleHostedGet_assetFound_returnsContent() {
-        String path = "com/example/app/1.0/app-1.0.jar";
-        AssetEntity asset = createAssetEntity(path, "default@blob-123", "application/java-archive");
-        BlobRef blobRef = new BlobRef("default", "blob-123");
-        BlobProperties props = new BlobProperties(
-                1024L, "application/java-archive", Map.of("sha1", "abc123"), Instant.now(), Map.of());
-        Blob blob = new Blob(blobRef, new ByteArrayInputStream(new byte[1024]), props);
+    void handleHostedGet_assetFound_isServedFromTheStore() {
+        AssetEntity asset = new AssetEntity();
+        when(checksumFileHandler.isChecksumPath(JAR)).thenReturn(false);
+        when(assetRepository.findByRepositoryIdAndPath(REPO_ID, JAR)).thenReturn(Optional.of(asset));
+        when(assetStore.serve(asset)).thenReturn(CONTENT);
 
-        when(checksumFileHandler.isChecksumPath(path)).thenReturn(false);
-        when(assetRepository.findByRepositoryIdAndPath(REPO_ID, path)).thenReturn(Optional.of(asset));
-        when(blobStoreManager.get(BLOB_STORE_NAME)).thenReturn(blobStore);
-        when(blobStore.get(any(BlobRef.class))).thenReturn(Optional.of(blob));
-
-        var response = handler.handleHostedGet(HOSTED_REPO, path, request);
-
-        assertInstanceOf(ContentResponse.class, response);
-        ContentResponse content = (ContentResponse) response;
-        assertEquals("application/java-archive", content.contentType());
-        assertEquals(1024L, content.contentLength());
+        assertSame(CONTENT, handler.handleHostedGet(HOSTED_REPO, JAR, request));
     }
 
     @Test
@@ -162,58 +139,16 @@ class MavenRequestHandlerTest {
         verify(assetRepository, never()).findByRepositoryIdAndPath(any(), any());
     }
 
-    @Test
-    void handleHostedGet_pomFile_returnsXmlContentType() {
-        String path = "com/example/app/1.0/app-1.0.pom";
-        AssetEntity asset = createAssetEntity(path, "default@blob-pom", "application/xml");
-        BlobRef blobRef = new BlobRef("default", "blob-pom");
-        BlobProperties props =
-                new BlobProperties(256L, "application/xml", Map.of("sha1", "pom-sha1"), Instant.now(), Map.of());
-        Blob blob = new Blob(blobRef, new ByteArrayInputStream(new byte[256]), props);
-
-        when(checksumFileHandler.isChecksumPath(path)).thenReturn(false);
-        when(assetRepository.findByRepositoryIdAndPath(REPO_ID, path)).thenReturn(Optional.of(asset));
-        when(blobStoreManager.get(BLOB_STORE_NAME)).thenReturn(blobStore);
-        when(blobStore.get(any(BlobRef.class))).thenReturn(Optional.of(blob));
-
-        var response = handler.handleHostedGet(HOSTED_REPO, path, request);
-
-        assertInstanceOf(ContentResponse.class, response);
-        ContentResponse content = (ContentResponse) response;
-        assertEquals("application/xml", content.contentType());
-    }
-
     // --- PUT tests ---
 
     @Test
-    void handleHostedPut_storesJarArtifact() throws IOException {
-        String path = "com/example/app/1.0/app-1.0.jar";
-        byte[] data = "fake-jar-content".getBytes();
+    void handleHostedPut_storesTheFileOfAVersion() throws IOException {
+        AssetUpload upload = put(HOSTED_REPO, JAR);
 
-        setupPutMocks(path, data);
-
-        var response = handler.handleHostedPut(HOSTED_REPO, path, request);
-
-        assertInstanceOf(CreatedResponse.class, response);
-        assertEquals(path, ((CreatedResponse) response).path());
-
-        ArgumentCaptor<AssetEntity> assetCaptor = ArgumentCaptor.forClass(AssetEntity.class);
-        verify(assetRepository).save(assetCaptor.capture());
-        AssetEntity savedAsset = assetCaptor.getValue();
-        assertEquals("maven2", savedAsset.getFormat());
-        assertEquals(path, savedAsset.getPath());
-    }
-
-    @Test
-    void handleHostedPut_storesPomFile() throws IOException {
-        String path = "com/example/app/1.0/app-1.0.pom";
-        byte[] data = "<project></project>".getBytes();
-
-        setupPutMocks(path, data);
-
-        var response = handler.handleHostedPut(HOSTED_REPO, path, request);
-
-        assertInstanceOf(CreatedResponse.class, response);
+        assertEquals(JAR, upload.path());
+        assertEquals("com.example", upload.component().namespace());
+        assertEquals("app", upload.component().name());
+        assertEquals("1.0", upload.component().version());
     }
 
     @Test
@@ -227,105 +162,52 @@ class MavenRequestHandlerTest {
         // Checksum uploads are accepted silently (Maven clients upload them)
         // but should NOT be stored as blobs.
         assertInstanceOf(CreatedResponse.class, response);
-        verify(blobStoreManager, never()).get(any());
+        verifyNoInteractions(assetStore);
+    }
+
+    /** Maven clients deploy it, and it lists all versions. */
+    @Test
+    void handleHostedPut_metadataBelongsToNoVersion() throws IOException {
+        AssetUpload upload = put(HOSTED_REPO, "com/example/app/maven-metadata.xml");
+
+        assertEquals("com/example/app/maven-metadata.xml", upload.path());
+        assertNull(upload.component());
     }
 
     @Test
-    void handleHostedPut_createsComponent() throws IOException {
-        String path = "com/example/app/1.0/app-1.0.jar";
-        byte[] data = "jar-bytes".getBytes();
+    void handleHostedPut_wrongVersionPolicy_isRefused() throws IOException {
+        when(request.getInputStream()).thenReturn(createServletInputStream(new byte[1]));
 
-        setupPutMocks(path, data);
+        var response = handler.handleHostedPut(SNAPSHOT_REPO, JAR, request);
 
-        handler.handleHostedPut(HOSTED_REPO, path, request);
-
-        ArgumentCaptor<ComponentEntity> componentCaptor = ArgumentCaptor.forClass(ComponentEntity.class);
-        verify(componentRepository).save(componentCaptor.capture());
-        ComponentEntity savedComponent = componentCaptor.getValue();
-        assertEquals("com.example", savedComponent.getNamespace());
-        assertEquals("app", savedComponent.getName());
-        assertEquals("1.0", savedComponent.getVersion());
-        assertEquals("maven2", savedComponent.getFormat());
+        assertEquals(400, assertInstanceOf(ErrorResponse.class, response).statusCode());
+        verifyNoInteractions(assetStore);
     }
 
-    @Test
-    void handleHostedPut_existingComponent_doesNotDuplicate() throws IOException {
-        String path = "com/example/app/1.0/app-1.0-sources.jar";
-        byte[] data = "sources-jar".getBytes();
+    private AssetUpload put(RepositoryConfig repo, String path) throws IOException {
+        when(request.getInputStream()).thenReturn(createServletInputStream(new byte[1]));
+        var created = new CreatedResponse(path, Map.of());
+        ArgumentCaptor<AssetUpload> upload = ArgumentCaptor.forClass(AssetUpload.class);
+        when(assetStore.store(upload.capture())).thenReturn(created);
 
-        ComponentEntity existingComponent = new ComponentEntity();
-        existingComponent.setId(UUID.randomUUID());
-        existingComponent.setRepositoryId(REPO_ID);
-        existingComponent.setNamespace("com.example");
-        existingComponent.setName("app");
-        existingComponent.setVersion("1.0");
-
-        when(componentRepository.findByRepositoryIdAndNamespaceAndNameAndVersion(
-                        eq(REPO_ID), eq("com.example"), eq("app"), eq("1.0")))
-                .thenReturn(Optional.of(existingComponent));
-
-        setupPutMocksWithExistingComponent(path, data, existingComponent);
-
-        handler.handleHostedPut(HOSTED_REPO, path, request);
-
-        // Should reuse the existing component, not create a new one
-        verify(componentRepository, never()).save(any(ComponentEntity.class));
-    }
-
-    @Test
-    void handleHostedPut_metadataUpload_accepted() throws IOException {
-        String path = "com/example/app/maven-metadata.xml";
-        byte[] data = "<metadata></metadata>".getBytes();
-        ServletInputStream servletInputStream = createServletInputStream(data);
-
-        when(request.getInputStream()).thenReturn(servletInputStream);
-        when(request.getContentType()).thenReturn("application/xml");
-        when(request.getContentLengthLong()).thenReturn((long) data.length);
-        when(request.getRemoteAddr()).thenReturn("127.0.0.1");
-        when(checksumFileHandler.isChecksumPath(path)).thenReturn(false);
-
-        BlobRef blobRef = new BlobRef(BLOB_STORE_NAME, "metadata-blob-id");
-        BlobProperties props = new BlobProperties(
-                data.length, "application/xml", Map.of("sha1", "metasha1"), Instant.now(), Map.of());
-        Blob blob = new Blob(blobRef, new ByteArrayInputStream(data), props);
-
-        when(blobStoreManager.get(BLOB_STORE_NAME)).thenReturn(blobStore);
-        when(blobStore.store(any(InputStream.class), anyLong(), any())).thenReturn(blobRef);
-        when(blobStore.get(blobRef)).thenReturn(Optional.of(blob));
-        when(assetRepository.findByRepositoryIdAndPath(REPO_ID, path)).thenReturn(Optional.empty());
-        when(assetRepository.save(any(AssetEntity.class))).thenAnswer(inv -> inv.getArgument(0));
-
-        var response = handler.handleHostedPut(HOSTED_REPO, path, request);
-
-        // Metadata uploads should be accepted (Maven clients deploy metadata)
-        assertInstanceOf(CreatedResponse.class, response);
+        assertSame(created, handler.handleHostedPut(repo, path, request));
+        return upload.getValue();
     }
 
     // --- DELETE tests ---
 
     @Test
     void handleHostedDelete_assetNotFound_returnsNotFound() {
-        when(assetRepository.findByRepositoryIdAndPath(REPO_ID, "com/example/app/1.0/app-1.0.jar"))
-                .thenReturn(Optional.empty());
-
         var response = handler.handleHostedDelete(HOSTED_REPO, "com/example/app/1.0/app-1.0.jar", request);
 
         assertInstanceOf(NotFoundResponse.class, response);
     }
 
     @Test
-    void handleHostedDelete_assetFound_deletesAssetAndBlob() {
-        String path = "com/example/app/1.0/app-1.0.jar";
-        AssetEntity asset = createAssetEntity(path, "default@blob-del", "application/java-archive");
+    void handleHostedDelete_assetFound_returnsContent() {
+        when(assetStore.delete(REPO_ID, JAR)).thenReturn(true);
 
-        when(assetRepository.findByRepositoryIdAndPath(REPO_ID, path)).thenReturn(Optional.of(asset));
-        when(blobStoreManager.get(BLOB_STORE_NAME)).thenReturn(blobStore);
-        when(blobStore.delete(any(BlobRef.class))).thenReturn(true);
-
-        var response = handler.handleHostedDelete(HOSTED_REPO, path, request);
-
-        verify(assetRepository).delete(asset);
-        verify(blobStore).delete(any(BlobRef.class));
+        assertInstanceOf(ContentResponse.class, handler.handleHostedDelete(HOSTED_REPO, JAR, request));
     }
 
     // --- Metadata path detection ---
@@ -380,6 +262,8 @@ class MavenRequestHandlerTest {
     }
 
     private static final String JAR = "com/example/app/1.0/app-1.0.jar";
+    private static final ContentResponse CONTENT = new ContentResponse(
+            InputStream.nullInputStream(), "application/java-archive", 1024, Map.of(), Map.of());
     private static final RepositoryConfig PROXY_REPO = new RepositoryConfig(
             REPO_ID, "maven-central-proxy", "maven2", RepositoryType.PROXY, true, BLOB_STORE_NAME,
             Map.of("proxy", Map.of("remoteUrl", "https://repo1.maven.org/maven2/", "contentMaxAge", 60)));
@@ -387,7 +271,7 @@ class MavenRequestHandlerTest {
     /** The row says "cached", the blob is gone. That is no reason to tell the client the artifact does not exist. */
     @Test
     void handleProxyGet_cachedBlobMissing_fetchesAgain() {
-        givenCachedJar(Instant.now(), Optional.empty());
+        givenCachedJar(Instant.now(), new NotFoundResponse("Blob not found"));
         var fresh = new ContentResponse(new ByteArrayInputStream(new byte[1]), "application/java-archive", 1,
                 Map.of(), Map.of());
         givenUpstreamAnswers(fresh);
@@ -397,7 +281,7 @@ class MavenRequestHandlerTest {
 
     @Test
     void handleProxyGet_upstreamUnavailable_servesExpiredCopy() {
-        givenCachedJar(Instant.now().minus(2, ChronoUnit.HOURS), Optional.of(blob()));
+        givenCachedJar(Instant.now().minus(2, ChronoUnit.HOURS), CONTENT);
         givenUpstreamAnswers(new FormatResponse.ErrorResponseWithHeaders(
                 503, "still being fetched", Map.of("Retry-After", "30"), null));
 
@@ -406,7 +290,7 @@ class MavenRequestHandlerTest {
 
     @Test
     void handleProxyGet_upstreamUnavailable_andExpiredCopyMissing_reportsTheUpstreamError() {
-        givenCachedJar(Instant.now().minus(2, ChronoUnit.HOURS), Optional.empty());
+        givenCachedJar(Instant.now().minus(2, ChronoUnit.HOURS), new NotFoundResponse("Blob not found"));
         var upstreamError = new ErrorResponse(502, "upstream timeout");
         givenUpstreamAnswers(upstreamError);
 
@@ -425,19 +309,15 @@ class MavenRequestHandlerTest {
         verify(member).close();
     }
 
-    private void givenCachedJar(Instant lastModified, Optional<Blob> blob) {
-        AssetEntity asset = createAssetEntity(JAR, "default@cached", "application/java-archive");
+    private void givenCachedJar(Instant lastModified, FormatResponse served) {
+        AssetEntity asset = new AssetEntity();
+        asset.setPath(JAR);
+        asset.setBlobRef("default@cached");
         asset.setLastModified(lastModified);
         when(checksumFileHandler.isChecksumPath(JAR)).thenReturn(false);
         when(assetRepository.findByRepositoryIdAndPath(REPO_ID, JAR)).thenReturn(Optional.of(asset));
-        when(blobStoreManager.get(BLOB_STORE_NAME)).thenReturn(blobStore);
-        when(blobStore.get(new BlobRef("default", "cached"))).thenReturn(blob);
+        when(assetStore.serve(asset)).thenReturn(served);
         ReflectionTestUtils.setField(handler, "proxyCacheChecker", new ProxyCacheChecker());
-    }
-
-    private static Blob blob() {
-        return new Blob(new BlobRef("default", "cached"), new ByteArrayInputStream(new byte[1024]),
-                new BlobProperties(1024L, "application/java-archive", Map.of(), Instant.now(), Map.of()));
     }
 
     private void givenUpstreamAnswers(FormatResponse response) {
@@ -458,126 +338,6 @@ class MavenRequestHandlerTest {
         var response = handler.handleGroupGet(groupRepo, "com/example/app/1.0/app-1.0.jar", request);
 
         assertInstanceOf(NotFoundResponse.class, response);
-    }
-
-    // --- Content-type detection ---
-
-    @Test
-    void handleHostedGet_jarFile_hasCorrectContentType() {
-        String path = "com/example/app/1.0/app-1.0.jar";
-        AssetEntity asset = createAssetEntity(path, "default@blob-jar", "application/java-archive");
-        BlobRef blobRef = new BlobRef("default", "blob-jar");
-        BlobProperties props =
-                new BlobProperties(512L, "application/java-archive", Map.of(), Instant.now(), Map.of());
-        Blob blob = new Blob(blobRef, new ByteArrayInputStream(new byte[512]), props);
-
-        when(checksumFileHandler.isChecksumPath(path)).thenReturn(false);
-        when(assetRepository.findByRepositoryIdAndPath(REPO_ID, path)).thenReturn(Optional.of(asset));
-        when(blobStoreManager.get(BLOB_STORE_NAME)).thenReturn(blobStore);
-        when(blobStore.get(any(BlobRef.class))).thenReturn(Optional.of(blob));
-
-        var response = handler.handleHostedGet(HOSTED_REPO, path, request);
-
-        assertInstanceOf(ContentResponse.class, response);
-        assertEquals("application/java-archive", ((ContentResponse) response).contentType());
-    }
-
-    // --- Checksum in response ---
-
-    @Test
-    void handleHostedGet_responseIncludesChecksums() {
-        String path = "com/example/app/1.0/app-1.0.jar";
-        AssetEntity asset = createAssetEntity(path, "default@blob-cs", "application/java-archive");
-        asset.setChecksumSha1("sha1value");
-        asset.setChecksumMd5("md5value");
-        asset.setChecksumSha256("sha256value");
-
-        BlobRef blobRef = new BlobRef("default", "blob-cs");
-        BlobProperties props = new BlobProperties(100L, "application/java-archive", Map.of(), Instant.now(), Map.of());
-        Blob blob = new Blob(blobRef, new ByteArrayInputStream(new byte[100]), props);
-
-        when(checksumFileHandler.isChecksumPath(path)).thenReturn(false);
-        when(assetRepository.findByRepositoryIdAndPath(REPO_ID, path)).thenReturn(Optional.of(asset));
-        when(blobStoreManager.get(BLOB_STORE_NAME)).thenReturn(blobStore);
-        when(blobStore.get(any(BlobRef.class))).thenReturn(Optional.of(blob));
-
-        var response = handler.handleHostedGet(HOSTED_REPO, path, request);
-
-        assertInstanceOf(ContentResponse.class, response);
-        ContentResponse content = (ContentResponse) response;
-        assertTrue(content.checksums().containsKey("sha1"));
-        assertTrue(content.checksums().containsKey("md5"));
-    }
-
-    // --- Helper methods ---
-
-    private void setupPutMocks(String path, byte[] data) throws IOException {
-        ServletInputStream servletInputStream = createServletInputStream(data);
-
-        when(request.getInputStream()).thenReturn(servletInputStream);
-        when(request.getContentType()).thenReturn("application/java-archive");
-        when(request.getContentLengthLong()).thenReturn((long) data.length);
-        when(request.getRemoteAddr()).thenReturn("127.0.0.1");
-        when(checksumFileHandler.isChecksumPath(path)).thenReturn(false);
-
-        BlobRef blobRef = new BlobRef(BLOB_STORE_NAME, "new-blob-id");
-        BlobProperties props = new BlobProperties(
-                data.length, "application/java-archive", Map.of("sha1", "abc123"), Instant.now(), Map.of());
-        Blob blob = new Blob(blobRef, new ByteArrayInputStream(data), props);
-
-        when(blobStoreManager.get(BLOB_STORE_NAME)).thenReturn(blobStore);
-        when(blobStore.store(any(InputStream.class), anyLong(), any())).thenReturn(blobRef);
-        when(blobStore.get(blobRef)).thenReturn(Optional.of(blob));
-
-        ComponentEntity component = new ComponentEntity();
-        component.setId(UUID.randomUUID());
-        when(componentRepository.findByRepositoryIdAndNamespaceAndNameAndVersion(
-                        eq(REPO_ID), any(), any(), any()))
-                .thenReturn(Optional.empty());
-        when(componentRepository.save(any(ComponentEntity.class))).thenReturn(component);
-
-        when(assetRepository.findByRepositoryIdAndPath(REPO_ID, path)).thenReturn(Optional.empty());
-        when(assetRepository.save(any(AssetEntity.class))).thenAnswer(inv -> inv.getArgument(0));
-    }
-
-    private void setupPutMocksWithExistingComponent(String path, byte[] data, ComponentEntity existingComponent)
-            throws IOException {
-        ServletInputStream servletInputStream = createServletInputStream(data);
-
-        when(request.getInputStream()).thenReturn(servletInputStream);
-        when(request.getContentType()).thenReturn("application/java-archive");
-        when(request.getContentLengthLong()).thenReturn((long) data.length);
-        when(request.getRemoteAddr()).thenReturn("127.0.0.1");
-        when(checksumFileHandler.isChecksumPath(path)).thenReturn(false);
-
-        BlobRef blobRef = new BlobRef(BLOB_STORE_NAME, "new-blob-id");
-        BlobProperties props = new BlobProperties(
-                data.length, "application/java-archive", Map.of("sha1", "abc123"), Instant.now(), Map.of());
-        Blob blob = new Blob(blobRef, new ByteArrayInputStream(data), props);
-
-        when(blobStoreManager.get(BLOB_STORE_NAME)).thenReturn(blobStore);
-        when(blobStore.store(any(InputStream.class), anyLong(), any())).thenReturn(blobRef);
-        when(blobStore.get(blobRef)).thenReturn(Optional.of(blob));
-
-        when(assetRepository.findByRepositoryIdAndPath(REPO_ID, path)).thenReturn(Optional.empty());
-        when(assetRepository.save(any(AssetEntity.class))).thenAnswer(inv -> inv.getArgument(0));
-    }
-
-    private AssetEntity createAssetEntity(String path, String blobRefStr, String contentType) {
-        AssetEntity asset = new AssetEntity();
-        asset.setId(UUID.randomUUID());
-        asset.setRepositoryId(REPO_ID);
-        asset.setPath(path);
-        asset.setFormat("maven2");
-        asset.setBlobRef(blobRefStr);
-        asset.setContentType(contentType);
-        asset.setSize(1024L);
-        asset.setChecksumMd5("md5hash");
-        asset.setChecksumSha1("sha1hash");
-        asset.setLastModified(Instant.now());
-        asset.setCreatedAt(Instant.now());
-        asset.setUpdatedAt(Instant.now());
-        return asset;
     }
 
     private ServletInputStream createServletInputStream(byte[] data) {

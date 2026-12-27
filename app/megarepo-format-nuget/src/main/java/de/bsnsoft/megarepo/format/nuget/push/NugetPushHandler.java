@@ -8,28 +8,27 @@ import de.bsnsoft.megarepo.core.format.FormatResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.CreatedResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.ErrorResponse;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
-import de.bsnsoft.megarepo.core.storage.Blob;
-import de.bsnsoft.megarepo.core.storage.BlobRef;
-import de.bsnsoft.megarepo.core.storage.BlobStore;
-import de.bsnsoft.megarepo.database.entity.AssetEntity;
+import de.bsnsoft.megarepo.core.storage.BlobContent;
 import de.bsnsoft.megarepo.database.entity.ComponentEntity;
-import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
 import de.bsnsoft.megarepo.format.nuget.meta.NupkgReader;
 import de.bsnsoft.megarepo.format.nuget.meta.NuspecMetadata;
 import de.bsnsoft.megarepo.format.nuget.naming.NugetNames;
-import de.bsnsoft.megarepo.repository.firewall.FirewallUploadGate;
-import de.bsnsoft.megarepo.repository.hosted.WritePolicyGuard;
-import de.bsnsoft.megarepo.storage.BlobStoreManager;
+import de.bsnsoft.megarepo.repository.assets.AssetStore;
+import de.bsnsoft.megarepo.repository.assets.AssetUpload;
+import de.bsnsoft.megarepo.repository.assets.StagedBlob;
+import de.bsnsoft.megarepo.repository.assets.WritePolicyGuard;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.Part;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
-import java.io.ByteArrayInputStream;
+import java.io.EOFException;
 import java.io.IOException;
-import java.time.Instant;
+import java.io.InputStream;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 
@@ -49,59 +48,63 @@ import java.util.Optional;
 public class NugetPushHandler {
 
     private static final Logger log = LoggerFactory.getLogger(NugetPushHandler.class);
-    private static final String FORMAT = "nuget";
 
-    private final BlobStoreManager blobStoreManager;
-    private final ComponentJpaRepository componentRepository;
-    private final AssetJpaRepository assetRepository;
+    private final AssetStore assetStore;
+    private final ComponentJpaRepository components;
     private final NupkgReader nupkgReader;
     private final MultipartNupkgExtractor multipartExtractor;
-    private final FirewallUploadGate firewall;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     public NugetPushHandler(
-            BlobStoreManager blobStoreManager,
-            ComponentJpaRepository componentRepository,
-            AssetJpaRepository assetRepository,
+            AssetStore assetStore,
+            ComponentJpaRepository components,
             NupkgReader nupkgReader,
-            MultipartNupkgExtractor multipartExtractor,
-            FirewallUploadGate firewall) {
-        this.blobStoreManager = blobStoreManager;
-        this.componentRepository = componentRepository;
-        this.assetRepository = assetRepository;
+            MultipartNupkgExtractor multipartExtractor) {
+        this.assetStore = assetStore;
+        this.components = components;
         this.nupkgReader = nupkgReader;
         this.multipartExtractor = multipartExtractor;
-        this.firewall = firewall;
     }
 
     public FormatResponse handlePush(RepositoryConfig repo, HttpServletRequest request) {
-        byte[] nupkg = readPackageBytes(request);
-        if (nupkg == null || nupkg.length == 0) {
-            return new ErrorResponse(400, "Push request contains no package file");
+        try (InputStream nupkg = openPackage(request).orElse(null)) {
+            if (nupkg == null) {
+                return new ErrorResponse(400, "Push request contains no package file");
+            }
+            return storePackage(repo, BlobContent.of(nupkg), request.getRemoteUser(), request.getRemoteAddr());
+        } catch (IOException e) {
+            return unreadable(e);
+        } catch (RuntimeException e) {
+            // The blob stores wrap what goes wrong while they copy
+            if (e.getCause() instanceof EOFException truncated) {
+                return unreadable(truncated);
+            }
+            throw e;
         }
+    }
 
-        return storePackage(repo, nupkg, request.getRemoteUser(), request.getRemoteAddr());
+    private static FormatResponse unreadable(IOException cause) {
+        log.warn("Failed to read NuGet push payload: {}", cause.getMessage());
+        return new ErrorResponse(400, "Push request contains no package file");
     }
 
     /**
-     * Reads the package from the request. Multipart bodies may already have
+     * Opens the package in the request. Multipart bodies may already have
      * been parsed by the container/framework (which consumes the raw input
      * stream), so the servlet Parts API is consulted first; if it is
      * unavailable for the method/container combination, the raw body is
      * parsed manually. Non-multipart bodies are taken verbatim.
      */
-    private byte[] readPackageBytes(HttpServletRequest request) {
+    private Optional<InputStream> openPackage(HttpServletRequest request) throws IOException {
         String contentType = request.getContentType();
         boolean multipart = contentType != null
-                && contentType.toLowerCase(java.util.Locale.ROOT).startsWith("multipart/");
+                && contentType.toLowerCase(Locale.ROOT).startsWith("multipart/");
 
         if (multipart) {
             try {
-                for (jakarta.servlet.http.Part part : request.getParts()) {
+                for (Part part : request.getParts()) {
                     if (part.getSize() > 0) {
-                        try (java.io.InputStream in = part.getInputStream()) {
-                            return in.readAllBytes();
-                        }
+                        return Optional.of(part.getInputStream());
                     }
                 }
             } catch (Exception e) {
@@ -109,14 +112,7 @@ public class NugetPushHandler {
                         e.getMessage());
             }
         }
-
-        try {
-            byte[] body = request.getInputStream().readAllBytes();
-            return multipartExtractor.extract(contentType, body).orElse(null);
-        } catch (IOException e) {
-            log.warn("Failed to read NuGet push payload: {}", e.getMessage());
-            return null;
-        }
+        return multipartExtractor.extract(contentType, request.getInputStream());
     }
 
     /**
@@ -128,47 +124,71 @@ public class NugetPushHandler {
      * <p>A version that exists is never replaced, whatever the write policy: NuGet clients
      * expect the conflict ({@code dotnet nuget push --skip-duplicate}).
      */
-    public FormatResponse storePackage(RepositoryConfig repo, byte[] nupkgData, String username, String clientIp) {
+    public FormatResponse storePackage(
+            RepositoryConfig repo, BlobContent nupkg, String username, String clientIp) {
         Optional<FormatResponse> refusal = WritePolicyGuard.refuseWrite(repo);
         if (refusal.isPresent()) {
             return refusal.get();
         }
 
-        NupkgReader.NupkgContent content;
-        try {
-            content = nupkgReader.read(nupkgData);
-        } catch (IOException e) {
-            return new ErrorResponse(400, "Invalid NuGet package: " + e.getMessage());
+        // Which package it is says the manifest inside, so the content comes first
+        try (StagedBlob content = assetStore.receive(repo, "application/zip", nupkg)) {
+            NupkgReader.NupkgContent manifest;
+            try (InputStream stored = content.open()) {
+                manifest = nupkgReader.read(stored);
+            } catch (IOException e) {
+                return new ErrorResponse(400, "Invalid NuGet package: " + e.getMessage());
+            }
+            return storePackage(repo, content, manifest, username, clientIp);
         }
+    }
 
-        NuspecMetadata metadata = content.metadata();
+    private FormatResponse storePackage(
+            RepositoryConfig repo,
+            StagedBlob content,
+            NupkgReader.NupkgContent manifest,
+            String username,
+            String clientIp) {
+        NuspecMetadata metadata = manifest.metadata();
         String idLower = NugetNames.lowerId(metadata.id());
-        String version = NugetNames.normalizeVersion(metadata.version());
-        String versionLower = version.toLowerCase(java.util.Locale.ROOT);
+        String versionLower = NugetNames.lowerVersion(metadata.version());
+        String version = nameOfVersion(repo, idLower, metadata.version());
 
         String basePath = "v3-flatcontainer/" + idLower + "/" + versionLower + "/";
         String nupkgPath = basePath + idLower + "." + versionLower + ".nupkg";
         String nuspecPath = basePath + idLower + ".nuspec";
 
-        // NuGet semantics: re-pushing an existing version is a conflict
-        Optional<AssetEntity> existing = assetRepository.findByRepositoryIdAndPath(repo.id(), nupkgPath);
-        if (existing.isPresent() && existing.get().getBlobRef() != null) {
-            return new ErrorResponse(409,
-                    "Package %s %s already exists in repository %s".formatted(metadata.id(), version, repo.displayName()));
+        FormatResponse result = assetStore.store(new AssetUpload(repo, username, clientIp)
+                .component(new ComponentCoordinates(null, idLower, version, Map.of()))
+                .attributes(attributes -> withMetadata(attributes, metadata))
+                .file(nupkgPath, content)
+                .file(nuspecPath, "application/xml", BlobContent.of(manifest.nuspecBytes()))
+                // NuGet semantics: re-pushing an existing version is a conflict
+                .replace((repository, path) -> path.equals(nupkgPath)
+                        ? Optional.of(new ErrorResponse(409, "Package %s %s already exists in repository %s"
+                                .formatted(metadata.id(), version, repo.displayName())))
+                        : Optional.empty()));
+        if (result instanceof CreatedResponse) {
+            log.info("Pushed NuGet package {} {} to repository {}", metadata.id(), version, repo.name());
         }
-        firewall.check(repo, nupkgPath,
-                new ComponentCoordinates(null, idLower, version, Map.of()), () -> null);
+        return result;
+    }
 
-        BlobStore blobStore = blobStoreManager.get(repo.blobStoreName());
+    /**
+     * What the component of this version is called: as the author has written it, normalized. If
+     * there is a component that only differs in case, it is the same version, and keeps its name.
+     */
+    private String nameOfVersion(RepositoryConfig repo, String idLower, String declared) {
+        String version = NugetNames.normalizeVersion(declared);
+        return components.findByRepositoryIdAndNamespaceAndName(repo.id(), null, idLower).stream()
+                .map(ComponentEntity::getVersion)
+                .filter(version::equalsIgnoreCase)
+                .findFirst()
+                .orElse(version);
+    }
 
-        BlobRef nupkgRef = blobStore.store(
-                new ByteArrayInputStream(nupkgData), nupkgData.length, Map.of("Content-Type", "application/zip"));
-        byte[] nuspecBytes = content.nuspecBytes();
-        BlobRef nuspecRef = blobStore.store(
-                new ByteArrayInputStream(nuspecBytes), nuspecBytes.length, Map.of("Content-Type", "application/xml"));
-
-        ComponentEntity component = findOrCreateComponent(repo, idLower, version);
-        Map<String, Object> attributes = new HashMap<>(component.getAttributes());
+    private Map<String, Object> withMetadata(Map<String, Object> existing, NuspecMetadata metadata) {
+        Map<String, Object> attributes = new HashMap<>(existing);
         attributes.put("originalId", metadata.id());
         attributes.put("originalVersion", metadata.version());
         if (metadata.description() != null) {
@@ -178,23 +198,7 @@ public class NugetPushHandler {
             attributes.put("authors", metadata.authors());
         }
         attributes.put("dependencies", dependenciesJson(metadata));
-        component.setAttributes(attributes);
-        component.setUpdatedAt(Instant.now());
-        componentRepository.save(component);
-
-        FormatResponse nupkgResult = saveAsset(
-                repo, component, nupkgPath, nupkgRef, "application/zip", blobStore, username, clientIp);
-        if (nupkgResult instanceof ErrorResponse) {
-            return nupkgResult;
-        }
-        FormatResponse nuspecResult = saveAsset(
-                repo, component, nuspecPath, nuspecRef, "application/xml", blobStore, username, clientIp);
-        if (nuspecResult instanceof ErrorResponse) {
-            return nuspecResult;
-        }
-
-        log.info("Pushed NuGet package {} {} to repository {}", metadata.id(), version, repo.name());
-        return new CreatedResponse(nupkgPath, Map.of());
+        return attributes;
     }
 
     private String dependenciesJson(NuspecMetadata metadata) {
@@ -207,60 +211,5 @@ public class NugetPushHandler {
             list.add(node);
         }
         return list.toString();
-    }
-
-    private FormatResponse saveAsset(
-            RepositoryConfig repo,
-            ComponentEntity component,
-            String path,
-            BlobRef blobRef,
-            String contentType,
-            BlobStore blobStore,
-            String username,
-            String clientIp) {
-        Optional<Blob> storedBlob = blobStore.get(blobRef);
-        if (storedBlob.isEmpty()) {
-            return new ErrorResponse(500, "Failed to store blob for: " + path);
-        }
-
-        Instant now = Instant.now();
-        try (Blob blob = storedBlob.get()) {
-            AssetEntity asset = assetRepository
-                    .findByRepositoryIdAndPath(repo.id(), path)
-                    .orElseGet(() -> {
-                        var newAsset = new AssetEntity();
-                        newAsset.setRepositoryId(repo.id());
-                        newAsset.setPath(path);
-                        newAsset.setFormat(FORMAT);
-                        newAsset.setCreatedAt(now);
-                        return newAsset;
-                    });
-
-            asset.setComponentId(component.getId());
-            asset.setBlobRef(blobRef.toExternalForm());
-            asset.setContentType(contentType);
-            asset.setSize(blob.properties().size());
-            asset.setLastModified(now);
-            asset.setUpdatedAt(now);
-            asset.setCreatedBy(username);
-            asset.setCreatedByIp(clientIp);
-
-            Map<String, String> checksums = blob.properties().checksums();
-            if (checksums != null) {
-                asset.setChecksumMd5(checksums.get("md5"));
-                asset.setChecksumSha1(checksums.get("sha1"));
-                asset.setChecksumSha256(checksums.get("sha256"));
-                asset.setChecksumSha512(checksums.get("sha512"));
-            }
-
-            assetRepository.save(asset);
-            return new CreatedResponse(path, Map.of());
-        } catch (IOException e) {
-            return new ErrorResponse(500, "Failed to process stored blob: " + e.getMessage());
-        }
-    }
-
-    private ComponentEntity findOrCreateComponent(RepositoryConfig repo, String idLower, String version) {
-        return componentRepository.findOrCreate(repo.id(), FORMAT, null, idLower, version);
     }
 }

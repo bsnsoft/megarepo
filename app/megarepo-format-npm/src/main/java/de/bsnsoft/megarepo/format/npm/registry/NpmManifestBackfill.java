@@ -4,7 +4,6 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import de.bsnsoft.megarepo.core.storage.Blob;
-import de.bsnsoft.megarepo.core.storage.BlobRef;
 import de.bsnsoft.megarepo.database.entity.AssetEntity;
 import de.bsnsoft.megarepo.database.entity.ComponentEntity;
 import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
@@ -13,7 +12,7 @@ import de.bsnsoft.megarepo.format.npm.registry.NpmHostedPackages.Version;
 import de.bsnsoft.megarepo.format.npm.upload.NpmTarball;
 import de.bsnsoft.megarepo.format.npm.upload.NpmTarballReader;
 import de.bsnsoft.megarepo.format.npm.upload.NpmTarballReader.InvalidTarballException;
-import de.bsnsoft.megarepo.storage.BlobStoreManager;
+import de.bsnsoft.megarepo.repository.assets.AssetStore;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -49,7 +48,7 @@ public class NpmManifestBackfill {
 
     private final ComponentJpaRepository componentRepository;
     private final AssetJpaRepository assetRepository;
-    private final BlobStoreManager blobStoreManager;
+    private final AssetStore assetStore;
     private final NpmTarballReader tarballReader;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
@@ -58,11 +57,11 @@ public class NpmManifestBackfill {
     public NpmManifestBackfill(
             ComponentJpaRepository componentRepository,
             AssetJpaRepository assetRepository,
-            BlobStoreManager blobStoreManager,
+            AssetStore assetStore,
             NpmTarballReader tarballReader) {
         this.componentRepository = componentRepository;
         this.assetRepository = assetRepository;
-        this.blobStoreManager = blobStoreManager;
+        this.assetStore = assetStore;
         this.tarballReader = tarballReader;
     }
 
@@ -171,12 +170,8 @@ public class NpmManifestBackfill {
     }
 
     private Optional<NpmTarball> load(AssetEntity asset) throws IOException {
-        if (asset.getBlobRef() == null) {
-            throw new IOException("the asset has no content");
-        }
-        BlobRef ref = BlobRef.parse(asset.getBlobRef());
-        Blob blob = blobStoreManager.get(ref.blobStoreName()).get(ref)
-                .orElseThrow(() -> new IOException("the blob " + ref + " does not exist"));
+        Blob blob = assetStore.open(asset)
+                .orElseThrow(() -> new IOException("the blob " + asset.getBlobRef() + " does not exist"));
         try (blob) {
             return tarballReader.read(blob.inputStream());
         }

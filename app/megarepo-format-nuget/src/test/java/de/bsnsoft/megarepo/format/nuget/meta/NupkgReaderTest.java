@@ -3,6 +3,7 @@ package de.bsnsoft.megarepo.format.nuget.meta;
 import de.bsnsoft.megarepo.format.nuget.TestNupkgs;
 import org.junit.jupiter.api.Test;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 
@@ -18,7 +19,7 @@ class NupkgReaderTest {
     void read_extractsIdVersionDescriptionAuthors() throws IOException {
         byte[] nupkg = TestNupkgs.nupkg("My.Package", "1.2.3", "A test package");
 
-        NupkgReader.NupkgContent content = reader.read(nupkg);
+        NupkgReader.NupkgContent content = read(nupkg);
 
         assertEquals("My.Package", content.metadata().id());
         assertEquals("1.2.3", content.metadata().version());
@@ -33,7 +34,7 @@ class NupkgReaderTest {
         byte[] nupkg = TestNupkgs.nupkgWithNuspec(
                 "deps.nuspec", TestNupkgs.nuspecWithDependencies("Deps.Package", "2.0.0"));
 
-        NuspecMetadata metadata = reader.read(nupkg).metadata();
+        NuspecMetadata metadata = read(nupkg).metadata();
 
         assertEquals(3, metadata.dependencies().size());
         NuspecMetadata.Dependency first = metadata.dependencies().getFirst();
@@ -57,7 +58,7 @@ class NupkgReaderTest {
                   </metadata>
                 </package>
                 """;
-        NuspecMetadata metadata = reader.read(TestNupkgs.nupkgWithNuspec("flat.nuspec", nuspec)).metadata();
+        NuspecMetadata metadata = read(TestNupkgs.nupkgWithNuspec("flat.nuspec", nuspec)).metadata();
 
         assertEquals(1, metadata.dependencies().size());
         assertEquals("SomeLib", metadata.dependencies().getFirst().id());
@@ -75,7 +76,7 @@ class NupkgReaderTest {
                   </metadata>
                 </package>
                 """;
-        NuspecMetadata metadata = reader.read(TestNupkgs.nupkgWithNuspec("n.nuspec", nuspec)).metadata();
+        NuspecMetadata metadata = read(TestNupkgs.nupkgWithNuspec("n.nuspec", nuspec)).metadata();
         assertEquals("NoNamespace", metadata.id());
         assertEquals("0.1.0", metadata.version());
     }
@@ -84,7 +85,7 @@ class NupkgReaderTest {
     void read_rejectsPackageWithoutNuspec() {
         byte[] zipWithoutNuspec = TestNupkgs.nupkgWithNuspec("README.md", "# not a nuspec");
         // entry is not *.nuspec — root-level nuspec is missing
-        IOException ex = assertThrows(IOException.class, () -> reader.read(zipWithoutNuspec));
+        IOException ex = assertThrows(IOException.class, () -> read(zipWithoutNuspec));
         assertTrue(ex.getMessage().contains("no root-level .nuspec"));
     }
 
@@ -92,13 +93,13 @@ class NupkgReaderTest {
     void read_ignoresNuspecInSubdirectory() {
         byte[] nupkg = TestNupkgs.nupkgWithNuspec(
                 "sub/dir/evil.nuspec", TestNupkgs.simpleNuspec("Evil", "1.0.0", "nested"));
-        assertThrows(IOException.class, () -> reader.read(nupkg));
+        assertThrows(IOException.class, () -> read(nupkg));
     }
 
     @Test
     void read_rejectsNonZipData() {
         byte[] garbage = "this is not a zip file".getBytes(StandardCharsets.UTF_8);
-        assertThrows(IOException.class, () -> reader.read(garbage));
+        assertThrows(IOException.class, () -> read(garbage));
     }
 
     @Test
@@ -108,7 +109,7 @@ class NupkgReaderTest {
                 <package><metadata><id>OnlyId</id></metadata></package>
                 """;
         assertThrows(IOException.class,
-                () -> reader.read(TestNupkgs.nupkgWithNuspec("x.nuspec", nuspec)));
+                () -> read(TestNupkgs.nupkgWithNuspec("x.nuspec", nuspec)));
     }
 
     @Test
@@ -119,6 +120,10 @@ class NupkgReaderTest {
                 <package><metadata><id>Xxe</id><version>1.0.0</version></metadata></package>
                 """;
         assertThrows(IOException.class,
-                () -> reader.read(TestNupkgs.nupkgWithNuspec("xxe.nuspec", nuspec)));
+                () -> read(TestNupkgs.nupkgWithNuspec("xxe.nuspec", nuspec)));
+    }
+
+    private NupkgReader.NupkgContent read(byte[] nupkg) throws IOException {
+        return reader.read(new ByteArrayInputStream(nupkg));
     }
 }

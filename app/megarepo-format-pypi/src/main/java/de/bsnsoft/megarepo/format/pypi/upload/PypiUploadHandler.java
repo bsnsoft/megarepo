@@ -2,20 +2,12 @@ package de.bsnsoft.megarepo.format.pypi.upload;
 
 import de.bsnsoft.megarepo.core.format.ComponentCoordinates;
 import de.bsnsoft.megarepo.core.format.FormatResponse;
-import de.bsnsoft.megarepo.core.format.FormatResponse.CreatedResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.ErrorResponse;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
-import de.bsnsoft.megarepo.core.storage.Blob;
-import de.bsnsoft.megarepo.core.storage.BlobRef;
-import de.bsnsoft.megarepo.core.storage.BlobStore;
-import de.bsnsoft.megarepo.database.entity.AssetEntity;
-import de.bsnsoft.megarepo.database.entity.ComponentEntity;
-import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
-import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
+import de.bsnsoft.megarepo.core.storage.BlobContent;
 import de.bsnsoft.megarepo.format.pypi.naming.PythonNameNormalizer;
-import de.bsnsoft.megarepo.repository.firewall.FirewallUploadGate;
-import de.bsnsoft.megarepo.repository.hosted.WritePolicyGuard;
-import de.bsnsoft.megarepo.storage.BlobStoreManager;
+import de.bsnsoft.megarepo.repository.assets.AssetStore;
+import de.bsnsoft.megarepo.repository.assets.AssetUpload;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.Part;
@@ -24,10 +16,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
-import java.io.InputStream;
-import java.time.Instant;
 import java.util.Map;
-import java.util.Optional;
 
 /**
  * Handles PyPI upload requests (twine/pip upload).
@@ -37,25 +26,13 @@ import java.util.Optional;
 public class PypiUploadHandler {
 
     private static final Logger log = LoggerFactory.getLogger(PypiUploadHandler.class);
-    private static final String FORMAT = "pypi";
 
-    private final BlobStoreManager blobStoreManager;
-    private final ComponentJpaRepository componentRepository;
-    private final AssetJpaRepository assetRepository;
+    private final AssetStore assetStore;
     private final PythonNameNormalizer nameNormalizer;
-    private final FirewallUploadGate firewall;
 
-    public PypiUploadHandler(
-            BlobStoreManager blobStoreManager,
-            ComponentJpaRepository componentRepository,
-            AssetJpaRepository assetRepository,
-            PythonNameNormalizer nameNormalizer,
-            FirewallUploadGate firewall) {
-        this.blobStoreManager = blobStoreManager;
-        this.componentRepository = componentRepository;
-        this.assetRepository = assetRepository;
+    public PypiUploadHandler(AssetStore assetStore, PythonNameNormalizer nameNormalizer) {
+        this.assetStore = assetStore;
         this.nameNormalizer = nameNormalizer;
-        this.firewall = firewall;
     }
 
     public FormatResponse handleUpload(RepositoryConfig repo, HttpServletRequest request) {
@@ -88,8 +65,7 @@ public class PypiUploadHandler {
                     name,
                     version,
                     filePart.getSubmittedFileName(),
-                    filePart.getInputStream(),
-                    filePart.getSize(),
+                    BlobContent.of(filePart.getInputStream()),
                     contentType,
                     request.getRemoteUser(),
                     request.getRemoteAddr());
@@ -127,8 +103,7 @@ public class PypiUploadHandler {
             String name,
             String version,
             String filename,
-            InputStream fileStream,
-            long fileSize,
+            BlobContent content,
             String contentType,
             String username,
             String clientIp) {
@@ -136,85 +111,9 @@ public class PypiUploadHandler {
         if (filename == null || filename.isBlank()) {
             filename = normalizedName + "-" + version + ".tar.gz";
         }
-
-        String assetPath = "packages/" + filename;
-        Optional<FormatResponse> refusal = refuseStore(repo, assetPath);
-        if (refusal.isPresent()) {
-            return refusal.get();
-        }
-        firewall.check(repo, assetPath,
-                new ComponentCoordinates(null, normalizedName, version, Map.of()), () -> null);
-
-        // Store blob
-        BlobStore blobStore = blobStoreManager.get(repo.blobStoreName());
-
-        BlobRef blobRef;
-        Map<String, String> headers = Map.of("Content-Type", contentType);
-
-        if (fileSize > 0) {
-            blobRef = blobStore.store(fileStream, fileSize, headers);
-        } else {
-            blobRef = blobStore.store(fileStream, headers);
-        }
-
-        Optional<Blob> storedBlob = blobStore.get(blobRef);
-        if (storedBlob.isEmpty()) {
-            return new ErrorResponse(500, "Failed to store blob");
-        }
-
-        // Another upload of the same file may have finished while this one was stored.
-        refusal = refuseStore(repo, assetPath);
-        if (refusal.isPresent()) {
-            blobStore.delete(blobRef);
-            return refusal.get();
-        }
-
-        // Create component
-        ComponentEntity component = findOrCreateComponent(repo, normalizedName, version);
-
-        // Create asset
-        Instant now = Instant.now();
-        try (Blob blob = storedBlob.get()) {
-            AssetEntity asset = assetRepository
-                    .findByRepositoryIdAndPath(repo.id(), assetPath)
-                    .orElseGet(() -> {
-                        var newAsset = new AssetEntity();
-                        newAsset.setRepositoryId(repo.id());
-                        newAsset.setPath(assetPath);
-                        newAsset.setFormat(FORMAT);
-                        newAsset.setCreatedAt(now);
-                        return newAsset;
-                    });
-
-            asset.setComponentId(component.getId());
-            asset.setBlobRef(blobRef.toExternalForm());
-            asset.setContentType(contentType);
-            asset.setSize(blob.properties().size());
-            asset.setLastModified(now);
-            asset.setUpdatedAt(now);
-            asset.setCreatedBy(username);
-            asset.setCreatedByIp(clientIp);
-
-            Map<String, String> checksums = blob.properties().checksums();
-            if (checksums != null) {
-                asset.setChecksumMd5(checksums.get("md5"));
-                asset.setChecksumSha1(checksums.get("sha1"));
-                asset.setChecksumSha256(checksums.get("sha256"));
-                asset.setChecksumSha512(checksums.get("sha512"));
-            }
-
-            assetRepository.save(asset);
-        } catch (IOException e) {
-            return new ErrorResponse(500, "Failed to process stored blob: " + e.getMessage());
-        }
-
-        log.debug("Uploaded PyPI package: {}=={} to {}", normalizedName, version, assetPath);
-        return new CreatedResponse(assetPath, Map.of());
-    }
-
-    private Optional<FormatResponse> refuseStore(RepositoryConfig repo, String assetPath) {
-        return WritePolicyGuard.refuseStore(
-                repo, assetRepository.findByRepositoryIdAndPath(repo.id(), assetPath));
+        return assetStore.store(new AssetUpload(repo, username, clientIp)
+                .component(new ComponentCoordinates(null, normalizedName, version, Map.of()))
+                .file("packages/" + filename, contentType, content));
     }
 
     private String getPartValue(HttpServletRequest request, String name)
@@ -224,9 +123,5 @@ public class PypiUploadHandler {
             return null;
         }
         return new String(part.getInputStream().readAllBytes()).trim();
-    }
-
-    private ComponentEntity findOrCreateComponent(RepositoryConfig repo, String name, String version) {
-        return componentRepository.findOrCreate(repo.id(), FORMAT, null, name, version);
     }
 }

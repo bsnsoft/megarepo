@@ -7,6 +7,7 @@ import de.bsnsoft.megarepo.core.format.FormatResponse.CreatedResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.ErrorResponse;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.core.repository.RepositoryType;
+import de.bsnsoft.megarepo.core.storage.BlobContent;
 import de.bsnsoft.megarepo.format.npm.publish.NpmPublishHandler;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -65,7 +66,7 @@ class NpmUploadHandlerTest {
                 """.getBytes(StandardCharsets.UTF_8);
         byte[] tarball = TestTarball.of(Map.of("package/package.json", packageJson));
 
-        when(publishHandler.publishTarball(eq(REPO), eq("my-pkg"), eq("1.2.3"), any(), any(), eq("admin"), eq("127.0.0.1")))
+        when(publishHandler.publishTarball(eq(REPO), eq("my-pkg"), eq("1.2.3"), any(), any(), any(), eq("admin"), eq("127.0.0.1")))
                 .thenReturn(new CreatedResponse("-/my-pkg-1.2.3.tgz", Map.of()));
 
         var result = handler.handleUpload(REPO, upload(tarball, "my-pkg-1.2.3.tgz"));
@@ -73,13 +74,15 @@ class NpmUploadHandlerTest {
         assertInstanceOf(CreatedResponse.class, result);
 
         ArgumentCaptor<JsonNode> metadataCaptor = ArgumentCaptor.forClass(JsonNode.class);
-        ArgumentCaptor<byte[]> tarballCaptor = ArgumentCaptor.forClass(byte[].class);
+        ArgumentCaptor<BlobContent> tarballCaptor = ArgumentCaptor.forClass(BlobContent.class);
         verify(publishHandler)
                 .publishTarball(
                         eq(REPO), eq("my-pkg"), eq("1.2.3"),
-                        metadataCaptor.capture(), tarballCaptor.capture(), eq("admin"), eq("127.0.0.1"));
+                        metadataCaptor.capture(), any(), tarballCaptor.capture(), eq("admin"), eq("127.0.0.1"));
         assertEquals("A test package", metadataCaptor.getValue().get("description").asText());
-        assertArrayEquals(tarball, tarballCaptor.getValue());
+        var stored = new ByteArrayOutputStream();
+        tarballCaptor.getValue().writeTo(stored);
+        assertArrayEquals(tarball, stored.toByteArray());
     }
 
     @Test
@@ -89,7 +92,7 @@ class NpmUploadHandlerTest {
                 """.getBytes(StandardCharsets.UTF_8);
         byte[] tarball = TestTarball.of(Map.of("package/package.json", packageJson));
 
-        when(publishHandler.publishTarball(eq(REPO), eq("@acme/tool"), eq("0.1.0"), any(), any(), any(), any()))
+        when(publishHandler.publishTarball(eq(REPO), eq("@acme/tool"), eq("0.1.0"), any(), any(), any(), any(), any()))
                 .thenReturn(new CreatedResponse("@acme/tool/-/tool-0.1.0.tgz", Map.of()));
 
         var result = handler.handleUpload(REPO, upload(tarball, "acme-tool-0.1.0.tgz"));
@@ -158,8 +161,8 @@ class NpmUploadHandlerTest {
             gzip.write(tar.toByteArray());
         }
 
-        var extracted = new NpmTarballReader().extractPackageJson(gz.toByteArray());
+        var extracted = new NpmTarballReader().read(new ByteArrayInputStream(gz.toByteArray()));
         assertTrue(extracted.isPresent());
-        assertArrayEquals(packageJson, extracted.get());
+        assertArrayEquals(packageJson, extracted.get().packageJson());
     }
 }

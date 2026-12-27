@@ -41,8 +41,6 @@ public interface AssetJpaRepository extends JpaRepository<AssetEntity, UUID> {
     @Query("SELECT MAX(a.createdAt) FROM AssetEntity a WHERE a.repositoryId = :repoId")
     Instant findNewestCreatedAtByRepositoryId(@Param("repoId") UUID repositoryId);
 
-    List<AssetEntity> findByRepositoryIdAndPathStartingWith(UUID repositoryId, String pathPrefix);
-
     List<AssetEntity> findByRepositoryIdAndChecksumSha256(UUID repositoryId, String checksumSha256);
 
     /** The blobs most recently written to a blob store, as {@code store@id}, newest first. */
@@ -72,22 +70,6 @@ public interface AssetJpaRepository extends JpaRepository<AssetEntity, UUID> {
     @Query("SELECT a FROM AssetEntity a WHERE a.repositoryId = :repositoryId AND a.path > :path ORDER BY a.path")
     List<AssetEntity> findNextByPath(
             @Param("repositoryId") UUID repositoryId, @Param("path") String path, Limit limit);
-
-    /** Whether any asset, in whatever repository, still uses this blob. */
-    boolean existsByBlobRef(String blobRef);
-
-    /**
-     * Deletes an asset if it still has the content the caller has seen. If somebody has
-     * uploaded a new version in the meantime, it is left alone.
-     *
-     * @return 1 if the asset was deleted, 0 if not
-     */
-    @Modifying
-    @Transactional
-    @Query("DELETE FROM AssetEntity a WHERE a.id = :id AND a.blobRef IS NOT DISTINCT FROM :blobRef"
-            + " AND a.updatedAt = :updatedAt")
-    int deleteIfUnchanged(
-            @Param("id") UUID id, @Param("blobRef") String blobRef, @Param("updatedAt") Instant updatedAt);
 
     /**
      * Notes that assets were downloaded, at most once a day for each of them.

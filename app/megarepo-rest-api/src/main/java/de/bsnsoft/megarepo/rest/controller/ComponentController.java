@@ -10,7 +10,7 @@ import de.bsnsoft.megarepo.database.entity.RepositoryEntity;
 import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
 import de.bsnsoft.megarepo.database.repository.RepositoryJpaRepository;
-import de.bsnsoft.megarepo.repository.ComponentService;
+import de.bsnsoft.megarepo.repository.assets.AssetStore;
 import de.bsnsoft.megarepo.repository.group.GroupMemberResolver;
 import de.bsnsoft.megarepo.rest.dto.common.PageResponse;
 import de.bsnsoft.megarepo.rest.dto.component.AssetXO;
@@ -44,7 +44,7 @@ public class ComponentController {
     private final RepositoryJpaRepository repositoryJpaRepository;
     private final RepositoryConfigService repositoryConfigService;
     private final GroupMemberResolver groupMemberResolver;
-    private final ComponentService componentService;
+    private final AssetStore assetStore;
     private final RepositoryAccess repositoryAccess;
 
     public ComponentController(
@@ -53,14 +53,14 @@ public class ComponentController {
             RepositoryJpaRepository repositoryJpaRepository,
             RepositoryConfigService repositoryConfigService,
             GroupMemberResolver groupMemberResolver,
-            ComponentService componentService,
+            AssetStore assetStore,
             RepositoryAccess repositoryAccess) {
         this.componentJpaRepository = componentJpaRepository;
         this.assetJpaRepository = assetJpaRepository;
         this.repositoryJpaRepository = repositoryJpaRepository;
         this.repositoryConfigService = repositoryConfigService;
         this.groupMemberResolver = groupMemberResolver;
-        this.componentService = componentService;
+        this.assetStore = assetStore;
         this.repositoryAccess = repositoryAccess;
     }
 
@@ -148,11 +148,7 @@ public class ComponentController {
 
     @DeleteMapping("/{id}")
     public ResponseEntity<Void> delete(@PathVariable UUID id) {
-        // Deletes the component together with all of its assets and their blobs,
-        // keeping storage and database consistent (raw deleteById would orphan the
-        // component's assets and leak their blobs).
-        boolean deleted = componentService.deleteComponentWithAssets(id);
-        if (!deleted) {
+        if (!assetStore.deleteComponent(id)) {
             throw new NotFoundException("Component not found: " + id);
         }
         return ResponseEntity.noContent().build();

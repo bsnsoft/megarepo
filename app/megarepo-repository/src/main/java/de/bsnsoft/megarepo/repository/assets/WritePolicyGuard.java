@@ -1,4 +1,4 @@
-package de.bsnsoft.megarepo.repository.hosted;
+package de.bsnsoft.megarepo.repository.assets;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -6,7 +6,6 @@ import de.bsnsoft.megarepo.core.format.FormatResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.ErrorResponseWithHeaders;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.core.repository.WritePolicy;
-import de.bsnsoft.megarepo.database.entity.AssetEntity;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -16,12 +15,11 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * Applies the {@link WritePolicy} of a hosted repository to an upload, and the permission of
- * the caller to replace something ({@link RepositoryConfig#replacingDenied()}).
+ * Applies the {@link WritePolicy} of a hosted repository, and the permission of the caller to
+ * replace something ({@link RepositoryConfig#replacingDenied()}).
  *
- * <p>Every format asks here before it stores a file, in the code its native upload and the REST
- * upload share. What may be written again under {@link WritePolicy#ALLOW_ONCE} — Maven metadata
- * and snapshots, npm dist-tags — is the format's knowledge, so the format decides not to ask.
+ * <p>{@link AssetStore} asks for every upload. Formats ask themselves only for changes that store
+ * no file, npm dist-tags for example.
  *
  * <p>Status and wording are those of Nexus, because clients recognize them: {@code twine upload
  * --skip-existing} looks for "updating asset" in a 400.
@@ -40,21 +38,17 @@ public final class WritePolicyGuard {
     }
 
     /**
-     * The refusal if this file may not be stored: because the repository takes no uploads, or
-     * because the file is there already and must not be replaced.
-     *
-     * @param stored what the repository holds under the path
+     * The refusal if a file that is there must not be replaced: never in this repository, or not by
+     * this caller.
      */
-    public static Optional<FormatResponse> refuseStore(RepositoryConfig repo, Optional<AssetEntity> stored) {
-        boolean replaces = stored.isPresent() && stored.get().getBlobRef() != null;
-        if (replaces && repo.writePolicy() == WritePolicy.ALLOW_ONCE) {
+    static Optional<FormatResponse> refuseReplacing(RepositoryConfig repo, String path) {
+        if (repo.writePolicy() == WritePolicy.ALLOW_ONCE) {
             return Optional.of(refusal("Repository does not allow updating assets: " + repo.displayName()
-                    + " (" + stored.get().getPath() + " already exists)"));
+                    + " (" + path + " already exists)"));
         }
-        Optional<FormatResponse> refusal = refuseWrite(repo);
-        return refusal.isEmpty() && replaces && repo.replacingDenied()
-                ? Optional.of(replacingDenied(repo, stored.get().getPath() + " already exists"))
-                : refusal;
+        return repo.replacingDenied()
+                ? Optional.of(replacingDenied(repo, path + " already exists"))
+                : Optional.empty();
     }
 
     /**

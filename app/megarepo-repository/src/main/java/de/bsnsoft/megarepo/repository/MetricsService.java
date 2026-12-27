@@ -38,12 +38,12 @@ public class MetricsService {
 
     public SystemMetrics getSystemMetrics() {
         var blobStores = blobStoreManager.list().stream()
-                .map(info -> new BlobStoreMetric(
-                        info.name(),
-                        info.type().name(),
-                        info.metrics().blobCount(),
-                        info.metrics().totalSizeBytes(),
-                        info.metrics().availableSpaceBytes()))
+                .map(store -> new BlobStoreMetric(
+                        store.getName(),
+                        store.getType().name(),
+                        assetJpaRepository.countByBlobStoreName(store.getName()),
+                        assetJpaRepository.sumSizeByBlobStoreName(store.getName()),
+                        store.availableSpace().orElse(null)))
                 .toList();
 
         long totalBlobSize = blobStores.stream().mapToLong(BlobStoreMetric::totalSizeBytes).sum();

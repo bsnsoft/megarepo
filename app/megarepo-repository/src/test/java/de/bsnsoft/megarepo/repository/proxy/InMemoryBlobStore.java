@@ -1,21 +1,23 @@
 package de.bsnsoft.megarepo.repository.proxy;
 
 import de.bsnsoft.megarepo.core.storage.Blob;
+import de.bsnsoft.megarepo.core.storage.BlobContent;
 import de.bsnsoft.megarepo.core.storage.BlobProperties;
 import de.bsnsoft.megarepo.core.storage.BlobRef;
 import de.bsnsoft.megarepo.core.storage.BlobStore;
-import de.bsnsoft.megarepo.core.storage.BlobStoreMetrics;
 import de.bsnsoft.megarepo.core.storage.BlobStoreType;
-import de.bsnsoft.megarepo.storage.MultiDigestInputStream;
+import de.bsnsoft.megarepo.core.storage.BlobStoreVisitor;
+import de.bsnsoft.megarepo.core.storage.StoredBlob;
+import de.bsnsoft.megarepo.storage.MultiDigestOutputStream;
 
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
 import java.io.UncheckedIOException;
-import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -35,24 +37,19 @@ class InMemoryBlobStore implements BlobStore {
     }
 
     @Override
-    public BlobRef store(InputStream data, Map<String, String> headers) {
+    public StoredBlob write(BlobContent content, String contentType) {
+        var bytes = new ByteArrayOutputStream();
+        var digests = new MultiDigestOutputStream(bytes);
         try {
-            var digests = new MultiDigestInputStream(data);
-            byte[] content = digests.readAllBytes();
-            var ref = new BlobRef("default", UUID.randomUUID().toString());
-            blobs.put(ref, new Entry(content, new BlobProperties(
-                    content.length, headers.get("Content-Type"), digests.getChecksums(), Instant.now(), headers)));
-            return ref;
+            content.writeTo(digests);
         } catch (IOException e) {
             throw new UncheckedIOException("Failed to store blob", e);
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException(e);
         }
-    }
-
-    @Override
-    public BlobRef store(InputStream data, long size, Map<String, String> headers) {
-        return store(data, headers);
+        var ref = new BlobRef("default", UUID.randomUUID().toString());
+        var properties = new BlobProperties(
+                digests.size(), contentType, digests.checksums(), Instant.now(), Map.of("Content-Type", contentType));
+        blobs.put(ref, new Entry(bytes.toByteArray(), properties));
+        return new StoredBlob(ref, properties);
     }
 
     @Override
@@ -82,13 +79,21 @@ class InMemoryBlobStore implements BlobStore {
     }
 
     @Override
-    public BlobStoreMetrics getMetrics() {
-        return new BlobStoreMetrics(blobs.size(), 0, null);
+    public Optional<Long> availableSpace() {
+        return Optional.empty();
     }
 
     @Override
     public void init(Map<String, Object> config) {}
 
     @Override
-    public void compact() {}
+    public void visit(BlobStoreVisitor visitor) {
+        blobs.forEach((ref, entry) ->
+                visitor.blob(ref.blobId(), entry.content().length, entry.properties().createdAt()));
+    }
+
+    @Override
+    public Set<String> register(String installationId) {
+        return Set.of(installationId);
+    }
 }

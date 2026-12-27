@@ -2,14 +2,14 @@ package de.bsnsoft.megarepo.storage.s3;
 
 import de.bsnsoft.megarepo.core.exception.MegaRepoException;
 import de.bsnsoft.megarepo.core.storage.Blob;
-import de.bsnsoft.megarepo.core.storage.BlobProperties;
 import de.bsnsoft.megarepo.core.storage.BlobRef;
-import de.bsnsoft.megarepo.core.storage.BlobStoreMetrics;
 import de.bsnsoft.megarepo.core.storage.BlobStoreType;
+import de.bsnsoft.megarepo.core.storage.BlobStoreVisitor;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import software.amazon.awssdk.core.ResponseInputStream;
+import software.amazon.awssdk.core.exception.SdkClientException;
 import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.http.AbortableInputStream;
 import software.amazon.awssdk.services.s3.S3Client;
@@ -18,6 +18,8 @@ import software.amazon.awssdk.services.s3.model.GetObjectRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectResponse;
 import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
 import software.amazon.awssdk.services.s3.model.HeadObjectResponse;
+import software.amazon.awssdk.services.s3.model.ListMultipartUploadsRequest;
+import software.amazon.awssdk.services.s3.model.ListMultipartUploadsResponse;
 import software.amazon.awssdk.services.s3.model.ListObjectsV2Request;
 import software.amazon.awssdk.services.s3.model.ListObjectsV2Response;
 import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
@@ -32,10 +34,12 @@ import java.io.SequenceInputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Stream;
 
@@ -50,6 +54,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 class S3BlobStoreTest {
@@ -62,7 +67,9 @@ class S3BlobStoreTest {
     void setUp() {
         s3Client = mock(S3Client.class);
         config = new S3BlobStoreConfig("test-bucket", "eu-central-1", "AKID", "SECRET", null, "prefix/", true);
-        store = new S3BlobStore("s3-test", s3Client, config);
+        store = new S3BlobStore("s3-test", s3Client, config, Long.MAX_VALUE);
+        when(s3Client.listMultipartUploads(any(ListMultipartUploadsRequest.class)))
+                .thenReturn(ListMultipartUploadsResponse.builder().build());
     }
 
     @Test
@@ -85,13 +92,13 @@ class S3BlobStoreTest {
         assertEquals("s3-test", ref.blobStoreName());
         assertNotNull(ref.blobId());
 
-        // Two putObject calls: one for .bytes, one for .properties
+        // The properties first: the object with the content makes the blob
         ArgumentCaptor<PutObjectRequest> requestCaptor = ArgumentCaptor.forClass(PutObjectRequest.class);
         verify(s3Client, times(2)).putObject(requestCaptor.capture(), any(RequestBody.class));
 
         List<PutObjectRequest> requests = requestCaptor.getAllValues();
-        PutObjectRequest bytesRequest = requests.get(0);
-        PutObjectRequest propsRequest = requests.get(1);
+        PutObjectRequest propsRequest = requests.get(0);
+        PutObjectRequest bytesRequest = requests.get(1);
 
         assertEquals("test-bucket", bytesRequest.bucket());
         assertTrue(bytesRequest.key().startsWith("prefix/"));
@@ -101,18 +108,6 @@ class S3BlobStoreTest {
         assertEquals("test-bucket", propsRequest.bucket());
         assertTrue(propsRequest.key().endsWith(".properties"));
         assertEquals("application/json", propsRequest.contentType());
-    }
-
-    @Test
-    void storeWithSizeCallsDoStore() {
-        when(s3Client.putObject(any(PutObjectRequest.class), any(RequestBody.class)))
-                .thenReturn(PutObjectResponse.builder().build());
-
-        byte[] data = "sized data".getBytes(StandardCharsets.UTF_8);
-        BlobRef ref = store.store(new ByteArrayInputStream(data), data.length, Map.of());
-
-        assertNotNull(ref);
-        verify(s3Client, times(2)).putObject(any(PutObjectRequest.class), any(RequestBody.class));
     }
 
     @Test
@@ -197,7 +192,8 @@ class S3BlobStoreTest {
         boolean result = store.delete(ref);
 
         assertFalse(result);
-        verify(s3Client, never()).deleteObject(any(DeleteObjectRequest.class));
+        // An earlier attempt may have deleted the content and not the properties.
+        verify(s3Client, times(2)).deleteObject(any(DeleteObjectRequest.class));
     }
 
     @Test
@@ -224,58 +220,69 @@ class S3BlobStoreTest {
     }
 
     @Test
-    void getMetricsCountsBytesObjects() {
-        S3Object bytesObj1 = S3Object.builder().key("prefix/uuid1.bytes").size(100L).build();
-        S3Object propsObj1 = S3Object.builder().key("prefix/uuid1.properties").size(50L).build();
-        S3Object bytesObj2 = S3Object.builder().key("prefix/uuid2.bytes").size(200L).build();
-        S3Object propsObj2 = S3Object.builder().key("prefix/uuid2.properties").size(60L).build();
-
-        ListObjectsV2Response response = ListObjectsV2Response.builder()
-                .contents(bytesObj1, propsObj1, bytesObj2, propsObj2)
-                .isTruncated(false)
-                .build();
-
-        when(s3Client.listObjectsV2(any(ListObjectsV2Request.class))).thenReturn(response);
-
-        BlobStoreMetrics metrics = store.getMetrics();
-
-        assertEquals(2, metrics.blobCount());
-        assertEquals(300, metrics.totalSizeBytes());
-        // S3 has no available space concept
-        assertEquals(null, metrics.availableSpaceBytes());
-    }
-
-    @Test
-    void getMetricsHandlesPagination() {
-        S3Object obj1 = S3Object.builder().key("prefix/uuid1.bytes").size(100L).build();
-        S3Object obj2 = S3Object.builder().key("prefix/uuid2.bytes").size(200L).build();
-
-        ListObjectsV2Response page1 = ListObjectsV2Response.builder()
-                .contents(obj1)
-                .isTruncated(true)
-                .nextContinuationToken("token123")
-                .build();
-
-        ListObjectsV2Response page2 = ListObjectsV2Response.builder()
-                .contents(obj2)
-                .isTruncated(false)
-                .build();
-
+    void visitGoesThroughAllPages_andTellsBlobsFromOtherObjects() {
+        String uuid1 = "0b0e7c5a-3f1c-4a53-9d2b-0a9b7d1f4c11";
+        String uuid2 = "1b0e7c5a-3f1c-4a53-9d2b-0a9b7d1f4c11";
+        String uuid3 = "2b0e7c5a-3f1c-4a53-9d2b-0a9b7d1f4c11";
         when(s3Client.listObjectsV2(any(ListObjectsV2Request.class)))
-                .thenReturn(page1)
-                .thenReturn(page2);
+                .thenReturn(ListObjectsV2Response.builder()
+                        .contents(object(uuid1 + ".bytes", 100), object(uuid1 + ".properties", 50),
+                                object(uuid2 + ".bytes", 200))
+                        .isTruncated(true)
+                        .nextContinuationToken("token123")
+                        .build())
+                .thenReturn(ListObjectsV2Response.builder()
+                        .contents(object(uuid2 + ".properties", 50), object(uuid3 + ".properties", 50),
+                                object("installations/one", 0), object("other-store/" + uuid1 + ".bytes", 7),
+                                object("report.pdf", 7))
+                        .isTruncated(false)
+                        .build());
+        when(s3Client.headObject(any(HeadObjectRequest.class))).thenThrow(NoSuchKeyException.builder().build());
+        BlobStoreVisitor visitor = mock(BlobStoreVisitor.class);
+        when(visitor.remains(uuid3 + ".properties", 50, WRITTEN)).thenReturn(true);
 
-        BlobStoreMetrics metrics = store.getMetrics();
+        store.visit(visitor);
 
-        assertEquals(2, metrics.blobCount());
-        assertEquals(300, metrics.totalSizeBytes());
+        verify(visitor).blob(uuid1, 100, WRITTEN);
+        verify(visitor).blob(uuid2, 200, WRITTEN);
+        verify(visitor).remains(uuid3 + ".properties", 50, WRITTEN);
+        verify(visitor).foreign("other-store/" + uuid1 + ".bytes", 7);
+        verify(visitor).foreign("report.pdf", 7);
+        verifyNoMoreInteractions(visitor);
+        verify(s3Client).deleteObject(
+                DeleteObjectRequest.builder().bucket("test-bucket").key("prefix/" + uuid3 + ".properties").build());
     }
 
     @Test
-    void compactIsNoOp() {
-        store.compact();
-        // Should not interact with S3 at all
-        verify(s3Client, never()).deleteObject(any(DeleteObjectRequest.class));
+    void everyInstallationLeavesANote() {
+        when(s3Client.listObjectsV2(any(ListObjectsV2Request.class)))
+                .thenReturn(ListObjectsV2Response.builder().contents(object("installations/one", 0)).build())
+                .thenReturn(ListObjectsV2Response.builder()
+                        .contents(object("installations/one", 0), object("installations/two", 0)).build());
+
+        assertEquals(Set.of("one", "two"), store.register("two"));
+
+        ArgumentCaptor<PutObjectRequest> request = ArgumentCaptor.forClass(PutObjectRequest.class);
+        verify(s3Client).putObject(request.capture(), any(RequestBody.class));
+        assertEquals("prefix/installations/two", request.getValue().key());
+    }
+
+    /** Whether the content has arrived is unknown then, and nobody would ever ask for it. */
+    @Test
+    void uploadThatFails_isTakenBack() {
+        when(s3Client.putObject(any(PutObjectRequest.class), any(RequestBody.class)))
+                .thenReturn(PutObjectResponse.builder().build())
+                .thenThrow(SdkClientException.create("timeout"));
+
+        assertThrows(MegaRepoException.class, () -> store.store(new ByteArrayInputStream(new byte[1]), Map.of()));
+
+        verify(s3Client, times(2)).deleteObject(any(DeleteObjectRequest.class));
+    }
+
+    private static final Instant WRITTEN = Instant.parse("2026-12-01T00:00:00Z");
+
+    private static S3Object object(String name, long size) {
+        return S3Object.builder().key("prefix/" + name).size(size).lastModified(WRITTEN).build();
     }
 
     @Test
@@ -289,7 +296,7 @@ class S3BlobStoreTest {
         ArgumentCaptor<PutObjectRequest> captor = ArgumentCaptor.forClass(PutObjectRequest.class);
         verify(s3Client, times(2)).putObject(captor.capture(), any(RequestBody.class));
 
-        PutObjectRequest bytesRequest = captor.getAllValues().get(0);
+        PutObjectRequest bytesRequest = captor.getAllValues().get(1);
         assertEquals("application/octet-stream", bytesRequest.contentType());
     }
 
@@ -305,7 +312,7 @@ class S3BlobStoreTest {
 
         store.store(new ZeroStream(size), Map.of());
 
-        assertEquals(size, uploadedLengths.get(0));
+        assertEquals(size, uploadedLengths.get(1));
     }
 
     @Test
@@ -321,7 +328,7 @@ class S3BlobStoreTest {
 
         store.store(new ByteArrayInputStream(data), Map.of());
 
-        assertArrayEquals(data, uploaded.get(0));
+        assertArrayEquals(data, uploaded.get(1));
         assertEquals(List.of(), spoolFiles());
     }
 
