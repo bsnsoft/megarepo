@@ -1,6 +1,8 @@
 package de.bsnsoft.megarepo.security.auth;
 
 import de.bsnsoft.megarepo.security.auth.JwtTokenProvider.AccessToken;
+import de.bsnsoft.megarepo.security.ldap.DirectorySessions;
+import de.bsnsoft.megarepo.security.ldap.DirectorySessions.Answer;
 import de.bsnsoft.megarepo.security.rbac.AccessData;
 import de.bsnsoft.megarepo.security.rbac.Account;
 import org.springframework.beans.factory.annotation.Value;
@@ -25,23 +27,34 @@ import java.util.Optional;
  * <p>A token can be exchanged for a new one as long as it is valid, but only until
  * {@code megarepo.security.jwt.max-session} after the login. A stolen token could otherwise be
  * kept alive for ever.
+ *
+ * <p>The account of somebody from an LDAP directory says what was true at their last login. So the
+ * directory is asked again before their token is exchanged, see {@link DirectorySessions}. If it
+ * does not answer, the session goes on, but only until {@link #MAX_WITHOUT_DIRECTORY} after it last
+ * did.
  */
 @Component
 public class AccessTokens {
 
+    /** How long a session goes on without an answer from the directory its account is from. */
+    static final Duration MAX_WITHOUT_DIRECTORY = Duration.ofHours(24);
+
     /** Kept with the authentication of a request that came with a token. */
-    private record TokenLogin(Instant loggedInAt) {}
+    private record TokenLogin(Instant loggedInAt, DirectoryCheck directory) {}
 
     private final JwtTokenProvider tokenProvider;
     private final AccessData accessData;
+    private final DirectorySessions directory;
     private final Duration maxSession;
 
     public AccessTokens(
             JwtTokenProvider tokenProvider,
             AccessData accessData,
+            DirectorySessions directory,
             @Value("${megarepo.security.jwt.max-session}") Duration maxSession) {
         this.tokenProvider = tokenProvider;
         this.accessData = accessData;
+        this.directory = directory;
         this.maxSession = maxSession;
     }
 
@@ -57,14 +70,46 @@ public class AccessTokens {
      * came with a token gets the rest of theirs, and nothing once that is over.
      */
     public Optional<String> issueFor(Authentication caller) {
-        Instant loggedInAt =
-                caller.getDetails() instanceof TokenLogin login ? login.loggedInAt() : Instant.now();
-        Instant sessionEnd = loggedInAt.plus(maxSession);
-        if (!sessionEnd.isAfter(Instant.now())) {
+        if (caller.getDetails() instanceof TokenLogin login) {
+            return renew(caller.getName(), login);
+        }
+        Instant now = Instant.now();
+        return issue(caller.getName(), now,
+                caller.getDetails() instanceof DirectoryCheck check ? check : null, now.plus(maxSession));
+    }
+
+    private Optional<String> renew(String userId, TokenLogin login) {
+        Instant sessionEnd = login.loggedInAt().plus(maxSession);
+        if (isOver(sessionEnd)) {
             return Optional.empty();
         }
-        return accessData.currentAccount(caller.getName()).map(account -> tokenProvider.generateAccessToken(
-                account.userId(), account.roles(), account.tokenStamp(), loggedInAt, sessionEnd));
+        if (accessData.account(userId).filter(Account::fromDirectory).isEmpty()) {
+            return issue(userId, login.loggedInAt(), null, sessionEnd);
+        }
+        // A token from before 0.12.0 does not say more than when its owner logged in.
+        DirectoryCheck last = login.directory() != null
+                ? login.directory()
+                : new DirectoryCheck(null, login.loggedInAt());
+        return switch (directory.ask(userId, last.server())) {
+            case Answer.Confirmed(DirectoryCheck check) -> issue(userId, login.loggedInAt(), check, sessionEnd);
+            case Answer.Gone() -> Optional.empty();
+            case Answer.Unknown() -> {
+                Instant end = last.at().plus(MAX_WITHOUT_DIRECTORY);
+                yield isOver(end)
+                        ? Optional.empty()
+                        : issue(userId, login.loggedInAt(), last, end.isBefore(sessionEnd) ? end : sessionEnd);
+            }
+        };
+    }
+
+    private static boolean isOver(Instant end) {
+        return !end.isAfter(Instant.now());
+    }
+
+    private Optional<String> issue(
+            String userId, Instant loggedInAt, DirectoryCheck check, Instant validUntil) {
+        return accessData.currentAccount(userId).map(account -> tokenProvider.generateAccessToken(
+                account.userId(), account.roles(), account.tokenStamp(), loggedInAt, check, validUntil));
     }
 
     private static Authentication authentication(Account account, AccessToken token) {
@@ -74,7 +119,7 @@ public class AccessTokens {
                 account.roles().stream()
                         .map(role -> new SimpleGrantedAuthority("ROLE_" + role))
                         .toList());
-        authentication.setDetails(new TokenLogin(token.loggedInAt()));
+        authentication.setDetails(new TokenLogin(token.loggedInAt(), token.directory()));
         return authentication;
     }
 }

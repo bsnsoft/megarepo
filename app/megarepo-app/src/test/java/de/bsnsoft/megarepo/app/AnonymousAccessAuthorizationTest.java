@@ -8,6 +8,7 @@ import de.bsnsoft.megarepo.core.format.FormatResponse.CreatedResponse;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfigService;
 import de.bsnsoft.megarepo.core.repository.RepositoryType;
+import de.bsnsoft.megarepo.core.security.CallerPermissions;
 import de.bsnsoft.megarepo.database.entity.AnonymousAccessSettingsEntity;
 import de.bsnsoft.megarepo.database.entity.UserEntity;
 import de.bsnsoft.megarepo.database.repository.AnonymousAccessJpaRepository;
@@ -42,6 +43,7 @@ import de.bsnsoft.megarepo.security.auth.JwtAuthenticationFilter;
 import de.bsnsoft.megarepo.security.auth.JwtTokenProvider;
 import de.bsnsoft.megarepo.security.auth.ratelimit.LoginRateLimitFilter;
 import de.bsnsoft.megarepo.security.auth.ratelimit.LoginRateLimiter;
+import de.bsnsoft.megarepo.security.ldap.DirectorySessions;
 import de.bsnsoft.megarepo.security.rbac.AccessData;
 import de.bsnsoft.megarepo.security.rbac.Account;
 import de.bsnsoft.megarepo.security.rbac.RepositoryAuthorization;
@@ -526,7 +528,7 @@ class AnonymousAccessAuthorizationTest {
 
         @Bean
         AccessTokens accessTokens(JwtTokenProvider tokenProvider, AccessData accessData) {
-            return new AccessTokens(tokenProvider, accessData, Duration.ofDays(30));
+            return new AccessTokens(tokenProvider, accessData, mock(DirectorySessions.class), Duration.ofDays(30));
         }
 
         /**
@@ -537,7 +539,7 @@ class AnonymousAccessAuthorizationTest {
         AccessData accessData() {
             var accessData = mock(AccessData.class);
             for (String userId : List.of("ci", "anonymous", "anonymousUser")) {
-                var account = Optional.of(new Account(userId, Set.of("nx-anonymous"), null));
+                var account = Optional.of(new Account(userId, Set.of("nx-anonymous"), null, null, false));
                 when(accessData.account(userId)).thenReturn(account);
                 when(accessData.currentAccount(userId)).thenReturn(account);
             }
@@ -649,7 +651,8 @@ class AnonymousAccessAuthorizationTest {
                     mock(FirewallDownloadObserver.class),
                     mock(FirewallEnforcementService.class),
                     mock(FirewallBlockProperties.class),
-                    mock(RoutingRules.class));
+                    mock(RoutingRules.class),
+                    mock(CallerPermissions.class));
         }
 
         @Bean

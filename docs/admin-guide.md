@@ -211,6 +211,8 @@ megarepo:
       secret: ""                        # Empty: generate one and keep it in the database
       access-token-expiry: 12h          # UI session token lifetime (work-day friendly)
       max-session: 30d                  # How long tokens can be renewed after a login
+    ldap:
+      password-check-interval: 60s      # How long a password is not checked again; 0: every time
 ```
 
 **Signing secret**: whoever knows it can issue an administrator token, so there is
@@ -704,7 +706,8 @@ Some rules to know:
   themselves; the same goes for uploads that a group passes on to a member. Therefore only
   somebody who may read a repository can put it into a group, and only somebody who may add
   and edit there can make it the writable member. Permission to change the settings of that
-  repository is enough for both.
+  repository is enough for both. Messages and headers do not name members to somebody who has no
+  permission for them; the log does.
 - **Anonymous access comes first for reading.** While it is on, everybody can download what the
   role of `anonymous` allows, whatever their own role says: Maven, for example, asks without
   credentials first. To keep a repository from being read, restrict that role as well, or
@@ -767,6 +770,19 @@ are enough.
 Behind a reverse proxy that is not [trusted](#behind-a-reverse-proxy), all clients have one
 address. The counts are kept in memory, for each instance.
 
+### Passwords of Build Tools
+
+Build tools such as Maven and pip send name and password with every request. MegaRepo checks a
+password once and then takes it as right for a while, so a build is not slower with a password than
+with a token. What it remembers is no password and of no use outside the running process.
+
+- **Changes count as they do for tokens.** A new password, a locked account and a role that is taken
+  away have an effect at once on the instance where they are made, and within half a minute on others.
+- **Passwords of LDAP accounts** are checked with the directory once a minute. A password that was
+  changed there works for that long afterwards. Set
+  `megarepo.security.ldap.password-check-interval` to change the time, or to `0` to ask the
+  directory with every request.
+
 ### Roles From LDAP Groups
 
 With *Map LDAP Groups as Roles* (*Security → LDAP*), every login gives an account the roles that
@@ -785,10 +801,20 @@ Roles you assign in MegaRepo are kept beside those:
 `externalRoles`. Taking such a role away in MegaRepo lasts until the next login; remove the
 account from the group instead. While the mapping is switched off, logins change no roles.
 
-MegaRepo asks the directory at a login with name and password, not in between. A role that such a
-login takes away is gone for all sessions and tokens of the account at once. If somebody has to
-lose access before they log in again, lock the account in MegaRepo: a session or token can
-otherwise be renewed for up to 30 days.
+MegaRepo asks the directory when somebody logs in with name and password, and when a session or token
+is renewed; an open web UI does that every 15 minutes. A role that is taken away then is gone for all
+sessions and tokens of the account at once. For the renewal MegaRepo looks the account up as it does
+before a login, with the user name and password in the settings of the LDAP server, if there are any.
+
+- **The account is no longer in the directory:** it loses the roles of its groups, and its sessions
+  are not renewed.
+- **The directory does not answer:** sessions go on, but only until 24 hours after it last confirmed
+  the account. Then the password is needed.
+- **The account is only disabled in the directory** but still there with its groups: nobody can log
+  in with it, but MegaRepo does not see that when it renews a session.
+
+A token that is not renewed is valid until it expires, for 12 hours unless configured otherwise. If
+somebody has to lose access at once, lock the account in MegaRepo.
 
 ### Creating Users via API
 
@@ -907,7 +933,8 @@ only sends it when it is certain.
   packuments, PyPI index pages, NuGet registrations and NuGet search come from the first
   member that has them. If a proxy could not be asked, the document is still served, with
   the header `X-MegaRepo-Incomplete: <members>` and `Cache-Control: no-store`, and MegaRepo
-  logs a warning: it may be missing versions.
+  logs a warning: it may be missing versions. The header counts members that the caller may not know
+  instead of naming them.
 - **Groups in groups** are resolved. An inner group stands for its members at its position,
   a repository reachable twice is asked once, and groups that contain each other do no harm.
 
@@ -1324,6 +1351,12 @@ complete where it was pushed.
 With [permissions per repository](#roles-and-permissions), those on the group count, also for
 `/v2/`: give accounts that push `read`, `add` and `edit` for `docker-public`. Permissions for
 `docker-hosted` alone are no longer enough after step 2.
+
+Before it uploads something, a client asks whether it is there already. If a proxy in the group cannot
+reach its upstream then, the answer to somebody who may push is what the other members have, so a push
+does not depend on Docker Hub. A pull is answered with 502 in that case, see
+[above](#how-a-group-resolves-a-request). This is tested with `helm push`. A client that asks for the
+manifest in another way may still be answered with 502; it can push to `docker-hosted` directly.
 
 #### Finding damaged images
 

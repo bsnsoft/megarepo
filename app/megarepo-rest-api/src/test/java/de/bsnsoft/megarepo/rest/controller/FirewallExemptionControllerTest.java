@@ -6,6 +6,8 @@ import de.bsnsoft.megarepo.core.firewall.FirewallComponentKeyKind;
 import de.bsnsoft.megarepo.core.firewall.FirewallExemptionScope;
 import de.bsnsoft.megarepo.core.firewall.FirewallExemptionState;
 import de.bsnsoft.megarepo.core.firewall.FirewallRuleType;
+import de.bsnsoft.megarepo.core.security.CallerPermissions;
+import de.bsnsoft.megarepo.database.entity.RepositoryEntity;
 import de.bsnsoft.megarepo.database.repository.RepositoryJpaRepository;
 import de.bsnsoft.megarepo.repository.firewall.exemption.ExemptionProperties;
 import de.bsnsoft.megarepo.repository.firewall.exemption.ExemptionRequest;
@@ -58,15 +60,17 @@ class FirewallExemptionControllerTest {
     private static final String BASE = "/api/v1/firewall/exemptions";
     private static final String PURL = "pkg:maven/com.acme/util@1.0.0";
     private static final UUID ID = UUID.randomUUID();
+    private static final UUID REPOSITORY = UUID.randomUUID();
 
     private final ObjectMapper json = new ObjectMapper().findAndRegisterModules();
 
     private ExemptionService exemptions;
     private RepositoryJpaRepository repositories;
+    private final CallerPermissions caller = mock(CallerPermissions.class);
     private MockMvc mockMvc;
 
     private void withController(ExemptionProperties properties) {
-        var controller = new FirewallExemptionController(exemptions, properties, repositories);
+        var controller = new FirewallExemptionController(exemptions, properties, repositories, caller);
         mockMvc = Jackson2MockMvc.standaloneSetup(controller)
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
@@ -105,6 +109,26 @@ class FirewallExemptionControllerTest {
         assertThat(captured.getValue().requestedBy())
                 .as("the requester is the authenticated caller, never a body field")
                 .isEqualTo("dev");
+    }
+
+    /** The page of a refused download gives the id of the repository, also of one the client may not know. */
+    @Test
+    @DisplayName("the answer names the repository only to those who may know it")
+    void doesNotNameTheRepository() throws Exception {
+        var repository = new RepositoryEntity();
+        repository.setId(REPOSITORY);
+        repository.setName("secret-proxy");
+        when(repositories.findAllById(any())).thenReturn(List.of(repository));
+        when(exemptions.request(any())).thenReturn(exemption(FirewallExemptionState.REQUESTED, null, REPOSITORY));
+        String request = json.writeValueAsString(body(PURL, "needed for the release"));
+
+        mockMvc.perform(post(BASE).contentType("application/json").content(request))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.repositoryId").value(REPOSITORY.toString()))
+                .andExpect(jsonPath("$.repositoryName").doesNotExist());
+        when(caller.mayKnow("secret-proxy")).thenReturn(true);
+        mockMvc.perform(post(BASE).contentType("application/json").content(request))
+                .andExpect(jsonPath("$.repositoryName").value("secret-proxy"));
     }
 
     @Test
@@ -311,12 +335,16 @@ class FirewallExemptionControllerTest {
     }
 
     private static FirewallExemption exemption(FirewallExemptionState state, Instant expiresAt) {
+        return exemption(state, expiresAt, null);
+    }
+
+    private static FirewallExemption exemption(FirewallExemptionState state, Instant expiresAt, UUID repositoryId) {
         return new FirewallExemption(
                 ID,
                 PURL,
                 FirewallComponentKeyKind.PURL,
                 FirewallExemptionScope.VERSION,
-                null,
+                repositoryId,
                 FirewallRuleType.MIN_AGE,
                 List.of(),
                 state,

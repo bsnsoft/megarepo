@@ -2,6 +2,7 @@ package de.bsnsoft.megarepo.security.rbac;
 
 import de.bsnsoft.megarepo.core.repository.GroupExpansion;
 import de.bsnsoft.megarepo.core.repository.RepositoryType;
+import de.bsnsoft.megarepo.core.security.CallerPermissions;
 import de.bsnsoft.megarepo.core.security.PrivilegeEvaluator;
 import de.bsnsoft.megarepo.core.security.PrivilegeType;
 import de.bsnsoft.megarepo.core.security.RepositoryAction;
@@ -9,6 +10,8 @@ import de.bsnsoft.megarepo.database.entity.GroupMemberEntity;
 import de.bsnsoft.megarepo.database.entity.RepositoryEntity;
 import de.bsnsoft.megarepo.database.repository.GroupMemberJpaRepository;
 import de.bsnsoft.megarepo.database.repository.RepositoryJpaRepository;
+import de.bsnsoft.megarepo.security.auth.GuestAuthenticationToken;
+import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
@@ -32,7 +35,7 @@ import java.util.stream.Collectors;
  * many repositories may appear in a list, and what a request body asks for.
  */
 @Component
-public class RepositoryAccess {
+public class RepositoryAccess implements CallerPermissions {
 
     private final AccessData accessData;
     private final PrivilegeEvaluator privileges;
@@ -80,6 +83,31 @@ public class RepositoryAccess {
         return !accessData.permissionsEnforced()
                 || privileges.hasPermissionSomewhere(
                         callerRoles(), PrivilegeType.REPOSITORY_ADMIN, RepositoryAction.ADD);
+    }
+
+    @Override
+    public boolean mayKnow(String repositoryName) {
+        if (seesEverything()) {
+            return true;
+        }
+        Set<String> roles = callerRoles();
+        String format = accessData.formatOf(repositoryName).orElse(null);
+        return sees(roles, format, repositoryName)
+                || has(roles, PrivilegeType.REPOSITORY_ADMIN, RepositoryAction.READ, format, repositoryName)
+                || has(roles, PrivilegeType.REPOSITORY_ADMIN, RepositoryAction.EDIT, format, repositoryName);
+    }
+
+    @Override
+    public boolean mayPublish(String repositoryName) {
+        Authentication caller = SecurityContextHolder.getContext().getAuthentication();
+        if (caller == null
+                || caller instanceof GuestAuthenticationToken
+                || caller instanceof AnonymousAuthenticationToken) {
+            return false;
+        }
+        String format = accessData.permissionsEnforced() ? accessData.formatOf(repositoryName).orElse(null) : null;
+        return mayUse(RepositoryAction.ADD, format, repositoryName)
+                || mayUse(RepositoryAction.EDIT, format, repositoryName);
     }
 
     /** Whether the caller may see everything there is, names of repositories included. */

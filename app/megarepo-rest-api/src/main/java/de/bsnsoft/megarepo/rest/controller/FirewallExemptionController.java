@@ -4,6 +4,7 @@ import de.bsnsoft.megarepo.core.exception.AccessDeniedException;
 import de.bsnsoft.megarepo.core.exception.NotFoundException;
 import de.bsnsoft.megarepo.core.firewall.FirewallApiPaths;
 import de.bsnsoft.megarepo.core.firewall.FirewallExemptionState;
+import de.bsnsoft.megarepo.core.security.CallerPermissions;
 import de.bsnsoft.megarepo.database.entity.RepositoryEntity;
 import de.bsnsoft.megarepo.database.repository.RepositoryJpaRepository;
 import de.bsnsoft.megarepo.repository.firewall.exemption.ExemptionProperties;
@@ -102,14 +103,17 @@ public class FirewallExemptionController {
     private final ExemptionService exemptions;
     private final ExemptionProperties properties;
     private final RepositoryJpaRepository repositories;
+    private final CallerPermissions caller;
 
     public FirewallExemptionController(
             ExemptionService exemptions,
             ExemptionProperties properties,
-            RepositoryJpaRepository repositories) {
+            RepositoryJpaRepository repositories,
+            CallerPermissions caller) {
         this.exemptions = exemptions;
         this.properties = properties;
         this.repositories = repositories;
+        this.caller = caller;
     }
 
     // ── Requesting ──────────────────────────────────────────────────────
@@ -295,6 +299,7 @@ public class FirewallExemptionController {
         return authorities.contains(ADMIN_AUTHORITY);
     }
 
+    /** Without those the caller may not know: a block page gives the id of a group member, but no name. */
     private Map<UUID, String> repositoryNames(List<FirewallExemption> page) {
         Set<UUID> ids = page.stream()
                 .map(FirewallExemption::repositoryId)
@@ -305,7 +310,9 @@ public class FirewallExemptionController {
         }
         Map<UUID, String> names = new HashMap<>();
         for (RepositoryEntity repository : repositories.findAllById(ids)) {
-            names.put(repository.getId(), repository.getName());
+            if (caller.mayKnow(repository.getName())) {
+                names.put(repository.getId(), repository.getName());
+            }
         }
         return names;
     }

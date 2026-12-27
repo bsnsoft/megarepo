@@ -15,6 +15,7 @@ import org.junit.jupiter.api.Test;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -538,5 +539,38 @@ class FirewallBlockResponseTest {
         } catch (Exception e) {
             throw new IllegalStateException(e);
         }
+    }
+
+    // ------------------------------------------- names the client may not know
+
+    @Test
+    @DisplayName("who may not know the member that answered reads of the group only, and can still ask for an exemption")
+    void memberIsNotNamed() {
+        FirewallEvaluation full = blocked();
+        FirewallEvaluation told = full.toldTo(name -> !name.equals("maven-central"), "maven-public");
+        var context = new FirewallBlockResponse.Context("maven-public", BASE_URL, properties().build());
+
+        String everything = FirewallBlockResponse.body(told, false, context)
+                + FirewallBlockResponse.body(told, true, context)
+                + FirewallBlockResponse.headers(told, context);
+        assertThat(everything).doesNotContain("maven-central").contains(REPO_ID.toString());
+        assertThat(FirewallBlockResponse.summary(told, context)).contains(" from group 'maven-public': ");
+        assertThat(FirewallBlockResponse.body(told, false, context))
+                .contains("Requested  : maven-public (group)").doesNotContain("Resolved by");
+
+        assertThat(FirewallBlockResponse.summary(full.toldTo(name -> true, "maven-public"), context))
+                .contains("'maven-central' (via group 'maven-public')");
+        assertThat(full.toldTo(name -> false, null).repositoryName())
+                .as("asked directly, the client has named it").isEqualTo("maven-central");
+    }
+
+    @Test
+    @DisplayName("a reason that names other repositories does so only to those who may know all of them")
+    void reasonsNameRepositories() {
+        var violation = FirewallRuleViolation.naming(FirewallRuleType.TYPOSQUAT, FirewallAction.BLOCK,
+                "like one in 'secret'", new FirewallRuleViolation.Mentions(Set.of("secret", "open"), "like one here"));
+
+        assertThat(violation.toldTo(name -> true).reason()).isEqualTo("like one in 'secret'");
+        assertThat(violation.exemptedBy(null).toldTo("open"::equals).reason()).isEqualTo("like one here");
     }
 }

@@ -89,6 +89,20 @@ class AccessDataTest {
     }
 
     @Test
+    @DisplayName("a query that was running during a change does not bring the old state back")
+    void changedWhileLoading() {
+        var before = tables.user("deployer", "ci");
+        tables.deleteUser("deployer");
+        when(tables.userRepository.findById("deployer")).thenAnswer(call -> {
+            accessData.forget(new AccessChangedEvent());
+            return Optional.of(before);
+        }).thenReturn(Optional.empty());
+
+        assertThat(accessData.account("deployer")).as("asked before the change").isPresent();
+        assertThat(accessData.account("deployer")).isEmpty();
+    }
+
+    @Test
     @DisplayName("a repository that does not exist yet is not remembered as missing")
     void newRepository() {
         assertThat(accessData.formatOf("releases")).isEmpty();

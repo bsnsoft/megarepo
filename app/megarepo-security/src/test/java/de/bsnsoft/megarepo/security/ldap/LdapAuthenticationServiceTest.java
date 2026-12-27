@@ -26,12 +26,16 @@ import java.time.Instant;
 import java.util.Hashtable;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
+import javax.naming.ServiceUnavailableException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -252,8 +256,53 @@ class LdapAuthenticationServiceTest {
         assertNull(result);
     }
 
+    @SuppressWarnings("unchecked")
+    private LdapAuthenticationService directoryWith(LdapServerEntity server, boolean knowsTheAccount) throws NamingException {
+        BasicAttribute memberOf = new BasicAttribute("memberOf", "cn=developers,ou=groups,dc=example,dc=com");
+        BasicAttributes attributes = new BasicAttributes();
+        attributes.put(memberOf);
+        SearchResult entry = mock(SearchResult.class);
+        lenient().when(entry.getNameInNamespace()).thenReturn("uid=jdoe,ou=users,dc=example,dc=com");
+        NamingEnumeration<SearchResult> results = mock(NamingEnumeration.class);
+        when(results.hasMore()).thenReturn(knowsTheAccount);
+        lenient().when(results.next()).thenReturn(entry);
+        LdapContext context = mock(LdapContext.class);
+        when(context.search(anyString(), anyString(), any(SearchControls.class))).thenReturn(results);
+        lenient().when(context.getAttributes(anyString(), any(String[].class))).thenReturn(attributes);
+        LdapAuthenticationService spied = spy(service);
+        lenient().doReturn(context).when(spied).createContext(server);
+        return spied;
+    }
+
+    @Test
+    void lookUp_findsAnAccountAndItsGroupsWithoutAPassword() throws NamingException {
+        LdapServerEntity server = createTestServer("test-ldap");
+        when(ldapServerRepository.findAllByEnabledTrueOrderBySortOrder()).thenReturn(List.of(server));
+
+        assertEquals(new LdapAuthenticationService.Standing(true, Set.of("developers"), server.getId()),
+                directoryWith(server, true).lookUp("jdoe", server.getId()));
+        assertEquals(new LdapAuthenticationService.Standing(false, Set.of(), server.getId()),
+                directoryWith(server, false).lookUp("jdoe", null));
+        server.setLdapGroupsAsRoles(false);
+        assertEquals(new LdapAuthenticationService.Standing(false, null, server.getId()),
+                directoryWith(server, false).lookUp("jdoe", server.getId()));
+    }
+
+    /** Different people can have the same name in two directories. */
+    @Test
+    void lookUp_doesNotGuessWhichServerIsMeant() {
+        LdapServerEntity first = createTestServer("first");
+        LdapServerEntity second = createTestServer("second");
+        when(ldapServerRepository.findAllByEnabledTrueOrderBySortOrder()).thenReturn(List.of(first, second));
+
+        assertThrows(ServiceUnavailableException.class, () -> service.lookUp("jdoe", null));
+        assertThrows(ServiceUnavailableException.class, () -> service.lookUp("jdoe", UUID.randomUUID()));
+        assertThrows(NamingException.class, () -> service.lookUp("jdoe", second.getId()), "it cannot be reached");
+    }
+
     private static LdapServerEntity createTestServer(String name) {
         LdapServerEntity entity = new LdapServerEntity();
+        entity.setId(UUID.randomUUID());
         entity.setName(name);
         entity.setSortOrder(1);
         entity.setProtocol("ldap");

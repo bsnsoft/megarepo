@@ -50,7 +50,9 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.Base64;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
@@ -61,6 +63,7 @@ import java.util.Set;
 import java.util.function.BiFunction;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /**
  * Handles Docker Registry V2 API requests.
@@ -199,7 +202,7 @@ public class DockerRequestHandler implements FormatRequestHandler {
         log.debug("Docker PUT: repo={} path={}", repo.name(), path);
 
         if (repo.writePolicy() == WritePolicy.DENY) {
-            return writeRefused(400, "Repository is read only: " + repo.name());
+            return writeRefused(400, "Repository is read only: " + repo.displayName());
         }
 
         // PUT /v2/{name}/manifests/{reference} - push manifest
@@ -346,6 +349,37 @@ public class DockerRequestHandler implements FormatRequestHandler {
                 V2_CATALOG.matcher(path).matches() ? "repositories" : "tags",
                 limit,
                 "/repository/" + groupRepo.name() + "/" + path);
+    }
+
+    /**
+     * Before it pushes, a client looks for every layer and for the manifest.
+     *
+     * <p>A pull can begin with a HEAD for the manifest as well, and nothing in the protocol tells the
+     * two apart. This goes by what is asked for. Helm (4.0.5, recorded) asks for the digest of what it
+     * is about to push, and lists all types of manifests. Whoever accepts one type at most is taken for
+     * a push, too, and everybody else for a pull, also if they ask for a digest but would take
+     * anything. That other clients behave like this is an assumption. A wrong guess matters only
+     * while a proxy cannot reach its upstream: a push fails with 502, or a pull that would have
+     * failed with that is told 404.
+     */
+    @Override
+    public boolean asksBeforeUpload(String path, HttpServletRequest request) {
+        if (!"HEAD".equalsIgnoreCase(request.getMethod())) {
+            return false;
+        }
+        if (V2_BLOBS.matcher(path).matches()) {
+            return true;
+        }
+        Matcher manifest = V2_MANIFESTS.matcher(path);
+        if (!manifest.matches()) {
+            return false;
+        }
+        Set<String> accepted = Collections.list(request.getHeaders("Accept")).stream()
+                .flatMap(header -> Arrays.stream(header.split(",")))
+                .map(type -> type.split(";", 2)[0].trim())
+                .collect(Collectors.toSet());
+        boolean anything = accepted.remove("*/*");
+        return accepted.size() <= 1 || DockerDigest.isValid(manifest.group(2)) && !anything;
     }
 
     /** The login and the list of images are answered from here, whatever a rule says. */
@@ -742,7 +776,8 @@ public class DockerRequestHandler implements FormatRequestHandler {
     private FormatResponse tagMustStay(RepositoryConfig repo, String imageName, String tag) {
         String reason = "the tag " + imageName + ":" + tag + " already exists";
         return repo.writePolicy() == WritePolicy.ALLOW_ONCE
-                ? writeRefused(400, "Repository does not allow updating assets: " + repo.name() + " (" + reason + ")")
+                ? writeRefused(400, "Repository does not allow updating assets: " + repo.displayName()
+                        + " (" + reason + ")")
                 : writeRefused(403, WritePolicyGuard.replacingDeniedMessage(repo, reason));
     }
 

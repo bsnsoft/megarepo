@@ -12,6 +12,7 @@ import de.bsnsoft.megarepo.core.firewall.FirewallAction;
 import de.bsnsoft.megarepo.core.firewall.FirewallFailMode;
 import de.bsnsoft.megarepo.core.firewall.FirewallMode;
 import de.bsnsoft.megarepo.core.firewall.FirewallRuleType;
+import de.bsnsoft.megarepo.core.security.CallerPermissions;
 import de.bsnsoft.megarepo.repository.firewall.FirewallDecision;
 import de.bsnsoft.megarepo.repository.firewall.FirewallDownloadObserver;
 import de.bsnsoft.megarepo.repository.firewall.FirewallEnforcementService;
@@ -85,6 +86,9 @@ class RepositoryRouterTest {
     private RoutingRules routingRules;
 
     @Mock
+    private CallerPermissions caller;
+
+    @Mock
     private ActivityBroadcaster activityBroadcaster;
 
     @Mock
@@ -118,7 +122,8 @@ class RepositoryRouterTest {
                         Mockito.any()))
                 .thenAnswer(invocation -> notEnforcing(invocation.getArgument(3)));
         Mockito.lenient().when(formatRegistry.getPlugin("maven2")).thenReturn(formatPlugin);
-        router = new RepositoryRouter(repositoryConfigService, formatRegistry, groupHandler, auditService, activityBroadcaster, nvdFirewallService, firewallDownloadObserver, firewallEnforcementService, FirewallBlockProperties.defaults(), routingRules);
+        Mockito.lenient().when(caller.mayKnow(Mockito.any())).thenReturn(true);
+        router = new RepositoryRouter(repositoryConfigService, formatRegistry, groupHandler, auditService, activityBroadcaster, nvdFirewallService, firewallDownloadObserver, firewallEnforcementService, FirewallBlockProperties.defaults(), routingRules, caller);
     }
 
     @AfterEach

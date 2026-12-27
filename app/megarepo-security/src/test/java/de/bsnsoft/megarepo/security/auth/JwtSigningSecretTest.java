@@ -149,6 +149,6 @@ class JwtSigningSecretTest {
 
     private static String adminToken(JwtTokenProvider provider) {
         Instant now = Instant.now();
-        return provider.generateAccessToken("admin", Set.of("nx-admin"), null, now, now.plusSeconds(300));
+        return provider.generateAccessToken("admin", Set.of("nx-admin"), null, now, null, now.plusSeconds(300));
     }
 }

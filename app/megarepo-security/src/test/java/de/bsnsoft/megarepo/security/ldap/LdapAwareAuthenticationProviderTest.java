@@ -1,10 +1,18 @@
 package de.bsnsoft.megarepo.security.ldap;
 
 import de.bsnsoft.megarepo.database.entity.UserEntity;
+import de.bsnsoft.megarepo.database.repository.PrivilegeJpaRepository;
+import de.bsnsoft.megarepo.database.repository.RepositoryJpaRepository;
+import de.bsnsoft.megarepo.database.repository.RepositoryPermissionSettingsJpaRepository;
+import de.bsnsoft.megarepo.database.repository.RoleJpaRepository;
 import de.bsnsoft.megarepo.database.repository.UserJpaRepository;
+import de.bsnsoft.megarepo.security.auth.DirectoryCheck;
+import de.bsnsoft.megarepo.security.auth.VerifiedPasswords;
 import de.bsnsoft.megarepo.security.auth.ratelimit.KnownLogins;
 import de.bsnsoft.megarepo.security.auth.ratelimit.LoginRateLimiter;
 import de.bsnsoft.megarepo.security.auth.ratelimit.TooManyLoginAttemptsException;
+import de.bsnsoft.megarepo.security.rbac.AccessData;
+import java.time.Duration;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -24,6 +32,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -31,6 +40,8 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -41,7 +52,9 @@ class LdapAwareAuthenticationProviderTest {
     private static final String LOCAL_PASSWORD = "local-secret";
     private static final String DIRECTORY_PASSWORD = "directory-secret";
 
-    private final PasswordEncoder passwordEncoder = new BCryptPasswordEncoder(4);
+    private static final UUID SERVER = UUID.randomUUID();
+
+    private final PasswordEncoder passwordEncoder = spy(new BCryptPasswordEncoder(4));
 
     @Mock private UserJpaRepository users;
     @Mock private LdapAuthenticationService directory;
@@ -53,7 +66,12 @@ class LdapAwareAuthenticationProviderTest {
     void setUp() {
         provider = new LdapAwareAuthenticationProvider(
                 users, passwordEncoder, directory, new DirectoryRoles(users, database, event -> {}),
-                new LoginRateLimiter(mock(KnownLogins.class)));
+                new LoginRateLimiter(mock(KnownLogins.class)),
+                new VerifiedPasswords(
+                        new AccessData(mock(RepositoryPermissionSettingsJpaRepository.class),
+                                mock(RoleJpaRepository.class), mock(PrivilegeJpaRepository.class), users,
+                                mock(RepositoryJpaRepository.class)),
+                        Duration.ofSeconds(60)));
         lenient().when(users.save(any())).thenAnswer(call -> call.getArgument(0));
         lenient().when(users.findById(any())).thenReturn(Optional.empty());
         lenient().when(directory.authenticate(any(), any())).thenReturn(Optional.empty());
@@ -132,6 +150,61 @@ class LdapAwareAuthenticationProviderTest {
         assertThatThrownBy(() -> authenticate("admin", LOCAL_PASSWORD)).isInstanceOf(TooManyLoginAttemptsException.class);
     }
 
+    /** Whoever may not guess any more must not find out here either that a guess was right. */
+    @Test
+    void theBrakeCountsForAPasswordThatIsRememberedAsWell() {
+        account("admin", "default", "ACTIVE", "nx-admin");
+        authenticate("admin", LOCAL_PASSWORD);
+        for (int i = 0; i < 10; i++) {
+            String password = "guess " + i;
+            assertThatThrownBy(() -> authenticate("admin", password)).isInstanceOf(BadCredentialsException.class);
+        }
+
+        assertThatThrownBy(() -> authenticate("admin", LOCAL_PASSWORD)).isInstanceOf(TooManyLoginAttemptsException.class);
+    }
+
+    @Test
+    void aRightPasswordIsCheckedOnce() {
+        account("ci", "default", "ACTIVE", "nx-publisher");
+        directoryKnows("jdoe", Set.of());
+
+        for (int i = 0; i < 50; i++) {
+            Authentication ci = authenticate("ci", LOCAL_PASSWORD);
+            assertThat(authorities(ci)).containsExactly("ROLE_nx-publisher");
+            assertThat(ci.getDetails()).isNull();
+        }
+        verify(passwordEncoder, times(1)).matches(any(), any());
+
+        account("jdoe", "ldap", "ACTIVE", "nx-viewer");
+        for (int i = 0; i < 50; i++) {
+            assertThat(authenticate("jdoe", DIRECTORY_PASSWORD).getDetails())
+                    .isInstanceOfSatisfying(DirectoryCheck.class, check -> assertThat(check.server()).isEqualTo(SERVER));
+        }
+        verify(directory, times(1)).authenticate("jdoe", DIRECTORY_PASSWORD);
+    }
+
+    /** A directory finds its entry in any spelling. Here each spelling is an account of its own. */
+    @Test
+    void aNameInAnotherSpellingIsCheckedOnceAsWellAndNotTakenForTheFirst() {
+        List<String> spellings = List.of("max.muster", "Max.Muster");
+        spellings.forEach(name -> directoryKnows(name, Set.of()));
+        when(users.save(any())).thenAnswer(call -> {
+            UserEntity created = call.getArgument(0);
+            when(users.findById(created.getUserId())).thenReturn(Optional.of(created));
+            return created;
+        });
+
+        for (int i = 0; i < 20; i++) {
+            for (String name : spellings) {
+                assertThat(authenticate(name, DIRECTORY_PASSWORD).getName()).isEqualTo(name);
+            }
+        }
+
+        for (String name : spellings) {
+            verify(directory, times(1)).authenticate(name, DIRECTORY_PASSWORD);
+        }
+    }
+
     @Test
     void aNameUnknownHereIsCreatedFromTheDirectory() {
         directoryKnows("newcomer", Set.of());
@@ -144,7 +217,7 @@ class LdapAwareAuthenticationProviderTest {
     void anAccountCreatedLocallyDuringTheDirectoryLookupIsNotTakenOver() {
         lenient().when(directory.authenticate("late", DIRECTORY_PASSWORD)).thenAnswer(call -> {
             account("late", "default", "ACTIVE", "nx-admin");
-            return Optional.of(new LdapUserInfo("late", "Late", "late@example.com", Set.of()));
+            return Optional.of(new LdapUserInfo("late", "Late", "late@example.com", Set.of(), SERVER));
         });
 
         assertThatThrownBy(() -> authenticate("late", DIRECTORY_PASSWORD)).isInstanceOf(BadCredentialsException.class);
@@ -157,7 +230,7 @@ class LdapAwareAuthenticationProviderTest {
 
     private void directoryKnows(String user, Set<String> groups) {
         lenient().when(directory.authenticate(user, DIRECTORY_PASSWORD))
-                .thenReturn(Optional.of(new LdapUserInfo(user, "Jane Doe", user + "@example.com", groups)));
+                .thenReturn(Optional.of(new LdapUserInfo(user, "Jane Doe", user + "@example.com", groups, SERVER)));
     }
 
     private UserEntity account(String userId, String source, String status, String role) {

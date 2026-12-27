@@ -15,6 +15,7 @@ import de.bsnsoft.megarepo.core.format.FormatResponse.RedirectResponse;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfigService;
 import de.bsnsoft.megarepo.core.repository.RepositoryType;
+import de.bsnsoft.megarepo.core.security.CallerPermissions;
 import de.bsnsoft.megarepo.core.security.UploadPermission;
 import de.bsnsoft.megarepo.repository.firewall.FirewallBlockProperties;
 import de.bsnsoft.megarepo.repository.firewall.FirewallBlockResponse;
@@ -66,6 +67,7 @@ public class RepositoryRouter {
     private final FirewallEnforcementService firewallEnforcementService;
     private final FirewallBlockProperties firewallBlockProperties;
     private final RoutingRules routingRules;
+    private final CallerPermissions caller;
 
     public RepositoryRouter(
             RepositoryConfigService repositoryConfigService,
@@ -77,7 +79,8 @@ public class RepositoryRouter {
             FirewallDownloadObserver firewallDownloadObserver,
             FirewallEnforcementService firewallEnforcementService,
             FirewallBlockProperties firewallBlockProperties,
-            RoutingRules routingRules) {
+            RoutingRules routingRules,
+            CallerPermissions caller) {
         this.repositoryConfigService = repositoryConfigService;
         this.formatRegistry = formatRegistry;
         this.groupHandler = groupHandler;
@@ -88,6 +91,7 @@ public class RepositoryRouter {
         this.firewallEnforcementService = firewallEnforcementService;
         this.firewallBlockProperties = firewallBlockProperties;
         this.routingRules = routingRules;
+        this.caller = caller;
     }
 
     @RequestMapping(
@@ -733,13 +737,14 @@ public class RepositoryRouter {
             FirewallEvaluation verdict,
             FirewallBlockResponse.Context context)
             throws IOException {
+        FirewallEvaluation told = verdict.toldTo(caller::mayKnow, context.viaRepository());
         // npm shows the reason only if it is JSON, but does not ask for JSON when it publishes.
         boolean json = FirewallBlockResponse.prefersJson(request.getHeader("Accept"))
                 || context.upload() && String.valueOf(verdict.componentKey()).startsWith("pkg:npm/");
         response.setStatus(HttpServletResponse.SC_FORBIDDEN);
         response.setContentType(FirewallBlockResponse.contentType(json));
-        FirewallBlockResponse.headers(verdict, context).forEach(response::setHeader);
-        String body = FirewallBlockResponse.body(verdict, json, context);
+        FirewallBlockResponse.headers(told, context).forEach(response::setHeader);
+        String body = FirewallBlockResponse.body(told, json, context);
         // HEAD carries the headers but no body, same as any other response.
         if (!"HEAD".equalsIgnoreCase(request.getMethod())) {
             response.getWriter().write(body);
