@@ -33,6 +33,7 @@ import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasSize;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -204,6 +205,43 @@ class CleanupPolicyControllerTest {
                 .andExpect(status().isOk());
 
         verify(assignments, never()).replace(any(), any());
+    }
+
+    @Test
+    void updatePolicy_refusesAFormatThatItsRepositoriesDoNotHave() throws Exception {
+        var existing = createPolicyEntity("cleanup-old", "maven2", Map.of("lastBlobUpdated", 30));
+        when(cleanupPolicyRepository.findById("cleanup-old")).thenReturn(Optional.of(existing));
+        when(assignments.repositoryNames("cleanup-old")).thenReturn(List.of("maven-releases"));
+        when(repositoryJpaRepository.findByName("maven-releases"))
+                .thenReturn(Optional.of(createRepositoryEntity("maven-releases")));
+
+        mockMvc.perform(put("/api/v1/cleanup-policies/cleanup-old")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\": \"cleanup-old\", \"format\": \"npm\", \"criteria\": {\"lastBlobUpdated\": 30}}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message", containsString("maven-releases")));
+
+        verify(cleanupPolicyRepository, never()).saveAndFlush(any());
+    }
+
+    /** All formats include that of its repositories, and other changes have nothing to do with it. */
+    @Test
+    void updatePolicy_withoutRepositories_mayWidenOrKeepTheFormat() throws Exception {
+        when(cleanupPolicyRepository.saveAndFlush(any(CleanupPolicyEntity.class)))
+                .thenAnswer(call -> call.getArgument(0));
+        lenient().when(assignments.repositoryNames("cleanup-old")).thenReturn(List.of("maven-releases"));
+        lenient().when(repositoryJpaRepository.findByName("maven-releases"))
+                .thenReturn(Optional.of(createRepositoryEntity("maven-releases")));
+
+        for (String format : List.of("null", "\"\"", "\"maven2\"")) {
+            when(cleanupPolicyRepository.findById("cleanup-old")).thenReturn(Optional.of(
+                    createPolicyEntity("cleanup-old", "maven2", Map.of("lastBlobUpdated", 30))));
+            mockMvc.perform(put("/api/v1/cleanup-policies/cleanup-old")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"name\": \"cleanup-old\", \"format\": " + format
+                                    + ", \"criteria\": {\"lastBlobUpdated\": 60}}"))
+                    .andExpect(status().isOk());
+        }
     }
 
     @Test

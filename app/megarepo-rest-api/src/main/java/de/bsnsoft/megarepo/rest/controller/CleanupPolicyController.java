@@ -32,6 +32,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -106,6 +107,11 @@ public class CleanupPolicyController {
                 .orElseThrow(() -> new NotFoundException("Cleanup policy not found: " + name));
         requireValidPattern(request.criteria());
         var repositoryIds = repositoryIds(request);
+        if (repositoryIds.isEmpty() && !Objects.equals(request.format(), entity.getFormat())) {
+            // It keeps its repositories, so they have to fit as if the request had named them.
+            assignments.repositoryNames(name).forEach(repository ->
+                    repositoryJpaRepository.findByName(repository).ifPresent(assigned -> requireFormat(request, assigned)));
+        }
 
         entity.setFormat(request.format());
         entity.setNotes(request.notes());
@@ -184,13 +190,17 @@ public class CleanupPolicyController {
                 throw new ValidationException(
                         "'%s' is a group and stores nothing itself. Choose its members instead".formatted(name));
             }
-            if (request.format() != null && !request.format().isBlank()
-                    && !request.format().equals(repository.getFormat())) {
-                throw new ValidationException("The policy is for %s, but '%s' is a %s repository"
-                        .formatted(request.format(), name, repository.getFormat()));
-            }
+            requireFormat(request, repository);
             return repository.getId();
         }).toList());
+    }
+
+    private static void requireFormat(CreateCleanupPolicyRequest request, RepositoryEntity repository) {
+        if (request.format() != null && !request.format().isBlank()
+                && !request.format().equals(repository.getFormat())) {
+            throw new ValidationException("The policy is for %s, but '%s' is a %s repository"
+                    .formatted(request.format(), repository.getName(), repository.getFormat()));
+        }
     }
 
     private CleanupPolicyXO toXO(CleanupPolicyEntity entity) {

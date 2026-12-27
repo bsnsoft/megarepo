@@ -1012,7 +1012,8 @@ A cleanup policy deletes the files that meet all of its criteria:
 | `regex` | files whose whole path matches the regular expression |
 
 A policy applies to the repositories chosen in it, under *Repository → Cleanup Policies* or as
-`repositories` in the API. **Without a repository it deletes nothing.** That is the state of all
+`repositories` in the API. If the policy has a `format`, they must have the same, also when a request
+changes the format and leaves `repositories` out to keep them. **Without a repository it deletes nothing.** That is the state of all
 policies from before 0.12.0, since there was no way to choose one. The page shows which files a
 policy would delete at the moment, before it is saved; `POST /api/v1/cleanup-policies/preview`
 does the same. The preview selects exactly what the task would.
