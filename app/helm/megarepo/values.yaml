@@ -5,13 +5,14 @@ replicaCount: 1
 
 image:
   repository: bsnsoft/megarepo
-  # Pin a concrete release tag (e.g. "0.10.0-beta-16-g99736bc08b") for
-  # reproducible deployments. With the mutable "latest" tag the chart adds a
-  # per-release rollout annotation so every `helm upgrade` restarts the pod,
-  # and pullPolicy must stay "Always" so the node re-pulls instead of reusing
-  # a stale cached image.
-  tag: latest
-  pullPolicy: Always
+  # Empty: the release this chart belongs to (appVersion in Chart.yaml). An upgrade
+  # then happens when you upgrade the chart, not whenever a pod is restarted.
+  # Avoid "latest": any restart may install a new version, and migrate the database,
+  # without a backup.
+  tag: ""
+  # Empty: the default of Kubernetes, "Always" for the tag latest and "IfNotPresent"
+  # for any other.
+  pullPolicy: ""
 
 imagePullSecrets: []
 nameOverride: ""
@@ -50,8 +51,8 @@ persistence:
   size: 20Gi
   # Mount path inside the container. MegaRepo stores its artifacts in ./data below
   # its working directory, /opt/megarepo, so with any other path they are not on the
-  # volume and are gone with the pod. Change it only if you have created blob stores
-  # of your own under that other path; see docs/upgrade-guide.md.
+  # volume and are gone with the pod. If you change it, set MEGAREPO_DATA_DIRECTORY
+  # under "env" to the same path.
   mountPath: /opt/megarepo/data
 
 # Security context of the pod. The volume is made writable for fsGroup, the group the

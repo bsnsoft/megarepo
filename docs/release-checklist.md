@@ -22,8 +22,14 @@ a decision about what to call the current state, not a separate build.
       including a `Security` section if any authorization or credential handling
       changed
 - [ ] `README.md` current
-- [ ] Upgrade notes written if a migration changes existing data
-      ([upgrade-guide.md](upgrade-guide.md))
+- [ ] [upgrade-guide.md](upgrade-guide.md): every new migration is in the table under
+      "Migration History", and whatever an operator notices is under "Breaking Changes"
+- [ ] No migration that was in an earlier release has been changed. New ones have higher
+      numbers than all released ones. A column is removed one release after the last code
+      that reads it
+- [ ] `./tools/set-release-version.sh X.Y.Z`, committed: the version that
+      `docker-compose.prod.yml`, the Helm chart and the docs tell users to run. The
+      image exists a few minutes after the tag, so tag right after merging this
 
 ## Tag & build
 
@@ -32,10 +38,16 @@ a decision about what to call the current state, not a separate build.
 - [ ] `git push origin X.Y.Z` — the tag push triggers the same workflow
 - [ ] CI green for the tag
 - [ ] `bsnsoft/megarepo:X.Y.Z` visible on Docker Hub
-- [ ] `docker compose up` works against the published image
+- [ ] `docker compose -f docker-compose.prod.yml up` works against the published image
+- [ ] `test-projects/upgrade-test/test-upgrade.sh bsnsoft/megarepo:<previous> bsnsoft/megarepo:X.Y.Z`
+      passes: the published images, with a container that is replaced and volumes that stay
 
 ## Post-release
 
+- [ ] Record an installation of this release for the upgrade test of the next one:
+      `test-projects/upgrade-test/create-snapshot.sh` with the released JAR, commit the
+      new directory, and delete those of versions from which nobody upgrades any more
+      ([instructions](../test-projects/upgrade-test/README.md))
 - [ ] Download section on bsnsoft.de/megarepo updated
 - [ ] Announce, and if the release closes a security gap, say so plainly with
       what operators need to rotate

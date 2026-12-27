@@ -2,27 +2,27 @@
 
 ## Docker Images
 
-MegaRepo is published as a Docker image to two registries:
+MegaRepo is published on [Docker Hub](https://hub.docker.com/r/bsnsoft/megarepo/tags) as
+`bsnsoft/megarepo`, for everybody and without a login.
 
-- **Docker Hub** (public): `bsnsoft/megarepo` -- no authentication required
-- **GitLab Registry** (internal): `bsnsoft/megarepo` -- requires GitLab auth
+| Tag | What it is |
+|---|---|
+| `X.Y.Z` | A release. Run one of these |
+| `X.Y.Z-N-g<commit>` | A build of the main branch, `N` commits after the tag |
+| `latest` | The newest of all builds. It moves: any `docker compose pull` installs a new version and migrates the database, with or without a backup |
 
 ### Quick Start
 
-```bash
-docker pull bsnsoft/megarepo:latest
-```
-
-Or in a `docker-compose.yml`:
+Use `docker-compose.prod.yml` from the repository, or this short version of it:
 
 ```yaml
 services:
   megarepo:
-    image: bsnsoft/megarepo:latest
+    image: bsnsoft/megarepo:0.11.0
     ports:
       - "8080:8080"
     environment:
-      SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/megarepo
+      SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/megarepo?stringtype=unspecified
       SPRING_DATASOURCE_USERNAME: megarepo
       SPRING_DATASOURCE_PASSWORD: megarepo
     volumes:
@@ -48,13 +48,7 @@ The first start writes the initial password of `admin` to
 
 ## Docker Hub Publishing
 
-The CI pipeline pushes to Docker Hub automatically when `DOCKERHUB_USERNAME` is configured.
-
-### Required GitLab CI/CD Variables
-
-Set these in GitLab under **Settings > CI/CD > Variables**:
-
-- `DOCKERHUB_USERNAME`: Docker Hub username (e.g., `bsnsoft`)
-- `DOCKERHUB_TOKEN`: Docker Hub access token (create at https://hub.docker.com/settings/security)
-
-When these variables are not set, the pipeline skips the Docker Hub push and only publishes to the GitLab registry.
+GitHub Actions builds and publishes the image: every push to `main` and every tag, once
+the tests are green (`.github/workflows/ci.yml`, job `package`). The repository secrets
+`DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` are required. How a release is made is in
+[release-checklist.md](release-checklist.md).

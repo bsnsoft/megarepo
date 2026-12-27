@@ -57,6 +57,10 @@
 - **MegaRepo refuses to start on a database of a newer version** and says how to go on.
   An older image used to start after a failed upgrade and work with tables it does not
   know. This protects from 0.11.0 on; earlier versions only log a warning.
+- **A fixed version instead of `latest`** — `docker-compose.prod.yml` runs the version in
+  `MEGAREPO_VERSION` (`.env`), the Helm chart the release it belongs to. With `latest`,
+  any pull or rescheduled pod could install a new version and migrate the database
+  without a backup.
 
 ### Security
 - **An uploaded page cannot take over a session** — artifacts are served from the same
