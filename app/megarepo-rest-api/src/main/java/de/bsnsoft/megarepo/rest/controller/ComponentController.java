@@ -2,15 +2,16 @@ package de.bsnsoft.megarepo.rest.controller;
 
 import de.bsnsoft.megarepo.core.exception.NotFoundException;
 import de.bsnsoft.megarepo.core.exception.ValidationException;
+import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
+import de.bsnsoft.megarepo.core.repository.RepositoryConfigService;
 import de.bsnsoft.megarepo.database.entity.AssetEntity;
 import de.bsnsoft.megarepo.database.entity.ComponentEntity;
-import de.bsnsoft.megarepo.database.entity.GroupMemberEntity;
 import de.bsnsoft.megarepo.database.entity.RepositoryEntity;
 import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
-import de.bsnsoft.megarepo.database.repository.GroupMemberJpaRepository;
 import de.bsnsoft.megarepo.database.repository.RepositoryJpaRepository;
 import de.bsnsoft.megarepo.repository.ComponentService;
+import de.bsnsoft.megarepo.repository.group.GroupMemberResolver;
 import de.bsnsoft.megarepo.rest.dto.common.PageResponse;
 import de.bsnsoft.megarepo.rest.dto.component.AssetXO;
 import de.bsnsoft.megarepo.rest.dto.component.ComponentXO;
@@ -41,7 +42,8 @@ public class ComponentController {
     private final ComponentJpaRepository componentJpaRepository;
     private final AssetJpaRepository assetJpaRepository;
     private final RepositoryJpaRepository repositoryJpaRepository;
-    private final GroupMemberJpaRepository groupMemberJpaRepository;
+    private final RepositoryConfigService repositoryConfigService;
+    private final GroupMemberResolver groupMemberResolver;
     private final ComponentService componentService;
     private final RepositoryAccess repositoryAccess;
 
@@ -49,13 +51,15 @@ public class ComponentController {
             ComponentJpaRepository componentJpaRepository,
             AssetJpaRepository assetJpaRepository,
             RepositoryJpaRepository repositoryJpaRepository,
-            GroupMemberJpaRepository groupMemberJpaRepository,
+            RepositoryConfigService repositoryConfigService,
+            GroupMemberResolver groupMemberResolver,
             ComponentService componentService,
             RepositoryAccess repositoryAccess) {
         this.componentJpaRepository = componentJpaRepository;
         this.assetJpaRepository = assetJpaRepository;
         this.repositoryJpaRepository = repositoryJpaRepository;
-        this.groupMemberJpaRepository = groupMemberJpaRepository;
+        this.repositoryConfigService = repositoryConfigService;
+        this.groupMemberResolver = groupMemberResolver;
         this.componentService = componentService;
         this.repositoryAccess = repositoryAccess;
     }
@@ -92,10 +96,12 @@ public class ComponentController {
 
     private ResponseEntity<PageResponse<ComponentXO>> listGroupComponents(
             RepositoryEntity groupRepo, int page, String filter) {
-        List<GroupMemberEntity> members =
-                groupMemberJpaRepository.findByGroupRepoIdOrderBySortOrder(groupRepo.getId());
-        List<UUID> memberRepoIds = members.stream()
-                .map(GroupMemberEntity::getMemberRepoId)
+        // The repositories the group delivers from, so that the list shows what can be downloaded.
+        List<UUID> memberRepoIds = repositoryConfigService.getRepository(groupRepo.getName())
+                .map(groupMemberResolver::resolveMembers)
+                .orElse(List.of())
+                .stream()
+                .map(RepositoryConfig::id)
                 .toList();
 
         if (memberRepoIds.isEmpty()) {

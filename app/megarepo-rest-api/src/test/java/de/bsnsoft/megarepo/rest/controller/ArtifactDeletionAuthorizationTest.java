@@ -18,6 +18,7 @@ import de.bsnsoft.megarepo.repository.ActivityBroadcaster;
 import de.bsnsoft.megarepo.repository.AssetService;
 import de.bsnsoft.megarepo.repository.AuditService;
 import de.bsnsoft.megarepo.repository.ComponentService;
+import de.bsnsoft.megarepo.repository.group.GroupMemberResolver;
 import de.bsnsoft.megarepo.repository.proxy.UpstreamAvailability;
 import de.bsnsoft.megarepo.security.SecurityConfig;
 import de.bsnsoft.megarepo.security.auth.AnonymousAccessFilter;
@@ -400,10 +401,11 @@ class ArtifactDeletionAuthorizationTest {
                 ComponentJpaRepository componentRepo,
                 AssetJpaRepository assetRepo,
                 RepositoryJpaRepository repositoryRepo,
-                GroupMemberJpaRepository groupMemberRepo,
+                RepositoryConfigService configService,
                 ComponentService componentService) {
             return new ComponentController(
-                    componentRepo, assetRepo, repositoryRepo, groupMemberRepo, componentService,
+                    componentRepo, assetRepo, repositoryRepo, configService, new GroupMemberResolver(configService),
+                    componentService,
                     new RepositoryAccess(mock(AccessData.class), null, null, null));
         }
 

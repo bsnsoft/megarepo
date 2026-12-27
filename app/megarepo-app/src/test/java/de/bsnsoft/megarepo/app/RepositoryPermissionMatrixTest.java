@@ -297,8 +297,10 @@ class RepositoryPermissionMatrixTest {
     @Test
     @DisplayName("who may read a group sees what its members hold, and cannot change it")
     void componentsOfAGroupMember() throws Exception {
+        RepositoryEntity group = repositoryRepository.findByName(OTHER).orElseThrow();
+        group.setType("GROUP");
         var membership = new GroupMemberEntity();
-        membership.setGroupRepoId(repositoryRepository.findByName(OTHER).orElseThrow().getId());
+        membership.setGroupRepoId(group.getId());
         membership.setMemberRepoId(REPOSITORY_ID);
         when(groupMemberRepository.findAll()).thenReturn(List.of(membership));
 
@@ -373,6 +375,8 @@ class RepositoryPermissionMatrixTest {
         repository.setId(id);
         repository.setName(name);
         repository.setFormat("raw");
+        repository.setType("HOSTED");
+        repository.setOnline(true);
         when(repositoryRepository.findById(id)).thenReturn(Optional.of(repository));
         when(repositoryRepository.findByName(name)).thenReturn(Optional.of(repository));
         return repository;

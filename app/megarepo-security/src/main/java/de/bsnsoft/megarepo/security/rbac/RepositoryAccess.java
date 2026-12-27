@@ -1,5 +1,7 @@
 package de.bsnsoft.megarepo.security.rbac;
 
+import de.bsnsoft.megarepo.core.repository.GroupExpansion;
+import de.bsnsoft.megarepo.core.repository.RepositoryType;
 import de.bsnsoft.megarepo.core.security.PrivilegeEvaluator;
 import de.bsnsoft.megarepo.core.security.PrivilegeType;
 import de.bsnsoft.megarepo.core.security.RepositoryAction;
@@ -13,9 +15,9 @@ import org.springframework.stereotype.Component;
 
 import java.util.Comparator;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -109,6 +111,21 @@ public class RepositoryAccess {
         }
     }
 
+    /**
+     * Refuses to let a group pass uploads on to a repository the caller may not publish to
+     * themselves, for the same reason. The permission on the group covers replacing as well.
+     */
+    public void requireMayUploadThroughGroup(String writableMember) {
+        String format = accessData.permissionsEnforced() ? accessData.formatOf(writableMember).orElse(null) : null;
+        boolean mayPublish = mayUse(RepositoryAction.ADD, format, writableMember)
+                && mayUse(RepositoryAction.EDIT, format, writableMember);
+        if (!mayPublish && !mayManage(RepositoryAction.EDIT, format, writableMember)) {
+            throw new RepositoryAccessDeniedException(
+                    "You may not publish to the repository '%s', so you cannot make it the writable member of a group"
+                            .formatted(writableMember));
+        }
+    }
+
     /** What the caller may see, for a list or a search. Ask once per request. */
     public Visibility visibility() {
         if (seesEverything()) {
@@ -126,10 +143,13 @@ public class RepositoryAccess {
                 .filter(repo -> sees(roles, repo.getFormat(), repo.getName()))
                 .sorted(Comparator.comparing(RepositoryEntity::getName))
                 .toList();
+        var repositories = new StoredRepositories(all, members);
         Map<UUID, RepositoryEntity> shownAs = new HashMap<>();
-        for (RepositoryEntity group : readable) {
-            addMembers(group.getId(), group, members, shownAs, new HashSet<>());
-        }
+        // What a group does not deliver is not shown as its content either.
+        readable.stream()
+                .filter(repo -> repositories.isGroup(repo) && repo.isOnline())
+                .forEach(group -> GroupExpansion.expand(group, repositories)
+                        .forEach(member -> shownAs.putIfAbsent(member.getId(), group)));
         readable.forEach(repo -> shownAs.put(repo.getId(), repo));
         return new Visibility(shownAs);
     }
@@ -140,20 +160,6 @@ public class RepositoryAccess {
                 || has(roles, PrivilegeType.REPOSITORY_VIEW, RepositoryAction.READ, format, repositoryName);
     }
 
-    private static void addMembers(
-            UUID groupId,
-            RepositoryEntity shown,
-            Map<UUID, List<UUID>> members,
-            Map<UUID, RepositoryEntity> shownAs,
-            Set<UUID> visited) {
-        if (visited.add(groupId)) {
-            for (UUID member : members.getOrDefault(groupId, List.of())) {
-                shownAs.putIfAbsent(member, shown);
-                addMembers(member, shown, members, shownAs, visited);
-            }
-        }
-    }
-
     private boolean has(
             Set<String> roles, PrivilegeType type, RepositoryAction action, String format, String repositoryName) {
         return privileges.hasPermission(roles, type, action, format, repositoryName);
@@ -162,6 +168,34 @@ public class RepositoryAccess {
     private static Set<String> callerRoles() {
         Authentication caller = SecurityContextHolder.getContext().getAuthentication();
         return caller == null ? Set.of() : RepositoryAuthorization.rolesOf(caller);
+    }
+
+    /** All repositories and memberships, read once for all groups. */
+    private record StoredRepositories(Map<UUID, RepositoryEntity> all, Map<UUID, List<UUID>> memberIds)
+            implements GroupExpansion.Repositories<RepositoryEntity> {
+
+        @Override
+        public UUID id(RepositoryEntity repository) {
+            return repository.getId();
+        }
+
+        @Override
+        public boolean isOnline(RepositoryEntity repository) {
+            return repository.isOnline();
+        }
+
+        @Override
+        public boolean isGroup(RepositoryEntity repository) {
+            return RepositoryType.GROUP.name().equals(repository.getType());
+        }
+
+        @Override
+        public List<RepositoryEntity> members(RepositoryEntity group) {
+            return memberIds.getOrDefault(group.getId(), List.of()).stream()
+                    .map(all::get)
+                    .filter(Objects::nonNull)
+                    .toList();
+        }
     }
 
     /**

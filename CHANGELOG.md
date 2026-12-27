@@ -23,6 +23,11 @@
   [docs/upgrade-guide.md](docs/upgrade-guide.md#tokens-end-with-their-account).
 - **A disabled LDAP account stays disabled** — its next login made it active again.
 
+### Fixed
+- **The components of a group are complete** — the list left out what comes from a group
+  inside the group, and showed components of members that are offline, which the group does
+  not deliver. It now consists of the same repositories as the downloads.
+
 ## 0.11.0 (2026-12-27)
 
 Before upgrading, read [Breaking Changes](docs/upgrade-guide.md#breaking-changes) in the upgrade guide.

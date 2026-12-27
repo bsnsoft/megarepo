@@ -537,7 +537,8 @@ place that does:
   metrics, and checks name, format and group members when a repository is created or changed.
 
 For a group, the permission on the group is enough, as in Nexus. Content of members that the
-caller may not read is shown under the name of the group.
+caller may not read is shown under the name of the group. `GroupExpansion` says what a group
+consists of, nested groups included, for serving as well as for lists and search.
 
 `AccessData` keeps the switch, the roles, the accounts and the formats of repositories in
 memory for 30 seconds, so authorizing a download takes no query. A change is effective at once

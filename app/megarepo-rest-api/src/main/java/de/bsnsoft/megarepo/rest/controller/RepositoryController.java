@@ -237,22 +237,41 @@ public class RepositoryController {
 
     /** Checks the repositories that a change adds to a group, as members or to upload to. */
     private void requireMayGroup(Map<String, Object> before, Map<String, Object> after) {
-        var added = new LinkedHashSet<>(groupedRepositories(after));
-        added.removeAll(groupedRepositories(before));
+        var added = new LinkedHashSet<>(memberNames(after));
+        added.removeAll(memberNames(before));
         added.forEach(repositoryAccess::requireMayGroup);
+        writableMember(after)
+                .filter(writable -> !writableMember(before).equals(Optional.of(writable)))
+                .ifPresent(repositoryAccess::requireMayUploadThroughGroup);
     }
 
-    private static Set<String> groupedRepositories(Map<String, Object> attributes) {
+    private static Set<String> memberNames(Map<String, Object> attributes) {
         var names = new LinkedHashSet<String>();
-        if (attributes.get("group") instanceof Map<?, ?> group) {
-            if (group.get("memberNames") instanceof List<?> members) {
-                members.forEach(member -> names.add(String.valueOf(member)));
-            }
-            if (group.get("writableMember") instanceof String writable && !writable.isBlank()) {
-                names.add(writable);
-            }
+        if (attributes.get("group") instanceof Map<?, ?> group && group.get("memberNames") instanceof List<?> members) {
+            members.forEach(member -> names.add(String.valueOf(member)));
         }
         return names;
+    }
+
+    private static Optional<String> writableMember(Map<String, Object> attributes) {
+        return attributes.get("group") instanceof Map<?, ?> group
+                        && group.get("writableMember") instanceof String writable
+                        && !writable.isBlank()
+                ? Optional.of(writable)
+                : Optional.empty();
+    }
+
+    /** The settings of a group as the caller may see them: without the names of members they may not know. */
+    private Map<String, Object> groupAttributes(RepositoryEntity group, RepositoryAccess.Visibility visibility) {
+        var attributes = withMemberNames(group.getAttributes(), memberNames(group, visibility));
+        boolean namesWritable = mayChange(group) || writableMember(attributes)
+                .flatMap(repositoryJpaRepository::findByName)
+                .filter(visibility::names)
+                .isPresent();
+        if (!namesWritable && attributes.get("group") instanceof Map<?, ?> settings) {
+            settings.remove("writableMember");
+        }
+        return attributes;
     }
 
     private static boolean isHosted(String type) {
@@ -391,7 +410,7 @@ public class RepositoryController {
         // For group repos, include member names in attributes
         var attrs = entity.getAttributes();
         if ("GROUP".equalsIgnoreCase(entity.getType())) {
-            attrs = withMemberNames(attrs, memberNames(entity, visibility));
+            attrs = groupAttributes(entity, visibility);
         }
 
         long componentCount = componentJpaRepository.countByRepositoryId(entity.getId());

@@ -162,6 +162,51 @@ class RepositoryPermissionsEndToEndTest extends HostedRepositoryTestBase {
     }
 
     @Test
+    @DisplayName("a group in a group: lists and search show what the outer group delivers, and nothing else")
+    void nestedGroups() {
+        createHosted("nested-hosted", "raw", Map.of());
+        createHosted("nested-offline", "raw", Map.of());
+        put("/repository/nested-hosted/dir/nested-online.txt", "content");
+        put("/repository/nested-offline/dir/nested-gone.txt", "content");
+        createRepository("inner-group", "raw", "GROUP", Map.of("group", Map.of(
+                "memberNames", List.of("nested-hosted", "nested-offline"), "writableMember", "nested-hosted")));
+        createRepository("outer-group", "raw", "GROUP", Map.of("group", Map.of(
+                "memberNames", List.of("inner-group"), "writableMember", "inner-group")));
+        String online = componentId("nested-hosted");
+        String offline = componentId("nested-offline");
+        assertThat(putJson("/api/v1/repositories/nested-offline", Map.of("online", false, "attributes", Map.of()))
+                        .status())
+                .isEqualTo(200);
+        createRole("outer-reader", "nx-repository-view-raw-outer-group-browse",
+                "nx-repository-view-raw-outer-group-read", "nx-repository-view-raw-outer-group-add");
+        createUser("olga", "outer-reader");
+
+        assertThat(as("olga", "GET", "/repository/outer-group/dir/nested-online.txt", null).body()).isEqualTo("content");
+        assertThat(as("olga", "GET", "/repository/outer-group/dir/nested-gone.txt", null).status()).isEqualTo(404);
+        for (String inside : List.of("inner-group", "nested-hosted")) {
+            assertThat(as("olga", "GET", "/repository/" + inside + "/dir/nested-online.txt", null).status())
+                    .as(inside).isEqualTo(403);
+        }
+
+        for (String list : List.of("/api/v1/components?repository=outer-group", "/api/v1/search?q=nested-")) {
+            JsonNode items = as("olga", "GET", list, null).json().path("items");
+            assertThat(items).as(list).hasSize(1);
+            assertThat(items.path(0).path("id").asText()).as(list).isEqualTo(online);
+            assertThat(items.path(0).path("repository").asText()).as(list).isEqualTo("outer-group");
+        }
+        assertThat(as("olga", "GET", "/api/v1/components/" + online, null).status()).isEqualTo(200);
+        assertThat(as("olga", "GET", "/api/v1/components/" + offline, null).status()).isEqualTo(403);
+        for (String path : List.of("/api/v1/repositories", "/api/v1/repositories/outer-group",
+                "/api/v1/repositories/outer-group/members")) {
+            assertThat(as("olga", "GET", path, null).body()).as(path).doesNotContain("inner-group", "nested-");
+        }
+
+        assertThat(as("olga", "PUT", "/repository/outer-group/new.txt", "1").status()).isEqualTo(201);
+        assertThat(get("/repository/nested-hosted/new.txt").body()).isEqualTo("1");
+        assertThat(as("olga", "PUT", "/repository/outer-group/new.txt", "2").status()).isEqualTo(403);
+    }
+
+    @Test
     @DisplayName("add without edit: publishing yes, replacing no, in every format and on every way")
     void addOnly() {
         for (String format : List.of("raw", "maven2", "npm", "docker")) {
@@ -251,6 +296,19 @@ class RepositoryPermissionsEndToEndTest extends HostedRepositoryTestBase {
                 .isEqualTo(403);
         assertThat(as("martha", "PUT", "/api/v1/repositories/martha-group/members", "[\"own-files\"]").status())
                 .isEqualTo(200);
+
+        Map<String, Object> passOn = Map.of("online", true, "attributes",
+                Map.of("group", Map.of("memberNames", List.of("own-files"), "writableMember", "own-files")));
+        assertThat(as("martha", "PUT", "/api/v1/repositories/martha-group",
+                                JSON.valueToTree(passOn).toString()).status())
+                .as("own-files is hers to read, not to publish to")
+                .isEqualTo(403);
+        assertThat(putJson("/api/v1/repositories/martha-group", passOn).status()).isEqualTo(200);
+        assertThat(as("martha", "PUT", "/api/v1/repositories/martha-group/members", "[]").status()).isEqualTo(200);
+        assertThat(as("martha", "GET", "/api/v1/repositories/martha-group", null).json()
+                        .path("attributes").path("group").path("writableMember").asText())
+                .as("changing the members leaves the other settings alone")
+                .isEqualTo("own-files");
         assertThat(as("martha", "DELETE", "/api/v1/repositories/own-files", null).status()).isEqualTo(403);
         assertThat(as("martha", "DELETE", "/api/v1/repositories/martha-files", null).status()).isEqualTo(204);
 

@@ -550,9 +550,11 @@ Built-in roles, which cannot be changed:
 Some rules to know:
 
 - **Groups.** The permission on the group decides. Whoever may read a group can download what
-  its members hold, without any permission for the members themselves; the same goes for
-  uploads that a group passes on to a member. Therefore only somebody who may read a repository
-  (or change its settings) can put it into a group.
+  its members hold, those of groups inside it included, without any permission for the members
+  themselves; the same goes for uploads that a group passes on to a member. Therefore only
+  somebody who may read a repository can put it into a group, and only somebody who may add
+  and edit there can make it the writable member. Permission to change the settings of that
+  repository is enough for both.
 - **Anonymous access comes first for reading.** While it is on, everybody can download what the
   role of `anonymous` allows, whatever their own role says: Maven, for example, asks without
   credentials first. To keep a repository from being read, restrict that role as well, or
