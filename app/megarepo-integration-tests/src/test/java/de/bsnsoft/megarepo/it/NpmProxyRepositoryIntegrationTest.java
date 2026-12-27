@@ -484,7 +484,7 @@ class NpmProxyRepositoryIntegrationTest extends BaseIntegrationTest {
         ResponseEntity<String> response = restTemplate.exchange(
                 URI.create(baseUrl() + "/api/v1/security/auth/login"),
                 HttpMethod.POST,
-                new HttpEntity<>(Map.of("username", "admin", "password", "admin123"), headers),
+                new HttpEntity<>(Map.of("username", "admin", "password", ADMIN_PASSWORD), headers),
                 String.class);
         assertEquals(HttpStatus.OK, response.getStatusCode(), "admin login failed, body: " + response.getBody());
         return objectMapper.readTree(response.getBody()).path("token").asText();

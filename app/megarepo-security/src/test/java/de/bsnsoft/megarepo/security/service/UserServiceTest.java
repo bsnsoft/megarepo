@@ -17,6 +17,8 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 
@@ -25,6 +27,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -34,13 +37,15 @@ class UserServiceTest {
     @Mock
     private UserJpaRepository userJpaRepository;
 
+    private final List<Object> events = new ArrayList<>();
+
     private PasswordEncoder passwordEncoder;
     private UserService userService;
 
     @BeforeEach
     void setUp() {
         passwordEncoder = new BCryptPasswordEncoder();
-        userService = new UserService(userJpaRepository, passwordEncoder);
+        userService = new UserService(userJpaRepository, passwordEncoder, events::add);
     }
 
     @AfterEach
@@ -57,7 +62,7 @@ class UserServiceTest {
     private static void authenticateAsAdmin() {
         SecurityContextHolder.getContext()
                 .setAuthentication(new UsernamePasswordAuthenticationToken(
-                        "admin", null, java.util.List.of(new SimpleGrantedAuthority("ROLE_nx-admin"))));
+                        "admin", null, List.of(new SimpleGrantedAuthority("ROLE_nx-admin"))));
     }
 
     @Test
@@ -127,6 +132,84 @@ class UserServiceTest {
         verify(userJpaRepository).save(captor.capture());
 
         assertEquals(UserStatus.ACTIVE.name(), captor.getValue().getStatus());
+    }
+
+    /**
+     * The value every installation used to start with. It is public, so it must not
+     * come back through any of the three ways a password can be set.
+     */
+    @Test
+    void publishedDefaultPassword_isRefusedEverywhere() {
+        authenticateAsAdmin();
+        UserEntity existing = userWithPassword("admin", "current-password", UserStatus.CHANGE_PASSWORD);
+        when(userJpaRepository.findById("admin")).thenReturn(Optional.of(existing));
+
+        for (String published : List.of("admin123", " admin123 ")) {
+            assertThrows(IllegalArgumentException.class, () -> userService.changePassword("admin", published));
+            assertThrows(
+                    IllegalArgumentException.class,
+                    () -> userService.changePasswordWithVerification("admin", "current-password", published));
+            assertThrows(
+                    IllegalArgumentException.class,
+                    () -> userService.createUser("new", "N", "U", "n@example.com", published, Set.of("nx-viewer")));
+        }
+
+        assertUnchanged(existing, "current-password", UserStatus.CHANGE_PASSWORD);
+    }
+
+    /**
+     * Otherwise "change your password" could be answered with the same password, and
+     * the account would count as secured with nothing changed.
+     */
+    @Test
+    void currentPassword_isRefusedAsNewPassword() {
+        UserEntity existing = userWithPassword("admin", "current-password", UserStatus.CHANGE_PASSWORD);
+        when(userJpaRepository.findById("admin")).thenReturn(Optional.of(existing));
+
+        assertThrows(
+                IllegalArgumentException.class, () -> userService.changePassword("admin", "current-password"));
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> userService.changePasswordWithVerification("admin", "current-password", "current-password"));
+
+        assertUnchanged(existing, "current-password", UserStatus.CHANGE_PASSWORD);
+    }
+
+    @Test
+    void changePasswordWithVerification_replacesTheShippedPassword() {
+        UserEntity existing = userWithPassword("admin", "admin123", UserStatus.CHANGE_PASSWORD);
+        when(userJpaRepository.findById("admin")).thenReturn(Optional.of(existing));
+
+        userService.changePasswordWithVerification("admin", "admin123", "a-password-of-my-own");
+
+        assertTrue(passwordEncoder.matches("a-password-of-my-own", existing.getPasswordHash()));
+        assertEquals(UserStatus.ACTIVE.name(), existing.getStatus());
+        assertEquals(List.of(new PasswordChangedEvent("admin")), events);
+    }
+
+    @Test
+    void changePassword_announcesTheChange() {
+        UserEntity existing = userWithPassword("alice", "current-password", UserStatus.ACTIVE);
+        when(userJpaRepository.findById("alice")).thenReturn(Optional.of(existing));
+
+        userService.changePassword("alice", "a-password-of-my-own");
+
+        assertEquals(List.of(new PasswordChangedEvent("alice")), events);
+    }
+
+    private UserEntity userWithPassword(String userId, String password, UserStatus status) {
+        UserEntity user = new UserEntity();
+        user.setUserId(userId);
+        user.setPasswordHash(passwordEncoder.encode(password));
+        user.setStatus(status.name());
+        return user;
+    }
+
+    private void assertUnchanged(UserEntity user, String password, UserStatus status) {
+        verify(userJpaRepository, never()).save(any());
+        assertTrue(passwordEncoder.matches(password, user.getPasswordHash()));
+        assertEquals(status.name(), user.getStatus());
+        assertEquals(List.of(), events);
     }
 
     @Test

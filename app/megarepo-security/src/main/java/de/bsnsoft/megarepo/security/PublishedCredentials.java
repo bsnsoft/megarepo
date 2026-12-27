@@ -1,5 +1,7 @@
 package de.bsnsoft.megarepo.security;
 
+import org.springframework.security.crypto.password.PasswordEncoder;
+
 import java.util.Set;
 
 /**
@@ -24,7 +26,30 @@ public final class PublishedCredentials {
             "your-secret-here",
             "your-secure-random-secret");
 
+    /** Initial password of {@code admin} and {@code anonymous} in earlier versions, printed in the README. */
+    private static final String DEFAULT_PASSWORD = "admin123";
+
+    /** The hashes V2 and V3 seed. V21 retires them, but not for an existing {@code admin}. */
+    private static final Set<String> PASSWORD_HASHES = Set.of(
+            "$2a$10$kP5UMwSLkIITjQpBVfVJ4OLbszEagEoO5k1gIpmB7Ox2VmSTSEG3C",
+            "$2a$10$PA.MVRspi1fFbheoNZtGOOTeOY9Q2LiaHZKbkWRORPF5wvvpKHhQS");
+
     private PublishedCredentials() {}
+
+    /** Whether {@code password} is the default password of earlier versions. */
+    public static boolean isPassword(String password) {
+        return password != null && DEFAULT_PASSWORD.equals(password.strip());
+    }
+
+    /** Whether {@code passwordHash} is exactly what a migration seeded, so nobody has changed it since. */
+    public static boolean isPasswordHash(String passwordHash) {
+        return passwordHash != null && PASSWORD_HASHES.contains(passwordHash);
+    }
+
+    /** Whether {@code passwordHash}, however salted, is a hash of the default password. */
+    public static boolean isHashOfPassword(String passwordHash, PasswordEncoder encoder) {
+        return encoder.matches(DEFAULT_PASSWORD, passwordHash);
+    }
 
     /** Whether {@code secret} is one of the JWT signing keys from the documentation. */
     public static boolean isJwtSecret(String secret) {

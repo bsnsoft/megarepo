@@ -99,7 +99,10 @@ megarepo:
       # session), so active users are never logged out mid-work.
       access-token-expiry: 12h
       refresh-token-expiry: 7d
-    default-admin-password: admin123
+    # Password of "admin" on a new installation. Leave empty to have a random one
+    # generated and written to <data-directory>/admin.password. Applied only while
+    # nobody has chosen a password; never overwrites one.
+    default-admin-password: ""
   proxy:
     user-agent: MegaRepo/1.0
     connect-timeout: 10s
