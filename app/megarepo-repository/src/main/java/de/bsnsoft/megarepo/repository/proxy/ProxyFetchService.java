@@ -389,8 +389,8 @@ public class ProxyFetchService {
         }
 
         try {
-            RemoteHttpClient.RemoteResponse response = upstreamAvailability.ask(
-                    repo, () -> fetchFromRemote(repo, fetch.url(), fetch.options().requestHeaders()));
+            RemoteHttpClient.RemoteResponse response = upstreamAvailability.ask(repo, () ->
+                    UpstreamAccess.of(repo).fetch(remoteHttpClient, fetch.url(), fetch.options().requestHeaders()));
             answered.complete(null);
             int status = response.statusCode();
 
@@ -622,80 +622,6 @@ public class ProxyFetchService {
                 "Proxy repository '%s' has no remoteUrl configured".formatted(repo.name()));
     }
 
-    private RemoteHttpClient.RemoteResponse fetchFromRemote(
-            RepositoryConfig repo, String fullUrl, Map<String, String> extraHeaders) throws IOException {
-        Optional<ProxyAuth> auth = getProxyAuth(repo);
-        Optional<RemoteHttpClient.HttpProxyConfig> httpProxy = getHttpProxyConfig(repo);
-        Map<String, String> headers = extraHeaders == null ? Map.of() : extraHeaders;
-
-        if (auth.isPresent() && httpProxy.isPresent()) {
-            ProxyAuth credentials = auth.get();
-            return remoteHttpClient.fetchWithAuthViaProxy(
-                    fullUrl, credentials.username(), credentials.password(), httpProxy.get(), headers);
-        } else if (auth.isPresent()) {
-            ProxyAuth credentials = auth.get();
-            return remoteHttpClient.fetchWithAuth(
-                    fullUrl, credentials.username(), credentials.password(), headers);
-        } else if (httpProxy.isPresent()) {
-            return remoteHttpClient.fetchViaProxy(fullUrl, headers, httpProxy.get());
-        }
-        return remoteHttpClient.fetch(fullUrl, headers);
-    }
-
-    @SuppressWarnings("unchecked")
-    private Optional<RemoteHttpClient.HttpProxyConfig> getHttpProxyConfig(RepositoryConfig repo) {
-        Object proxyObj = repo.attributes().get("proxy");
-        if (proxyObj instanceof Map<?, ?> proxyMap) {
-            Object httpProxyObj = proxyMap.get("httpProxy");
-            if (httpProxyObj instanceof Map<?, ?> httpProxyMap) {
-                Object host = httpProxyMap.get("host");
-                Object port = httpProxyMap.get("port");
-                if (host instanceof String h && port != null) {
-                    int p = port instanceof Number n ? n.intValue() : Integer.parseInt(port.toString());
-                    Object username = httpProxyMap.get("username");
-                    Object password = httpProxyMap.get("password");
-                    if (username instanceof String u && password instanceof String pw) {
-                        return Optional.of(new RemoteHttpClient.HttpProxyConfig(h, p, u, pw));
-                    }
-                    return Optional.of(new RemoteHttpClient.HttpProxyConfig(h, p));
-                }
-            }
-        }
-        return Optional.empty();
-    }
-
-    /**
-     * Reads upstream authentication credentials from the repository's proxy attributes.
-     * Supports two formats:
-     * <ul>
-     *   <li>{@code proxy.username} / {@code proxy.password} — simple flat format (preferred)</li>
-     *   <li>{@code proxy.authentication.username} / {@code proxy.authentication.password} — nested format (backward compat)</li>
-     * </ul>
-     */
-    @SuppressWarnings("unchecked")
-    private Optional<ProxyAuth> getProxyAuth(RepositoryConfig repo) {
-        Object proxyObj = repo.attributes().get("proxy");
-        if (proxyObj instanceof Map<?, ?> proxyMap) {
-            // Preferred: flat proxy.username / proxy.password
-            Object username = proxyMap.get("username");
-            Object password = proxyMap.get("password");
-            if (username instanceof String u && !u.isBlank() && password instanceof String p) {
-                return Optional.of(new ProxyAuth(u, p));
-            }
-
-            // Backward compat: nested proxy.authentication.username / proxy.authentication.password
-            Object authObj = proxyMap.get("authentication");
-            if (authObj instanceof Map<?, ?> authMap) {
-                Object authUsername = authMap.get("username");
-                Object authPassword = authMap.get("password");
-                if (authUsername instanceof String u2 && authPassword instanceof String p2) {
-                    return Optional.of(new ProxyAuth(u2, p2));
-                }
-            }
-        }
-        return Optional.empty();
-    }
-
     /**
      * Closes an upstream response body, tolerating a {@code null} stream.
      *
@@ -729,8 +655,6 @@ public class ProxyFetchService {
         }
         return null;
     }
-
-    private record ProxyAuth(String username, String password) {}
 
     /**
      * Remembers a failure to read from the upstream, so that it can be told apart

@@ -342,6 +342,10 @@ Notes:
   never logged.
 - Per-repository HTTP proxy settings (repository attribute `proxy.httpProxy`)
   take precedence over the global outbound proxy for that repository.
+- **Two logins.** A repository can log in at its upstream while the forward proxy wants a
+  login of its own. The proxy password goes to the proxy only and the upstream password to
+  the upstream only. For `http://` upstreams the proxy can read the whole request, the
+  upstream login included; use `https://` upstreams.
 
 #### Configuring the proxy in the UI (System → HTTP)
 
@@ -644,6 +648,13 @@ curl -X POST http://localhost:8080/api/v1/repositories \
 ```
 
 #### Upstream credentials
+
+The login is sent to the server in `remoteUrl` and to no other: same scheme, host and port,
+or `https` on port 443 instead of `http` on port 80. If the upstream redirects to another
+server, or its metadata links to one, as PyPI indexes and NuGet service indexes may, that
+request goes without the login. If such a server refuses access, the log names it. If it is
+the same server under another name, use that address as `remoteUrl`.
+
 
 If the upstream needs a login, add `username` and `password` to `attributes.proxy`
 (or fill in **Upstream Authentication** when you edit the repository in the web UI).

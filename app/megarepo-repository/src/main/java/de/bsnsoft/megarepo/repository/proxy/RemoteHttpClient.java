@@ -7,9 +7,7 @@ import org.springframework.stereotype.Component;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.net.Authenticator;
 import java.net.InetSocketAddress;
-import java.net.PasswordAuthentication;
 import java.net.Proxy;
 import java.net.ProxySelector;
 import java.net.SocketAddress;
@@ -45,10 +43,10 @@ public class RemoteHttpClient {
     private final int retryOnTimeout;
 
     /**
-     * Cache of HttpClient instances keyed by proxy config string (host:port[:user]).
-     * Avoids creating a new HttpClient on every proxied request.
+     * Clients for repositories with an HTTP proxy of their own, by its settings. The password
+     * is one of them: a new one needs a new client.
      */
-    private final ConcurrentHashMap<String, HttpClient> proxyClientCache = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<HttpProxyConfig, HttpClient> proxyClientCache = new ConcurrentHashMap<>();
 
     public RemoteHttpClient(
             @Value("${megarepo.proxy.connect-timeout:5s}") Duration connectTimeout,
@@ -88,9 +86,8 @@ public class RemoteHttpClient {
      * {@code JAVA_TOOL_OPTIONS}) keep working exactly as before.
      */
     private static HttpClient buildDefaultClient(Duration connectTimeout, OutboundProxyProperties outboundProxy) {
-        var builder = HttpClient.newBuilder()
-                .connectTimeout(connectTimeout)
-                .followRedirects(HttpClient.Redirect.NORMAL);
+        var builder = HttpClient.newBuilder().connectTimeout(connectTimeout);
+        UpstreamHttpClient.ProxyLogin proxyLogin = null;
 
         if (outboundProxy != null && outboundProxy.enabled()) {
             if (outboundProxy.host() == null || outboundProxy.host().isBlank()) {
@@ -106,8 +103,7 @@ public class RemoteHttpClient {
                 if (System.getProperty("jdk.http.auth.tunneling.disabledSchemes") == null) {
                     System.setProperty("jdk.http.auth.tunneling.disabledSchemes", "");
                 }
-                builder.authenticator(new ProxyAuthenticator(
-                        outboundProxy.username(), outboundProxy.password()));
+                proxyLogin = new UpstreamHttpClient.ProxyLogin(outboundProxy.username(), outboundProxy.password());
             }
             log.info(
                     "Outbound proxy enabled: {}:{} (auth: {}, non-proxy-hosts: {})",
@@ -117,7 +113,7 @@ public class RemoteHttpClient {
                     outboundProxy.nonProxyHosts());
         }
 
-        return builder.build();
+        return new UpstreamHttpClient(builder, proxyLogin);
     }
 
     public RemoteResponse fetch(String remoteUrl, Map<String, String> extraHeaders) throws IOException {
@@ -133,6 +129,8 @@ public class RemoteHttpClient {
      * headers to pace themselves. They must not build their own {@link HttpClient}:
      * that would silently bypass {@code megarepo.outbound-proxy.*} and, on a customer
      * network with no direct egress, fail in a way that looks like the feed being down.
+     * An {@code Authorization} header they set reaches the server and stays there, see
+     * {@link UpstreamHttpClient}.
      *
      * <p>Call this per request rather than caching the result, or a proxy change made
      * after startup will not reach the caller.
@@ -328,25 +326,19 @@ public class RemoteHttpClient {
     }
 
     private HttpClient getOrCreateProxyClient(HttpProxyConfig config) {
-        String cacheKey = config.host() + ":" + config.port()
-                + (config.username() != null ? ":" + config.username() : "");
-
-        return proxyClientCache.computeIfAbsent(cacheKey, key -> buildProxyClient(config));
+        return proxyClientCache.computeIfAbsent(config, this::buildProxyClient);
     }
 
     private HttpClient buildProxyClient(HttpProxyConfig config) {
         log.info("Creating HTTP client with proxy {}:{}", config.host(), config.port());
 
-        var builder = HttpClient.newBuilder()
-                .connectTimeout(connectTimeout)
-                .followRedirects(HttpClient.Redirect.NORMAL)
-                .proxy(ProxySelector.of(new InetSocketAddress(config.host(), config.port())));
-
-        if (config.username() != null && config.password() != null) {
-            builder.authenticator(new ProxyAuthenticator(config.username(), config.password()));
-        }
-
-        return builder.build();
+        return new UpstreamHttpClient(
+                HttpClient.newBuilder()
+                        .connectTimeout(connectTimeout)
+                        .proxy(ProxySelector.of(new InetSocketAddress(config.host(), config.port()))),
+                config.username() != null && config.password() != null
+                        ? new UpstreamHttpClient.ProxyLogin(config.username(), config.password())
+                        : null);
     }
 
     public record RemoteResponse(
@@ -386,42 +378,15 @@ public class RemoteHttpClient {
     }
 
     /**
-     * Authenticator that answers only proxy authentication challenges
-     * ({@link Authenticator.RequestorType#PROXY}). Upstream (server) auth is handled
-     * separately via explicit {@code Authorization} headers in
-     * {@link #fetchWithAuth(String, String, String)} and must never receive the
-     * proxy credentials.
-     */
-    static final class ProxyAuthenticator extends Authenticator {
-
-        private final String username;
-        private final char[] password;
-
-        ProxyAuthenticator(String username, String password) {
-            this.username = username;
-            this.password = password.toCharArray();
-        }
-
-        @Override
-        protected PasswordAuthentication getPasswordAuthentication() {
-            return authFor(getRequestorType());
-        }
-
-        /**
-         * Returns credentials only for proxy challenges; visible for testing.
-         */
-        PasswordAuthentication authFor(RequestorType type) {
-            if (type == RequestorType.PROXY) {
-                return new PasswordAuthentication(username, password.clone());
-            }
-            return null;
-        }
-    }
-
-    /**
      * Configuration for an HTTP proxy used for upstream fetches.
      */
     public record HttpProxyConfig(String host, int port, String username, String password) {
+
+        /** Without the password. */
+        @Override
+        public String toString() {
+            return "HttpProxyConfig[%s:%d]".formatted(host, port);
+        }
 
         /**
          * Creates a proxy config without authentication.

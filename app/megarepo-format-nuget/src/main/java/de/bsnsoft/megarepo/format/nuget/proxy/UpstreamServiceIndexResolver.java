@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.core.security.SecretAttributes;
 import de.bsnsoft.megarepo.repository.proxy.RemoteHttpClient;
+import de.bsnsoft.megarepo.repository.proxy.UpstreamAccess;
 import de.bsnsoft.megarepo.repository.proxy.UpstreamAvailability;
 import de.bsnsoft.megarepo.repository.proxy.UpstreamPatience;
 import org.slf4j.Logger;
@@ -282,20 +283,9 @@ public class UpstreamServiceIndexResolver {
                 .orElse("");
     }
 
-    /** Fetches a URL applying the repository's upstream credentials, if configured. */
+    /** Fetches a URL with the login and the HTTP proxy of the repository, if it has them. */
     public RemoteHttpClient.RemoteResponse fetchWithRepoAuth(RepositoryConfig repo, String url) throws IOException {
-        return upstreamAvailability.ask(repo, () -> send(repo, url));
-    }
-
-    private RemoteHttpClient.RemoteResponse send(RepositoryConfig repo, String url) throws IOException {
-        Object proxyObj = repo.attributes().get("proxy");
-        if (proxyObj instanceof Map<?, ?> proxyMap
-                && proxyMap.get("username") instanceof String username
-                && !username.isBlank()
-                && proxyMap.get("password") instanceof String password) {
-            return remoteHttpClient.fetchWithAuth(url, username, password);
-        }
-        return remoteHttpClient.fetch(url, Map.of());
+        return upstreamAvailability.ask(repo, () -> UpstreamAccess.of(repo).fetch(remoteHttpClient, url, Map.of()));
     }
 
     private boolean isExpired(CacheEntry entry, RepositoryConfig repo) {

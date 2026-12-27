@@ -275,6 +275,23 @@ a group with an unchanged order gives the same versions as before. Two cases dif
   (`package-lock.json`, hashes in `requirements.txt`) keep a build from silently taking
   another version.
 
+### Upstream Logins Stay With the Upstream
+
+*Since 0.11.0.* The login of a proxy repository is sent to the server in its remote URL only.
+Before, every server that a PyPI index or a NuGet service index linked to received it as well.
+So did servers the upstream redirected to, such as a CDN, if MegaRepo ran on an older Java 21.
+
+You notice this only if the upstream knows itself under another address than the one you
+configured, for example a remote URL `http://nexus.internal:8081/…` and links to
+`https://nexus.example.com/…`. Downloads then fail with 502, and the log says:
+
+```
+https://nexus.example.com refuses access. The login of proxy repository 'nuget-private' was not sent there, because it is for the server in its remote URL. …
+```
+
+Set the remote URL to the address the upstream uses. If you suspect that a password has
+reached a server that should not know it, change it.
+
 ### Helm: Artifacts Were Not Stored on the Volume
 
 *Since 0.11.0.* The chart mounted its volume at `/data`, but MegaRepo writes to

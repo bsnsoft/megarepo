@@ -56,6 +56,13 @@
   minute, before it asks its other members. If none of them has the artifact, it goes back
   and gives the upstream the full time. The connect timeout of proxy repositories is
   5 seconds instead of 10, and a connection attempt that timed out is not repeated.
+- **Upstream logins work behind a forward proxy with a login** — with a user name for the
+  outbound proxy, or for the HTTP proxy of a repository, the login of the repository at its
+  upstream was dropped and the upstream answered 401. The same happened to the GitHub token
+  of the advisory sync. Both logins work together now, for `http` and `https` upstreams.
+- **The HTTP proxy of a NuGet repository** (`proxy.httpProxy`) is used for the service index,
+  registrations and search as well, not only for packages. A changed password of a
+  repository's HTTP proxy applies at once instead of after a restart.
 - **The default PyPI proxy works** — `pypi-proxy` is set up with
   `https://pypi.org/simple/`, but only `https://pypi.org/` was understood, so every
   package was "not found". Both forms work now. Packages that were asked for before the
@@ -89,6 +96,12 @@
   look for it.
 
 ### Security
+- **Upstream passwords stay with the upstream** — when the PyPI or NuGet metadata of an
+  upstream linked to another server, that server received the login of the proxy repository.
+  It is now sent only to the server in the remote URL, also when the upstream redirects,
+  whatever Java version MegaRepo runs on. See the
+  [upgrade guide](docs/upgrade-guide.md#upstream-logins-stay-with-the-upstream) if your
+  upstream uses more than one address.
 - **New installations ask hosted repositories before proxies** — in the default groups the
   proxy came first, so a package published to a public registry under the name of an
   internal one was delivered instead of it (dependency confusion). The groups of a new

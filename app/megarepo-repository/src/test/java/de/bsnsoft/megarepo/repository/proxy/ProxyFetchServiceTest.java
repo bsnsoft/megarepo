@@ -1008,6 +1008,22 @@ class ProxyFetchServiceTest {
         verify(remoteHttpClient).fetchWithAuth(anyString(), eq("nesteduser"), eq("nestedpass"), any());
     }
 
+    /** A private PyPI index can link to files.pythonhosted.org, which is not to know its password. */
+    @Test
+    void fileOnAnotherServer_isFetchedWithoutTheLogin() throws IOException {
+        RepositoryConfig repo = new RepositoryConfig(
+                REPO_ID, "pypi-private", "pypi", RepositoryType.PROXY, true, "default",
+                Map.of("proxy", Map.of(
+                        "remoteUrl", "https://pypi.example.com/simple/", "username", "myuser", "password", "mypass")));
+        lenient().when(remoteHttpClient.fetch(anyString(), any())).thenReturn(
+                new RemoteHttpClient.RemoteResponse(404, InputStream.nullInputStream(), 0, "text/html"));
+
+        service.fetchFromUrl(repo, "packages/a.whl", "https://files.pythonhosted.org/packages/a.whl", null);
+
+        verify(remoteHttpClient).fetch(eq("https://files.pythonhosted.org/packages/a.whl"), any());
+        verify(remoteHttpClient, never()).fetchWithAuth(anyString(), anyString(), anyString(), any());
+    }
+
     private RepositoryConfig createProxyRepo() {
         return new RepositoryConfig(
                 REPO_ID,

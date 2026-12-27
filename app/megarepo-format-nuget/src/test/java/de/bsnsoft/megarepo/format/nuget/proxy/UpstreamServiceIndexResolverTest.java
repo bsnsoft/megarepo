@@ -113,12 +113,32 @@ class UpstreamServiceIndexResolverTest {
                 UUID.randomUUID(), "nuget-proxy", "nuget", RepositoryType.PROXY, true, "default",
                 Map.of("proxy", Map.of(
                         "remoteUrl", UPSTREAM_INDEX, "username", "alice", "password", "secret")));
-        when(remoteHttpClient.fetchWithAuth(eq(UPSTREAM_INDEX), eq("alice"), eq("secret")))
+        when(remoteHttpClient.fetchWithAuth(eq(UPSTREAM_INDEX), eq("alice"), eq("secret"), any()))
                 .thenReturn(response(200, SERVICE_INDEX_JSON));
 
         var resolver = new UpstreamServiceIndexResolver(remoteHttpClient, availability);
         assertTrue(resolver.resolve(repo).isPresent());
-        verify(remoteHttpClient, times(1)).fetchWithAuth(eq(UPSTREAM_INDEX), eq("alice"), eq("secret"));
+        verify(remoteHttpClient, times(1)).fetchWithAuth(eq(UPSTREAM_INDEX), eq("alice"), eq("secret"), any());
+    }
+
+    /** Registrations and search used to go around the proxy of the repository. */
+    @Test
+    void requests_useTheHttpProxyOfTheRepository_andKeepItsLoginFromOtherServers() throws IOException {
+        var proxy = new RemoteHttpClient.HttpProxyConfig("proxy.corp", 3128, "corp", "proxy-secret");
+        RepositoryConfig repo = new RepositoryConfig(
+                UUID.randomUUID(), "nuget-proxy", "nuget", RepositoryType.PROXY, true, "default",
+                Map.of("proxy", Map.of(
+                        "remoteUrl", UPSTREAM_INDEX, "username", "alice", "password", "secret",
+                        "httpProxy", Map.of(
+                                "host", "proxy.corp", "port", 3128, "username", "corp", "password", "proxy-secret"))));
+        var resolver = new UpstreamServiceIndexResolver(remoteHttpClient, availability);
+
+        resolver.fetchWithRepoAuth(repo, "https://api.nuget.org/v3/registration5-gz-semver2/a/index.json");
+        resolver.fetchWithRepoAuth(repo, "https://azuresearch-usnc.nuget.org/query?q=a");
+
+        verify(remoteHttpClient).fetchWithAuthViaProxy(
+                "https://api.nuget.org/v3/registration5-gz-semver2/a/index.json", "alice", "secret", proxy, Map.of());
+        verify(remoteHttpClient).fetchViaProxy("https://azuresearch-usnc.nuget.org/query?q=a", Map.of(), proxy);
     }
 
     @Test
