@@ -23,6 +23,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
@@ -323,6 +325,72 @@ class DockerGroupTest extends DockerRegistryTest {
         }
         when(caller.mayPublish("docker-all")).thenReturn(false);
         assertThat(status(request("HEAD", layer, group).response())).as("who may not push").isEqualTo(502);
+    }
+
+    /** The layer is in a member that is asked after the proxy, so the proxy is asked for it as well. */
+    @Test
+    @DisplayName("layers of another member come along while a proxy cannot reach its upstream")
+    void pushOnTopOfAnotherMemberWithoutUpstream() {
+        group = group(Map.of("group", Map.of("writableMember", "docker-second")), hub, hosted, second);
+        pushTo(hosted, "team/base", "1.0", "base config", "base layer");
+        byte[] base = bytes("base layer");
+        byte[] config = bytes("our config");
+        byte[] manifest = json(image(config, base));
+        for (String path : List.of(
+                "blobs/" + digest(base), "blobs/" + digest(config), "manifests/1.0", "manifests/" + digest(manifest))) {
+            internet.put("hub.example/v2/team/app/" + path, 503);
+        }
+
+        assertThat(status(request("HEAD", "v2/team/app/blobs/" + digest(base), group).response())).isEqualTo(200);
+        assertThat(status(request("HEAD", "v2/team/app/blobs/" + digest(config), group).response())).isEqualTo(404);
+        assertThat(status(put("POST", "v2/team/app/blobs/uploads?digest=" + digest(config), config))).isEqualTo(201);
+        assertThat(status(put("PUT", "v2/team/app/manifests/1.0", manifest))).isEqualTo(201);
+
+        // From here on the image does not need the other member.
+        assertThat(asked).contains("hub.example/v2/team/app/blobs/" + digest(base));
+        jdbc.update("DELETE FROM assets WHERE repository_id = ?", hosted.id());
+        blobDeletions.purge();
+        assertThat(pullThroughGroup("team/app", "1.0")).isEqualTo("docker-second");
+    }
+
+    /** The first look finds the tag free. That another push has taken it shows when it is stored. */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    @DisplayName("the push that comes second is refused without the name of the member")
+    void overtakenPush(boolean onceByPolicy) {
+        RepositoryConfig member = onceByPolicy
+                ? repository("docker-secret", RepositoryType.HOSTED, Map.of("storage", Map.of("writePolicy", "ALLOW_ONCE")))
+                : second.withoutReplacing();
+        pushTo(member, "team/app", "other", "fast config", "layer");
+        pushTo(member, "team/app", "another", "slow config", "layer");
+        byte[] fast = json(image(bytes("fast config"), bytes("layer")));
+        byte[] slow = json(image(bytes("slow config"), bytes("layer")));
+        String path = "v2/team/app/manifests/1.0";
+        var request = new MockHttpServletRequest("PUT", "/repository/docker-all/" + path) {
+            private boolean overtaken;
+
+            @Override
+            public String getRemoteUser() { // Asked for between the two decisions
+                if (!overtaken) {
+                    overtaken = true;
+                    assertThat(status(registry.handleHostedPut(
+                            member, path, servletRequest("PUT", path, fast, member)))).isEqualTo(201);
+                }
+                return "alice";
+            }
+        };
+        request.setContent(slow);
+        request.setContentType(MANIFEST);
+
+        var refused = (ErrorResponseWithHeaders)
+                registry.handleHostedPut(member.hiddenBehind("docker-all"), path, request);
+
+        assertThat(refused.statusCode()).isEqualTo(onceByPolicy ? 400 : 403);
+        assertThat(refused.message() + refused.body())
+                .contains("docker-all", "team/app:1.0 already exists")
+                .doesNotContain(member.name());
+        assertThat(jdbc.queryForObject("SELECT checksum_sha256 FROM assets WHERE repository_id = ? AND path = ?",
+                String.class, member.id(), path)).isEqualTo(digest(fast).substring("sha256:".length()));
     }
 
     /** What Helm sends was recorded, what containerd and docker send is from their source code. */

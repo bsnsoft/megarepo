@@ -31,7 +31,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -56,7 +55,7 @@ class NugetPushHandlerTest {
     void setUp() {
         handler = new NugetPushHandler(
                 assetStore, mock(ComponentJpaRepository.class), new NupkgReader(), new MultipartNupkgExtractor());
-        lenient().when(assetStore.receive(eq(REPO), any(), any())).thenAnswer(call -> {
+        lenient().when(assetStore.receive(any(), any(), any())).thenAnswer(call -> {
             var received = new ByteArrayOutputStream();
             call.getArgument(2, BlobContent.class).writeTo(received);
             StagedBlob staged = mock(StagedBlob.class);
@@ -121,6 +120,16 @@ class NugetPushHandlerTest {
                 ErrorResponse.class, rule.refuse(REPO, upload.getValue().paths().getFirst()).orElseThrow());
         assertEquals(409, error.statusCode());
         assertTrue(rule.refuse(REPO, upload.getValue().paths().getLast()).isEmpty());
+    }
+
+    @Test
+    void storePackage_duplicateVersionThroughAGroup_namesTheGroup() {
+        RepositoryConfig member = REPO.hiddenBehind("nuget-all");
+        handler.storePackage(member, BlobContent.of(TestNupkgs.nupkg("Dup", "1.0.0", "Duplicate")), "admin", "127.0.0.1");
+
+        FormatResponse refusal = upload.getValue().replaceRule()
+                .refuse(member, upload.getValue().paths().getFirst()).orElseThrow();
+        assertEquals("Package Dup 1.0.0 already exists in repository nuget-all", ((ErrorResponse) refusal).message());
     }
 
     @Test
