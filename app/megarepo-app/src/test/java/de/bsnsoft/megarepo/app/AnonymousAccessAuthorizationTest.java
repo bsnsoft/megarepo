@@ -175,6 +175,27 @@ class AnonymousAccessAuthorizationTest {
         anonymousAccess(true);
     }
 
+    // ── What a browser may do with an artifact ──────────────────────────
+
+    @Test
+    @DisplayName("a page served as an artifact cannot reach the session of the web UI")
+    void artifactsAreSandboxed() throws Exception {
+        for (Call read : READS) {
+            assertThat(send(read, new HttpHeaders()).getHeaders("Content-Security-Policy"))
+                    .as("%s", read)
+                    .singleElement()
+                    .asString()
+                    .contains("sandbox")
+                    .doesNotContain("allow-same-origin");
+        }
+        // The web UI itself needs its origin.
+        assertThat(send(HttpMethod.GET, "/index.html", new HttpHeaders()).getHeaders("Content-Security-Policy"))
+                .singleElement()
+                .asString()
+                .contains("default-src 'self'")
+                .doesNotContain("sandbox");
+    }
+
     // ── Reading and writing ─────────────────────────────────────────────
 
     @ParameterizedTest

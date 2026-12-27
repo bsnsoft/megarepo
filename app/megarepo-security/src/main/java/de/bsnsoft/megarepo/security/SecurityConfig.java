@@ -29,7 +29,10 @@ import org.springframework.security.web.authentication.www.BasicAuthenticationEn
 import org.springframework.security.web.authentication.www.BasicAuthenticationFilter;
 import org.springframework.security.config.annotation.web.configuration.WebSecurityCustomizer;
 import org.springframework.security.web.firewall.StrictHttpFirewall;
+import org.springframework.security.web.header.writers.ContentSecurityPolicyHeaderWriter;
+import org.springframework.security.web.header.writers.DelegatingRequestMatcherHeaderWriter;
 import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
+import org.springframework.security.web.util.matcher.NegatedRequestMatcher;
 import org.springframework.security.web.util.matcher.OrRequestMatcher;
 import org.springframework.security.web.util.matcher.RequestHeaderRequestMatcher;
 import org.springframework.security.web.util.matcher.RequestMatcher;
@@ -371,6 +374,25 @@ public class SecurityConfig {
      */
     public static final String REGENERATE_TOKEN_PATH = "/api/v1/security/auth/regenerate-token";
 
+    /** Where artifacts are served: content that somebody uploaded or an upstream delivered. */
+    private static final RequestMatcher ARTIFACT_PATHS = new OrRequestMatcher(
+            PathPatternRequestMatcher.withDefaults().matcher("/repository/**"),
+            PathPatternRequestMatcher.withDefaults().matcher("/v2/**"));
+
+    private static final String CONTENT_SECURITY_POLICY =
+            "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
+                    + "img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'";
+
+    /**
+     * An artifact can be an HTML page, and it comes from the same origin as the web UI,
+     * whose session token is in {@code localStorage}. Without the sandbox a script in an
+     * uploaded page could take over the session of whoever opens it, an administrator's
+     * included. {@code sandbox} without {@code allow-same-origin} gives the page an origin
+     * of its own; hosted documentation keeps working, scripts included.
+     */
+    private static final String ARTIFACT_CONTENT_SECURITY_POLICY = CONTENT_SECURITY_POLICY
+            + "; sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads";
+
     /**
      * Reading from a repository: any account, or the guest. There is a guest only
      * while anonymous access is switched on, see {@link AnonymousAccessFilter}.
@@ -401,10 +423,12 @@ public class SecurityConfig {
                             .maxAgeInSeconds(31536000)); // Strict-Transport-Security: 1 year
                     headers.permissionsPolicy(permissions -> permissions
                             .policy("camera=(), microphone=(), geolocation=()"));
-                    headers.contentSecurityPolicy(csp -> csp
-                            .policyDirectives(
-                                    "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
-                                            + "img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'"));
+                    headers.addHeaderWriter(new DelegatingRequestMatcherHeaderWriter(
+                            new NegatedRequestMatcher(ARTIFACT_PATHS),
+                            new ContentSecurityPolicyHeaderWriter(CONTENT_SECURITY_POLICY)));
+                    headers.addHeaderWriter(new DelegatingRequestMatcherHeaderWriter(
+                            ARTIFACT_PATHS,
+                            new ContentSecurityPolicyHeaderWriter(ARTIFACT_CONTENT_SECURITY_POLICY)));
                     headers.referrerPolicy(referrer -> referrer
                             .policy(org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter
                                     .ReferrerPolicy.STRICT_ORIGIN_WHEN_CROSS_ORIGIN));

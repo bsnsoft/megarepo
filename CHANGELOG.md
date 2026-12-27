@@ -26,6 +26,12 @@
   look for it.
 
 ### Security
+- **An uploaded page cannot take over a session** — artifacts are served from the same
+  origin as the web UI. A script in an uploaded HTML file could therefore read the
+  session token of whoever opened the file, including an administrator. Everything
+  under `/repository/` and `/v2/` is now sandboxed in the browser. Hosted HTML
+  documentation still works, scripts included, but no longer shares cookies or storage
+  with the web UI.
 - **No more default credentials** — new installations no longer start with
   `admin` / `admin123`. `admin` gets the password from
   `megarepo.security.default-admin-password` (`MEGAREPO_ADMIN_PASSWORD` in
