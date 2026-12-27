@@ -12,6 +12,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * Integration tests that verify the web UI static resources are served correctly
  * by the Spring Boot backend. These tests ensure the SPA entry point and static
  * assets are accessible without authentication.
+ *
+ * <p>What is served is {@code src/test/resources/static/index.html} of this module, so that
+ * they do not need a build of the frontend.
  */
 class WebUiIntegrationTest extends BaseIntegrationTest {
 

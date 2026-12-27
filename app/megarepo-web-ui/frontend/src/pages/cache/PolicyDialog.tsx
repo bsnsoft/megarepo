@@ -59,6 +59,7 @@ export default function PolicyDialog({
   // Those of another format are left out when saving, as the server would refuse them.
   const chosen = applied.filter((repository) => selectable.some((candidate) => candidate.name === repository));
   const summary = describeCriteria(formToCriteria(form));
+  const formatOf = (repository: string) => selectable.find((candidate) => candidate.name === repository)?.format;
 
   function change(changed: Partial<CriteriaForm>) {
     setForm((current) => ({ ...current, ...changed }));
@@ -133,8 +134,13 @@ export default function PolicyDialog({
     }
   }
 
-  const numberField = (key: 'lastBlobUpdated' | 'lastDownloaded' | 'retainNVersions', label: string, unit: string) => (
-    <Field label={label} error={errors[key]}>
+  const numberField = (
+    key: 'lastBlobUpdated' | 'lastDownloaded' | 'retainNVersions',
+    label: string,
+    unit: string,
+    hint?: string,
+  ) => (
+    <Field label={label} error={errors[key]} hint={hint}>
       {(field) => (
         <span className="flex items-center gap-2 text-sm text-gray-700">
           <TextInput
@@ -233,7 +239,15 @@ export default function PolicyDialog({
           <div className="grid gap-4 sm:grid-cols-2">
             {numberField('lastBlobUpdated', 'Not updated for', 'days')}
             {numberField('lastDownloaded', 'Not downloaded for', 'days')}
-            {numberField('retainNVersions', 'Not among the newest', 'versions')}
+            {numberField(
+              'retainNVersions',
+              'Not among the newest',
+              'versions',
+              // Its tags are not linked to a component, so the server has nothing to count.
+              format === 'docker' || (!format && chosen.some((name) => formatOf(name) === 'docker'))
+                ? 'Selects nothing in Docker repositories. Go by the dates there.'
+                : undefined,
+            )}
             <Field label="Kind of version">
               {(field) => (
                 <Select

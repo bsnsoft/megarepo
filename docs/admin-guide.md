@@ -977,7 +977,7 @@ A cleanup policy deletes the files that meet all of its criteria:
 | `lastBlobUpdated` | what was stored more than this many days ago |
 | `lastDownloaded` | what has not been downloaded for this many days, or was never downloaded and is that old |
 | `releaseType` | only `RELEASES` or only `PRERELEASES` |
-| `retainNVersions` | what is not among this many newest versions of a component |
+| `retainNVersions` | what is not among this many newest versions of a component. Selects nothing in Docker repositories |
 | `regex` | files whose whole path matches the regular expression |
 
 A policy applies to the repositories chosen in it, under *Repository → Cleanup Policies* or as
