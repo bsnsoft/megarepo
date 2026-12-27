@@ -68,7 +68,11 @@ public class NvdFirewallController {
     public ResponseEntity<NvdFirewallSettingsXO> updateSettings(@Valid @RequestBody NvdFirewallSettingsXO request) {
         var entity = settingsRepo.findById(SETTINGS_ID).orElseGet(NvdFirewallSettingsEntity::new);
         entity.setEnabled(request.enabled());
-        entity.setApiKey(request.apiKey());
+        if (request.removeApiKey()) {
+            entity.setApiKey(null);
+        } else if (request.apiKey() != null && !request.apiKey().isBlank()) {
+            entity.setApiKey(request.apiKey().trim());
+        }
         entity.setCvssThreshold(request.cvssThreshold());
         return ResponseEntity.ok(toXO(settingsRepo.save(entity)));
     }
@@ -149,7 +153,8 @@ public class NvdFirewallController {
     // ── Mappers ─────────────────────────────────────────────────────────
 
     private NvdFirewallSettingsXO toXO(NvdFirewallSettingsEntity e) {
-        return new NvdFirewallSettingsXO(e.isEnabled(), e.getApiKey(), e.getCvssThreshold());
+        boolean keySet = e.getApiKey() != null && !e.getApiKey().isBlank();
+        return new NvdFirewallSettingsXO(e.isEnabled(), null, keySet, false, e.getCvssThreshold());
     }
 
     private NvdSyncStateXO toXO(NvdSyncStateEntity s) {
