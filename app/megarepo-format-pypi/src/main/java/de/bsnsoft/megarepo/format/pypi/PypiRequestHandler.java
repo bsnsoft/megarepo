@@ -15,6 +15,7 @@ import de.bsnsoft.megarepo.format.pypi.simple.PypiProxyUrlRewriter;
 import de.bsnsoft.megarepo.format.pypi.simple.SimpleIndexGenerator;
 import de.bsnsoft.megarepo.format.pypi.simple.SimplePackagePageGenerator;
 import de.bsnsoft.megarepo.format.pypi.upload.PypiUploadHandler;
+import de.bsnsoft.megarepo.repository.DownloadTracker;
 import de.bsnsoft.megarepo.repository.RepositoryMetrics;
 import de.bsnsoft.megarepo.repository.proxy.ProxyCacheChecker;
 import de.bsnsoft.megarepo.repository.proxy.ProxyFetchService;
@@ -55,6 +56,9 @@ public class PypiRequestHandler implements FormatRequestHandler {
 
     @Autowired(required = false)
     private ProxyCacheChecker proxyCacheChecker;
+
+    @Autowired(required = false)
+    private DownloadTracker downloadTracker;
 
     public PypiRequestHandler(
             AssetJpaRepository assetRepository,
@@ -420,8 +424,9 @@ public class PypiRequestHandler implements FormatRequestHandler {
         }
 
         Blob blob = blobOpt.get();
-        asset.setLastDownloaded(Instant.now());
-        assetRepository.save(asset);
+        if (downloadTracker != null) {
+            downloadTracker.recordDownload(asset);
+        }
 
         String contentType = asset.getContentType() != null ? asset.getContentType() : DEFAULT_CONTENT_TYPE;
         long size = asset.getSize() != null ? asset.getSize() : blob.properties().size();

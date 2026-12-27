@@ -19,6 +19,7 @@ import de.bsnsoft.megarepo.database.entity.ComponentEntity;
 import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
 import de.bsnsoft.megarepo.format.docker.model.DockerManifestList;
+import de.bsnsoft.megarepo.repository.DownloadTracker;
 import de.bsnsoft.megarepo.repository.RepositoryMetrics;
 import de.bsnsoft.megarepo.repository.proxy.ProxyCacheChecker;
 import de.bsnsoft.megarepo.security.auth.JwtTokenProvider;
@@ -108,6 +109,9 @@ public class DockerRequestHandler implements FormatRequestHandler {
 
     @Autowired(required = false)
     private ProxyCacheChecker proxyCacheChecker;
+
+    @Autowired(required = false)
+    private DownloadTracker downloadTracker;
 
     /**
      * In-memory tracking of in-progress blob uploads. Maps upload UUID to the temp file
@@ -515,8 +519,9 @@ public class DockerRequestHandler implements FormatRequestHandler {
             return new ContentResponse(InputStream.nullInputStream(), contentType, size, headers, Map.of());
         }
 
-        asset.setLastDownloaded(Instant.now());
-        assetRepository.save(asset);
+        if (downloadTracker != null) {
+            downloadTracker.recordDownload(asset);
+        }
 
         return new ContentResponse(blob.inputStream(), contentType, size, headers, Map.of());
     }
@@ -1331,8 +1336,9 @@ public class DockerRequestHandler implements FormatRequestHandler {
             return new ContentResponse(InputStream.nullInputStream(), contentType, size, headers, Map.of());
         }
 
-        asset.setLastDownloaded(Instant.now());
-        assetRepository.save(asset);
+        if (downloadTracker != null) {
+            downloadTracker.recordDownload(asset);
+        }
 
         return new ContentResponse(blob.inputStream(), contentType, size, headers, Map.of());
     }

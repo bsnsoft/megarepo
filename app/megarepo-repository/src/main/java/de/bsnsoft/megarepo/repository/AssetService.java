@@ -12,7 +12,6 @@ import de.bsnsoft.megarepo.storage.MultiDigestInputStream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.ApplicationEventPublisher;
-import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -20,6 +19,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -138,13 +138,8 @@ public class AssetService {
         return true;
     }
 
-    @Async
-    @Transactional
     public void updateLastDownloaded(UUID assetId, UUID repositoryId) {
-        assetJpaRepository.findById(assetId).ifPresent(asset -> {
-            asset.setLastDownloaded(Instant.now());
-            assetJpaRepository.save(asset);
-            eventPublisher.publishEvent(new AssetDownloadedEvent(this, assetId, repositoryId));
-        });
+        assetJpaRepository.markDownloaded(List.of(assetId));
+        eventPublisher.publishEvent(new AssetDownloadedEvent(this, assetId, repositoryId));
     }
 }

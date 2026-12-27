@@ -4,11 +4,14 @@ import de.bsnsoft.megarepo.database.entity.AssetEntity;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -49,4 +52,25 @@ public interface AssetJpaRepository extends JpaRepository<AssetEntity, UUID> {
     @Query("SELECT COALESCE(SUM(a.size), 0) FROM AssetEntity a WHERE a.repositoryId IN "
             + "(SELECT r.id FROM RepositoryEntity r WHERE r.blobStoreName = :blobStoreName)")
     long sumSizeByBlobStoreName(@Param("blobStoreName") String blobStoreName);
+
+    /**
+     * Notes that assets were downloaded, at most once a day for each of them.
+     *
+     * <p>Writes this one column only. A download that saved the whole entity would also
+     * write back the blob it has read, and undo an upload that happened in between.
+     *
+     * <p>Rows locked by somebody else are skipped instead of waited for: their
+     * next download is noted.
+     */
+    @Modifying
+    @Transactional
+    @Query(value = """
+            UPDATE assets SET last_downloaded = now()
+            WHERE id IN (
+                SELECT id FROM assets
+                WHERE id IN (:ids)
+                  AND (last_downloaded IS NULL OR last_downloaded < now() - INTERVAL '1 day')
+                FOR UPDATE SKIP LOCKED)
+            """, nativeQuery = true)
+    int markDownloaded(@Param("ids") Collection<UUID> ids);
 }

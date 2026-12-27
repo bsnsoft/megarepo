@@ -98,7 +98,6 @@ class NpmRequestHandlerTest {
                 .thenReturn(Optional.of(asset));
         when(blobStoreManager.get(BLOB_STORE_NAME)).thenReturn(blobStore);
         when(blobStore.get(any(BlobRef.class))).thenReturn(Optional.of(blob));
-        when(assetRepository.save(any(AssetEntity.class))).thenReturn(asset);
 
         var response = handler.handleHostedGet(REPO_CONFIG, "-/lodash-4.17.21.tgz", request);
 
