@@ -49,7 +49,7 @@ class NetworkSettingsServiceTest {
         service.afterSingletonsInstantiated();
     }
 
-    /** What V28 leaves behind in an installation with repositories. */
+    /** What V26 leaves behind in an installation with repositories. */
     private void upgraded(String upstreams) {
         row.setUpstreamsToCheck(upstreams);
         row.setTakeUpstreamsUntil(Instant.now().plus(Duration.ofDays(14)));

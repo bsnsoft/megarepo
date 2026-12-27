@@ -124,9 +124,9 @@ and work with tables whose rules they do not know. Stop them and restore the bac
 | V23 | npm dist-tags; write policy of existing hosted repositories set to what they do today | 0.11.0 |
 | V24 | Lock for background tasks; task that deletes old audit log entries; index on `assets.blob_ref`; repair of user accounts with a status the login does not understand | 0.11.0 |
 | V25 | Switch for repository permissions, off on existing installations; roles `nx-publisher` and `nx-repository-manager`; column `users.token_stamp` | 0.12.0 |
-| V28 | Company networks: allowed private networks and trusted reverse proxies, see [below](#connections-to-other-servers); roles from LDAP groups; addresses accounts have logged in from. **Changes data:** certificates added in the UI have to be confirmed, existing S3 blob stores keep connecting without the outbound proxy | 0.12.0 |
+| V26 | Company networks: allowed private networks and trusted reverse proxies, see [below](#connections-to-other-servers); roles from LDAP groups; addresses accounts have logged in from. **Changes data:** certificates added in the UI have to be confirmed, existing S3 blob stores keep connecting without the outbound proxy | 0.12.0 |
 
-Most migrations add tables, columns or default data. V3, V9, V18, V21 and V28 change data that
+Most migrations add tables, columns or default data. V3, V9, V18, V21 and V26 change data that
 is already there. None of the above drops a table or a column. "Introduced" is the first
 release with the migration; if you ran `latest` in between, you may have it already.
 

@@ -115,7 +115,7 @@ class LdapRolesEndToEndTest extends HostedRepositoryTestBase {
     void afterTheUpdate() {
         login("veteran", Set.of("ci-developer"));
         assign("veteran", "ci-developer", "nx-admin");
-        // As V28 leaves it behind.
+        // As V26 leaves it behind.
         jdbc.update("DELETE FROM directory_roles WHERE user_id = 'veteran'");
         jdbc.update("INSERT INTO directory_roles SELECT user_id, role_id, FALSE FROM user_roles WHERE user_id = 'veteran'");
         assertThat(user("veteran").path("externalRoles")).isEmpty();

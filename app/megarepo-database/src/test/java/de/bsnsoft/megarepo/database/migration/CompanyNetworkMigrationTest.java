@@ -15,7 +15,7 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** V28 on a database that is already in use, and on a new one. */
+/** V26 on a database that is already in use, and on a new one. */
 class CompanyNetworkMigrationTest {
 
     private static String existing;
@@ -24,7 +24,7 @@ class CompanyNetworkMigrationTest {
     @BeforeAll
     static void upgrade() throws SQLException {
         existing = PostgresTestSupport.freshDatabase("company_network");
-        migrate(existing, "24");
+        migrate(existing, "25");
         execute("INSERT INTO blob_stores (name, type, config) VALUES ('files', 'File', '{\"path\": \"x\"}'),"
                 + " ('bucket', 'S3', '{\"bucket\": \"b\"}')");
         proxy("central", "{\"remoteUrl\": \"https://repo1.maven.org/maven2/\"}");

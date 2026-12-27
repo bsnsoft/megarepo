@@ -1,7 +1,5 @@
 -- Company networks: certificates that take effect, private networks MegaRepo may
 -- connect to, reverse proxies it believes, and a login brake that knows its users.
---
--- V25 to V27 belong to other changes of the same release.
 
 -- ---------------------------------------------------------------------------
 -- 1. Certificates

@@ -9,7 +9,7 @@ import java.time.Instant;
 
 /**
  * Which addresses MegaRepo connects to and which reverse proxies it believes. A single row;
- * the lists in it are comma separated. See {@code V28__company_network.sql} for what they mean.
+ * the lists in it are comma separated. See {@code V26__company_network.sql} for what they mean.
  */
 @Entity
 @Table(name = "network_settings")
