@@ -1,9 +1,8 @@
 package de.bsnsoft.megarepo.database.repository;
 
 import de.bsnsoft.megarepo.database.entity.AuditLogEntity;
-import org.springframework.data.domain.Page;
-import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -14,20 +13,7 @@ import java.time.Instant;
 import java.util.List;
 
 @Repository
-public interface AuditLogJpaRepository extends JpaRepository<AuditLogEntity, Long> {
-
-    Page<AuditLogEntity> findByRepositoryOrderByTimestampDesc(String repository, Pageable pageable);
-
-    Page<AuditLogEntity> findByUserIdOrderByTimestampDesc(String userId, Pageable pageable);
-
-    Page<AuditLogEntity> findByTimestampBetween(Instant from, Instant to, Pageable pageable);
-
-    Page<AuditLogEntity> findByRepositoryAndTimestampBetween(
-            String repository, Instant from, Instant to, Pageable pageable);
-
-    Page<AuditLogEntity> findByAction(String action, Pageable pageable);
-
-    Page<AuditLogEntity> findByRepositoryAndAction(String repository, String action, Pageable pageable);
+public interface AuditLogJpaRepository extends JpaRepository<AuditLogEntity, Long>, JpaSpecificationExecutor<AuditLogEntity> {
 
     long countByActionAndTimestampAfter(String action, Instant after);
 

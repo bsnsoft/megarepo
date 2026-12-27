@@ -348,6 +348,7 @@ public class RepositoryController {
                 entity.getType(),
                 url,
                 entity.isOnline(),
+                entity.getBlobStoreName(),
                 SecretAttributes.redact(attrs),
                 componentCount,
                 assetCount,

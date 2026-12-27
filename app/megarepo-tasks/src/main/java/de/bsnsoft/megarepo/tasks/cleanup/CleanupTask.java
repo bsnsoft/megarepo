@@ -12,7 +12,6 @@ import jakarta.annotation.PostConstruct;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.Limit;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -34,7 +33,7 @@ public class CleanupTask {
     private final RepositoryJpaRepository repositoryRepository;
     private final UnreferencedBlobs unreferencedBlobs;
     private final TransactionTemplate transactionTemplate;
-    private final JdbcTemplate jdbcTemplate;
+    private final CleanupAssignments assignments;
     private final TaskRunner taskRunner;
 
     public CleanupTask(
@@ -45,7 +44,7 @@ public class CleanupTask {
             RepositoryJpaRepository repositoryRepository,
             UnreferencedBlobs unreferencedBlobs,
             TransactionTemplate transactionTemplate,
-            JdbcTemplate jdbcTemplate,
+            CleanupAssignments assignments,
             TaskRunner taskRunner) {
         this.evaluator = evaluator;
         this.cleanupPolicyRepository = cleanupPolicyRepository;
@@ -54,7 +53,7 @@ public class CleanupTask {
         this.repositoryRepository = repositoryRepository;
         this.unreferencedBlobs = unreferencedBlobs;
         this.transactionTemplate = transactionTemplate;
-        this.jdbcTemplate = jdbcTemplate;
+        this.assignments = assignments;
         this.taskRunner = taskRunner;
     }
 
@@ -74,7 +73,13 @@ public class CleanupTask {
         int reposProcessed = 0;
 
         for (var policy : policies) {
-            var repoIds = findRepositoriesForPolicy(policy.getName());
+            var unknown = CleanupPolicyEvaluator.unknownCriteria(policy.getCriteria());
+            if (!unknown.isEmpty()) {
+                log.warn("Cleanup policy '{}' has criteria this version does not know: {}. It deletes nothing.",
+                        policy.getName(), unknown);
+                continue;
+            }
+            var repoIds = assignments.repositoryIds(policy.getName());
 
             for (var repoId : repoIds) {
                 if (!repositoryRepository.existsById(repoId)) {
@@ -127,12 +132,5 @@ public class CleanupTask {
             log.debug("Deleted asset: {} (repo={})", asset.getPath(), asset.getRepositoryId());
         }
         return deleted.size();
-    }
-
-    private List<UUID> findRepositoriesForPolicy(String policyName) {
-        return jdbcTemplate.queryForList(
-                "SELECT repository_id FROM repository_cleanup_policies WHERE policy_name = ?",
-                UUID.class,
-                policyName);
     }
 }

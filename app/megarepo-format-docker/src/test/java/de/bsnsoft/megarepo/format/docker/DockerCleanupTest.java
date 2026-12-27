@@ -3,6 +3,7 @@ package de.bsnsoft.megarepo.format.docker;
 import de.bsnsoft.megarepo.database.entity.CleanupPolicyEntity;
 import de.bsnsoft.megarepo.database.repository.CleanupPolicyJpaRepository;
 import de.bsnsoft.megarepo.tasks.TaskRunner;
+import de.bsnsoft.megarepo.tasks.cleanup.CleanupAssignments;
 import de.bsnsoft.megarepo.tasks.cleanup.CleanupPolicyEvaluator;
 import de.bsnsoft.megarepo.tasks.cleanup.CleanupTask;
 import org.junit.jupiter.api.DisplayName;
@@ -175,7 +176,7 @@ class DockerCleanupTest extends DockerRegistryTest {
         new CleanupTask(
                         new CleanupPolicyEvaluator(List.of(new DockerCleanupGuard(assets))), policies, assetRepository,
                         componentRepository, repositoryRepository, unreferencedBlobs,
-                        new TransactionTemplate(transactionManager), jdbc, mock(TaskRunner.class))
+                        new TransactionTemplate(transactionManager), new CleanupAssignments(jdbc), mock(TaskRunner.class))
                 .execute();
     }
 

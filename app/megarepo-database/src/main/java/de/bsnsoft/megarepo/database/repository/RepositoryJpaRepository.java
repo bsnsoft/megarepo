@@ -19,6 +19,8 @@ public interface RepositoryJpaRepository extends JpaRepository<RepositoryEntity,
 
     List<RepositoryEntity> findByType(String type);
 
+    List<RepositoryEntity> findByBlobStoreNameOrderByName(String blobStoreName);
+
     /** The blob stores that hosted and proxy repositories write to. Groups store nothing. */
     @Query("SELECT DISTINCT r.blobStoreName FROM RepositoryEntity r WHERE UPPER(r.type) <> 'GROUP'")
     Set<String> findBlobStoreNamesInUse();

@@ -38,6 +38,16 @@ public class CleanupPolicyEvaluator {
         this.guards = guards.stream().collect(Collectors.toMap(CleanupGuard::format, Function.identity()));
     }
 
+    private static final Set<String> CRITERIA =
+            Set.of("lastBlobUpdated", "lastDownloaded", "regex", "releaseType", "retainNVersions");
+
+    /** The names of criteria this version cannot apply, sorted. A policy with one of them deletes nothing. */
+    public static List<String> unknownCriteria(Map<String, Object> criteria) {
+        return criteria == null
+                ? List.of()
+                : criteria.keySet().stream().filter(name -> !CRITERIA.contains(name)).sorted().toList();
+    }
+
     /** Without the rules of any format. */
     public CleanupPolicyEvaluator() {
         this(List.of());
@@ -55,7 +65,9 @@ public class CleanupPolicyEvaluator {
      */
     public boolean shouldDelete(CleanupPolicyEntity policy, AssetEntity asset) {
         Map<String, Object> criteria = policy.getCriteria();
-        if (criteria == null || criteria.isEmpty()) {
+        // An unknown criterion would be the only one, or the strictest: ignoring it could delete
+        // everything. Nexus, for instance, calls some of them differently.
+        if (criteria == null || criteria.isEmpty() || !unknownCriteria(criteria).isEmpty()) {
             return false;
         }
 

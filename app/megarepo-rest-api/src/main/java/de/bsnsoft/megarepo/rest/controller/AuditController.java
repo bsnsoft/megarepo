@@ -29,6 +29,8 @@ public class AuditController {
 
     private static final int PAGE_SIZE = 50;
     private static final int EXPORT_MAX_ROWS = 10_000;
+    private static final Sort NEWEST_FIRST =
+            Sort.by(Sort.Order.desc("timestamp"), Sort.Order.desc("id"));
 
     private final AuditService auditService;
     private final ObjectMapper objectMapper;
@@ -45,19 +47,20 @@ public class AuditController {
             @RequestParam(required = false) Instant from,
             @RequestParam(required = false) Instant to,
             @RequestParam(required = false) String action,
+            @RequestParam(required = false) String path,
             @RequestParam(required = false) String continuationToken) {
 
         int pageNumber = decodePage(continuationToken);
-        var pageable = PageRequest.of(pageNumber, PAGE_SIZE, Sort.by(Sort.Direction.DESC, "timestamp"));
-
-        Page<AuditLogEntity> pageResult = queryAuditLog(repository, user, from, to, action, pageable);
+        Page<AuditLogEntity> pageResult = auditService.find(
+                new AuditService.Filter(repository, user, action, path, from, to),
+                PageRequest.of(pageNumber, PAGE_SIZE, NEWEST_FIRST));
 
         var items = pageResult.getContent().stream()
                 .map(AuditController::toXO)
                 .toList();
 
         String nextToken = pageResult.hasNext() ? encodePage(pageNumber + 1) : null;
-        return ResponseEntity.ok(new PageResponse<>(items, nextToken));
+        return ResponseEntity.ok(new PageResponse<>(items, nextToken, pageResult.getTotalElements()));
     }
 
     @GetMapping("/export")
@@ -68,11 +71,13 @@ public class AuditController {
             @RequestParam(required = false) Instant from,
             @RequestParam(required = false) Instant to,
             @RequestParam(required = false) String action,
+            @RequestParam(required = false) String path,
             HttpServletResponse response)
             throws IOException {
 
-        var pageable = PageRequest.of(0, EXPORT_MAX_ROWS, Sort.by(Sort.Direction.DESC, "timestamp"));
-        Page<AuditLogEntity> pageResult = queryAuditLog(repository, user, from, to, action, pageable);
+        Page<AuditLogEntity> pageResult = auditService.find(
+                new AuditService.Filter(repository, user, action, path, from, to),
+                PageRequest.of(0, EXPORT_MAX_ROWS, NEWEST_FIRST));
         List<AuditLogXO> items = pageResult.getContent().stream()
                 .map(AuditController::toXO)
                 .toList();
@@ -116,30 +121,6 @@ public class AuditController {
             return "\"" + value.replace("\"", "\"\"") + "\"";
         }
         return value;
-    }
-
-    private Page<AuditLogEntity> queryAuditLog(
-            String repository, String user, Instant from, Instant to, String action, PageRequest pageable) {
-        // Priority: most specific filter first
-        if (repository != null && from != null && to != null) {
-            return auditService.findByRepositoryAndTimeRange(repository, from, to, pageable);
-        }
-        if (repository != null && action != null) {
-            return auditService.findByRepositoryAndAction(repository, action, pageable);
-        }
-        if (repository != null) {
-            return auditService.findByRepository(repository, pageable);
-        }
-        if (user != null) {
-            return auditService.findByUser(user, pageable);
-        }
-        if (from != null && to != null) {
-            return auditService.findByTimeRange(from, to, pageable);
-        }
-        if (action != null) {
-            return auditService.findByAction(action, pageable);
-        }
-        return auditService.findAll(pageable);
     }
 
     private static AuditLogXO toXO(AuditLogEntity entity) {

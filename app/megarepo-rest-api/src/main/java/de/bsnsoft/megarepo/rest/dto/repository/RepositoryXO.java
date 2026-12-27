@@ -8,6 +8,7 @@ public record RepositoryXO(
         String type,
         String url,
         boolean online,
+        String blobStoreName,
         Map<String, Object> attributes,
         long componentCount,
         long assetCount,

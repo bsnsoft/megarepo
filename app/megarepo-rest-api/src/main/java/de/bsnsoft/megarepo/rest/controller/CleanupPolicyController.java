@@ -13,6 +13,7 @@ import de.bsnsoft.megarepo.rest.dto.cleanup.CleanupPolicyXO;
 import de.bsnsoft.megarepo.rest.dto.cleanup.CleanupPreviewResponse;
 import de.bsnsoft.megarepo.rest.dto.cleanup.CreateCleanupPolicyRequest;
 import de.bsnsoft.megarepo.rest.dto.component.AssetXO;
+import de.bsnsoft.megarepo.tasks.cleanup.CleanupAssignments;
 import de.bsnsoft.megarepo.tasks.cleanup.CleanupPolicyEvaluator;
 import jakarta.validation.Valid;
 import org.springframework.data.domain.PageRequest;
@@ -31,6 +32,8 @@ import java.net.URI;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
 
 @RestController
 @RequestMapping("/api/v1/cleanup-policies")
@@ -44,18 +47,21 @@ public class CleanupPolicyController {
     private final AssetJpaRepository assetJpaRepository;
     private final ComponentJpaRepository componentJpaRepository;
     private final CleanupPolicyEvaluator evaluator;
+    private final CleanupAssignments assignments;
 
     public CleanupPolicyController(
             CleanupPolicyJpaRepository cleanupPolicyRepository,
             RepositoryJpaRepository repositoryJpaRepository,
             AssetJpaRepository assetJpaRepository,
             ComponentJpaRepository componentJpaRepository,
-            CleanupPolicyEvaluator evaluator) {
+            CleanupPolicyEvaluator evaluator,
+            CleanupAssignments assignments) {
         this.cleanupPolicyRepository = cleanupPolicyRepository;
         this.repositoryJpaRepository = repositoryJpaRepository;
         this.assetJpaRepository = assetJpaRepository;
         this.componentJpaRepository = componentJpaRepository;
         this.evaluator = evaluator;
+        this.assignments = assignments;
     }
 
     @GetMapping
@@ -79,6 +85,7 @@ public class CleanupPolicyController {
         if (cleanupPolicyRepository.existsById(request.name())) {
             throw new ValidationException("Cleanup policy already exists: " + request.name());
         }
+        var repositoryIds = repositoryIds(request);
 
         var entity = new CleanupPolicyEntity();
         entity.setName(request.name());
@@ -87,7 +94,8 @@ public class CleanupPolicyController {
         entity.setCriteria(request.criteria());
         entity.setCreatedAt(Instant.now());
 
-        var saved = cleanupPolicyRepository.save(entity);
+        var saved = cleanupPolicyRepository.saveAndFlush(entity);
+        repositoryIds.ifPresent(ids -> assignments.replace(saved.getName(), ids));
         return ResponseEntity.created(URI.create("/api/v1/cleanup-policies/" + saved.getName()))
                 .body(toXO(saved));
     }
@@ -98,12 +106,14 @@ public class CleanupPolicyController {
         var entity = cleanupPolicyRepository
                 .findById(name)
                 .orElseThrow(() -> new NotFoundException("Cleanup policy not found: " + name));
+        var repositoryIds = repositoryIds(request);
 
         entity.setFormat(request.format());
         entity.setNotes(request.notes());
         entity.setCriteria(request.criteria());
 
-        var saved = cleanupPolicyRepository.save(entity);
+        var saved = cleanupPolicyRepository.saveAndFlush(entity);
+        repositoryIds.ifPresent(ids -> assignments.replace(name, ids));
         return ResponseEntity.ok(toXO(saved));
     }
 
@@ -160,8 +170,36 @@ public class CleanupPolicyController {
         return ResponseEntity.ok(new CleanupPreviewResponse(assetsToDelete, totalSize, assetsToDelete.size()));
     }
 
+    /** @return empty if the request says nothing about repositories */
+    private Optional<List<UUID>> repositoryIds(CreateCleanupPolicyRequest request) {
+        if (request.repositories() == null) {
+            return Optional.empty();
+        }
+        return Optional.of(request.repositories().stream().map(name -> {
+            var repository = repositoryJpaRepository
+                    .findByName(name)
+                    .orElseThrow(() -> new ValidationException("Repository not found: " + name));
+            if ("GROUP".equalsIgnoreCase(repository.getType())) {
+                throw new ValidationException(
+                        "'%s' is a group and stores nothing itself. Choose its members instead".formatted(name));
+            }
+            if (request.format() != null && !request.format().isBlank()
+                    && !request.format().equals(repository.getFormat())) {
+                throw new ValidationException("The policy is for %s, but '%s' is a %s repository"
+                        .formatted(request.format(), name, repository.getFormat()));
+            }
+            return repository.getId();
+        }).toList());
+    }
+
     private CleanupPolicyXO toXO(CleanupPolicyEntity entity) {
-        return new CleanupPolicyXO(entity.getName(), entity.getFormat(), entity.getNotes(), entity.getCriteria());
+        return new CleanupPolicyXO(
+                entity.getName(),
+                entity.getFormat(),
+                entity.getNotes(),
+                entity.getCriteria(),
+                assignments.repositoryNames(entity.getName()),
+                CleanupPolicyEvaluator.unknownCriteria(entity.getCriteria()));
     }
 
     private AssetXO toAssetXO(AssetEntity asset, RepositoryEntity repo) {

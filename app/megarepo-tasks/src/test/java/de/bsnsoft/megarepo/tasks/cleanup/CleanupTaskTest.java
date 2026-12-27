@@ -79,7 +79,7 @@ class CleanupTaskTest {
                 call.getArgument(0, BlobRef.class).toExternalForm()));
         cleanup = new CleanupTask(
                 new CleanupPolicyEvaluator(), policies, assets, components, repositories,
-                new UnreferencedBlobs(assets, blobStoreManager), transactionTemplate, jdbcTemplate,
+                new UnreferencedBlobs(assets, blobStoreManager), transactionTemplate, new CleanupAssignments(jdbcTemplate),
                 mock(TaskRunner.class));
     }
 

@@ -11,6 +11,7 @@ import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
 import de.bsnsoft.megarepo.database.repository.RepositoryJpaRepository;
 import de.bsnsoft.megarepo.rest.advice.GlobalExceptionHandler;
 import de.bsnsoft.megarepo.rest.dto.cleanup.CreateCleanupPolicyRequest;
+import de.bsnsoft.megarepo.tasks.cleanup.CleanupAssignments;
 import de.bsnsoft.megarepo.tasks.cleanup.CleanupPolicyEvaluator;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -28,9 +29,11 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
+import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasSize;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -63,10 +66,13 @@ class CleanupPolicyControllerTest {
     @Mock
     private CleanupPolicyEvaluator evaluator;
 
+    @Mock
+    private CleanupAssignments assignments;
+
     @BeforeEach
     void setUp() {
         var controller = new CleanupPolicyController(
-                cleanupPolicyRepository, repositoryJpaRepository, assetJpaRepository, componentJpaRepository, evaluator);
+                cleanupPolicyRepository, repositoryJpaRepository, assetJpaRepository, componentJpaRepository, evaluator, assignments);
         mockMvc = Jackson2MockMvc.standaloneSetup(controller)
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
@@ -114,13 +120,13 @@ class CleanupPolicyControllerTest {
     @Test
     void createPolicy_returns201() throws Exception {
         var request = new CreateCleanupPolicyRequest(
-                "cleanup-old", "maven2", "Remove old artifacts", Map.of("lastBlobUpdated", 30));
+                "cleanup-old", "maven2", "Remove old artifacts", Map.of("lastBlobUpdated", 30), null);
 
         when(cleanupPolicyRepository.existsById("cleanup-old")).thenReturn(false);
 
         var saved = createPolicyEntity("cleanup-old", "maven2", Map.of("lastBlobUpdated", 30));
         saved.setNotes("Remove old artifacts");
-        when(cleanupPolicyRepository.save(any(CleanupPolicyEntity.class))).thenReturn(saved);
+        when(cleanupPolicyRepository.saveAndFlush(any(CleanupPolicyEntity.class))).thenReturn(saved);
 
         mockMvc.perform(post("/api/v1/cleanup-policies")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -135,7 +141,7 @@ class CleanupPolicyControllerTest {
     @Test
     void createPolicy_duplicate_returns400() throws Exception {
         var request =
-                new CreateCleanupPolicyRequest("cleanup-old", "maven2", "notes", Map.of("lastBlobUpdated", 30));
+                new CreateCleanupPolicyRequest("cleanup-old", "maven2", "notes", Map.of("lastBlobUpdated", 30), null);
 
         when(cleanupPolicyRepository.existsById("cleanup-old")).thenReturn(true);
 
@@ -151,11 +157,11 @@ class CleanupPolicyControllerTest {
         when(cleanupPolicyRepository.findById("cleanup-old")).thenReturn(Optional.of(existing));
 
         var request = new CreateCleanupPolicyRequest(
-                "cleanup-old", "maven2", "Updated notes", Map.of("lastBlobUpdated", 60));
+                "cleanup-old", "maven2", "Updated notes", Map.of("lastBlobUpdated", 60), null);
 
         var updated = createPolicyEntity("cleanup-old", "maven2", Map.of("lastBlobUpdated", 60));
         updated.setNotes("Updated notes");
-        when(cleanupPolicyRepository.save(any(CleanupPolicyEntity.class))).thenReturn(updated);
+        when(cleanupPolicyRepository.saveAndFlush(any(CleanupPolicyEntity.class))).thenReturn(updated);
 
         mockMvc.perform(put("/api/v1/cleanup-policies/cleanup-old")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -166,10 +172,67 @@ class CleanupPolicyControllerTest {
     }
 
     @Test
+    void createPolicy_appliesItToTheChosenRepositories() throws Exception {
+        var releases = createRepositoryEntity("maven-releases");
+        releases.setFormat("maven2");
+        when(repositoryJpaRepository.findByName("maven-releases")).thenReturn(Optional.of(releases));
+        when(cleanupPolicyRepository.saveAndFlush(any(CleanupPolicyEntity.class)))
+                .thenAnswer(call -> call.getArgument(0));
+        when(assignments.repositoryNames("cleanup-old")).thenReturn(List.of("maven-releases"));
+
+        mockMvc.perform(post("/api/v1/cleanup-policies")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(new CreateCleanupPolicyRequest(
+                                "cleanup-old", "maven2", null, Map.of("lastBlobUpdated", 30),
+                                List.of("maven-releases")))))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.repositories[0]").value("maven-releases"));
+
+        verify(assignments).replace("cleanup-old", List.of(releases.getId()));
+    }
+
+    /** Scripts written before the field existed must not take the policy off its repositories. */
+    @Test
+    void updatePolicy_withoutRepositories_keepsThem() throws Exception {
+        var existing = createPolicyEntity("cleanup-old", null, Map.of("lastBlobUpdated", 30));
+        when(cleanupPolicyRepository.findById("cleanup-old")).thenReturn(Optional.of(existing));
+        when(cleanupPolicyRepository.saveAndFlush(any(CleanupPolicyEntity.class))).thenReturn(existing);
+
+        mockMvc.perform(put("/api/v1/cleanup-policies/cleanup-old")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\": \"cleanup-old\", \"criteria\": {\"lastBlobUpdated\": 60}}"))
+                .andExpect(status().isOk());
+
+        verify(assignments, never()).replace(any(), any());
+    }
+
+    @Test
+    void createPolicy_refusesRepositoriesItCannotApplyTo() throws Exception {
+        var group = createRepositoryEntity("maven-public");
+        group.setType("GROUP");
+        var npm = createRepositoryEntity("npm-hosted");
+        npm.setFormat("npm");
+        when(repositoryJpaRepository.findByName("maven-public")).thenReturn(Optional.of(group));
+        when(repositoryJpaRepository.findByName("npm-hosted")).thenReturn(Optional.of(npm));
+
+        for (String repository : List.of("maven-public", "npm-hosted", "missing")) {
+            mockMvc.perform(post("/api/v1/cleanup-policies")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(new CreateCleanupPolicyRequest(
+                                    "cleanup-old", "maven2", null, Map.of("lastBlobUpdated", 30),
+                                    List.of(repository)))))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.message", containsString(repository)));
+        }
+
+        verify(cleanupPolicyRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
     void updatePolicy_notFound_returns404() throws Exception {
         when(cleanupPolicyRepository.findById("nonexistent")).thenReturn(Optional.empty());
 
-        var request = new CreateCleanupPolicyRequest("nonexistent", null, null, Map.of("lastBlobUpdated", 10));
+        var request = new CreateCleanupPolicyRequest("nonexistent", null, null, Map.of("lastBlobUpdated", 10), null);
 
         mockMvc.perform(put("/api/v1/cleanup-policies/nonexistent")
                         .contentType(MediaType.APPLICATION_JSON)
