@@ -12,6 +12,7 @@ import de.bsnsoft.megarepo.database.repository.BlobStoreJpaRepository;
 import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
 import de.bsnsoft.megarepo.database.repository.GroupMemberJpaRepository;
 import de.bsnsoft.megarepo.database.repository.RepositoryJpaRepository;
+import de.bsnsoft.megarepo.repository.proxy.UpstreamAvailability;
 import de.bsnsoft.megarepo.rest.dto.repository.CreateRepositoryRequest;
 import de.bsnsoft.megarepo.rest.dto.repository.RepositoryXO;
 import de.bsnsoft.megarepo.rest.dto.repository.UpdateRepositoryRequest;
@@ -42,6 +43,7 @@ public class RepositoryController {
     private final ComponentJpaRepository componentJpaRepository;
     private final AssetJpaRepository assetJpaRepository;
     private final FormatRegistry formatRegistry;
+    private final UpstreamAvailability upstreamAvailability;
 
     public RepositoryController(
             RepositoryJpaRepository repositoryJpaRepository,
@@ -49,13 +51,15 @@ public class RepositoryController {
             GroupMemberJpaRepository groupMemberJpaRepository,
             ComponentJpaRepository componentJpaRepository,
             AssetJpaRepository assetJpaRepository,
-            FormatRegistry formatRegistry) {
+            FormatRegistry formatRegistry,
+            UpstreamAvailability upstreamAvailability) {
         this.repositoryJpaRepository = repositoryJpaRepository;
         this.blobStoreJpaRepository = blobStoreJpaRepository;
         this.groupMemberJpaRepository = groupMemberJpaRepository;
         this.componentJpaRepository = componentJpaRepository;
         this.assetJpaRepository = assetJpaRepository;
         this.formatRegistry = formatRegistry;
+        this.upstreamAvailability = upstreamAvailability;
     }
 
     @GetMapping
@@ -314,6 +318,7 @@ public class RepositoryController {
                 SecretAttributes.redact(attrs),
                 componentCount,
                 assetCount,
-                totalSize);
+                totalSize,
+                upstreamAvailability.outageOf(entity.getName()).orElse(null));
     }
 }

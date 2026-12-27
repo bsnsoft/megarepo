@@ -6,6 +6,7 @@ import de.bsnsoft.megarepo.core.format.FormatRegistry;
 import de.bsnsoft.megarepo.database.entity.RepositoryEntity;
 import de.bsnsoft.megarepo.database.repository.BlobStoreJpaRepository;
 import de.bsnsoft.megarepo.database.repository.RepositoryJpaRepository;
+import de.bsnsoft.megarepo.repository.proxy.UpstreamAvailability;
 import de.bsnsoft.megarepo.rest.advice.GlobalExceptionHandler;
 import de.bsnsoft.megarepo.rest.dto.repository.CreateRepositoryRequest;
 import de.bsnsoft.megarepo.rest.dto.repository.UpdateRepositoryRequest;
@@ -25,6 +26,7 @@ import java.util.Set;
 import java.util.UUID;
 
 import static org.hamcrest.Matchers.hasSize;
+import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -61,9 +63,12 @@ class RepositoryControllerTest {
     @Mock
     private FormatRegistry formatRegistry;
 
+    @Mock
+    private UpstreamAvailability upstreamAvailability;
+
     @BeforeEach
     void setUp() {
-        var controller = new RepositoryController(repositoryJpaRepository, blobStoreJpaRepository, groupMemberJpaRepository, componentJpaRepository, assetJpaRepository, formatRegistry);
+        var controller = new RepositoryController(repositoryJpaRepository, blobStoreJpaRepository, groupMemberJpaRepository, componentJpaRepository, assetJpaRepository, formatRegistry, upstreamAvailability);
         mockMvc = Jackson2MockMvc.standaloneSetup(controller)
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
@@ -85,6 +90,19 @@ class RepositoryControllerTest {
                 .andExpect(jsonPath("$[0].url").value("/repository/maven-releases"))
                 .andExpect(jsonPath("$[1].name").value("npm-hosted"))
                 .andExpect(jsonPath("$[1].format").value("npm"));
+    }
+
+    @Test
+    void getRepository_saysWhyItsUpstreamIsSkipped() throws Exception {
+        when(repositoryJpaRepository.findByName("maven-central"))
+                .thenReturn(Optional.of(createRepositoryEntity("maven-central", "maven2", "PROXY")));
+        when(upstreamAvailability.outageOf("maven-central"))
+                .thenReturn(Optional.of("the connection failed"), Optional.empty());
+
+        mockMvc.perform(get("/api/v1/repositories/maven-central"))
+                .andExpect(jsonPath("$.upstreamOutage").value("the connection failed"));
+        mockMvc.perform(get("/api/v1/repositories/maven-central"))
+                .andExpect(jsonPath("$.upstreamOutage").value(nullValue()));
     }
 
     @Test

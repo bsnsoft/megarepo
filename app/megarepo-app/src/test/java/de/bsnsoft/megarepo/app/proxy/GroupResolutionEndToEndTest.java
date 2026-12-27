@@ -9,6 +9,7 @@ import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
 import de.bsnsoft.megarepo.database.repository.GroupMemberJpaRepository;
 import de.bsnsoft.megarepo.database.repository.RepositoryJpaRepository;
+import io.micrometer.core.instrument.MeterRegistry;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -104,6 +105,7 @@ class GroupResolutionEndToEndTest {
     @Autowired private GroupMemberJpaRepository groupMembers;
     @Autowired private ComponentJpaRepository components;
     @Autowired private AssetJpaRepository assets;
+    @Autowired private MeterRegistry meters;
 
     private final HttpClient http = HttpClient.newHttpClient();
 
@@ -179,6 +181,56 @@ class GroupResolutionEndToEndTest {
         HttpResponse<byte[]> recovered = get(proxy, path);
         assertThat(recovered.statusCode()).isEqualTo(200);
         assertThat(recovered.body()).isEqualTo(FaultyUpstream.contentOf(path));
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = Fault.class, names = {"SILENT", "UNREACHABLE"})
+    @DisplayName("an unreachable upstream holds up one request, not every one")
+    void unreachableUpstreamIsSkipped(Fault fault) throws Exception {
+        String broken = proxy("maven2", fault);
+        String group = group(broken, hosted("maven2"));
+        List<String> paths = new ArrayList<>();
+        for (int i = 0; i < 20; i++) {
+            paths.add("com/acme/%1$s/1.%2$d/%1$s-1.%2$d.jar".formatted(fault.name().toLowerCase(), i));
+        }
+        for (String path : paths) {
+            put(hostedOf(group), path, "internal jar");
+        }
+
+        for (String path : paths) {
+            assertThat(get(group, path).statusCode()).isEqualTo(200);
+        }
+
+        int asked = paths.stream().mapToInt(UPSTREAM::requestsFor).sum();
+        assertThat(asked).isLessThanOrEqualTo(1);
+        assertThat(meters.get("megarepo.proxy.upstream.unavailable").tag("repository", broken).gauge().value())
+                .isEqualTo(1);
+
+        HttpResponse<byte[]> direct = get(broken, "com/acme/other/1.0/other-1.0.jar");
+        assertThat(direct.statusCode()).isEqualTo(502);
+        assertThat(direct.body()).asString().contains("The upstream of proxy repository '" + broken + "' is unavailable");
+    }
+
+    @Test
+    @DisplayName("what is in the cache is served during an outage, even if it has expired")
+    void expiredCacheIsServedDuringAnOutage() throws Exception {
+        String proxy = proxy("maven2", Fault.NONE);
+        String path = "com/acme/cached/1.0/cached-1.0.jar";
+        assertThat(get(proxy, path).statusCode()).isEqualTo(200);
+        AssetEntity cached = assets.findByRepositoryIdAndPath(idOf(proxy), path).orElseThrow();
+        cached.setLastModified(Instant.now().minus(Duration.ofDays(400)));
+        assets.saveAndFlush(cached);
+        RepositoryEntity repository = repositories.findByName(proxy).orElseThrow();
+        repository.setAttributes(Map.of("proxy", Map.of("remoteUrl", UPSTREAM.url(Fault.UNREACHABLE))));
+        repositories.saveAndFlush(repository);
+
+        for (int i = 0; i < 3; i++) {
+            HttpResponse<byte[]> response = get(proxy, path);
+            assertThat(response.statusCode()).isEqualTo(200);
+            assertThat(response.body()).isEqualTo(FaultyUpstream.contentOf(path));
+        }
+        assertThat(meters.get("megarepo.proxy.upstream.skipped").tag("repository", proxy).counter().count())
+                .isEqualTo(2);
     }
 
     /**

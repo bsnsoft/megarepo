@@ -6,9 +6,11 @@ import de.bsnsoft.megarepo.core.format.FormatRequestHandler;
 import de.bsnsoft.megarepo.core.format.FormatResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.ContentResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.ErrorResponse;
+import de.bsnsoft.megarepo.core.format.FormatResponse.ErrorResponseWithHeaders;
 import de.bsnsoft.megarepo.core.format.FormatResponse.NotFoundResponse;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.core.repository.RepositoryType;
+import de.bsnsoft.megarepo.repository.proxy.UpstreamPatience;
 import jakarta.servlet.http.HttpServletRequest;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -21,6 +23,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -37,6 +40,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -67,7 +71,7 @@ class GroupHandlerTest {
 
     @BeforeEach
     void setUp() {
-        groupHandler = new GroupHandler(groupMemberResolver, formatRegistry);
+        groupHandler = new GroupHandler(groupMemberResolver, formatRegistry, Duration.ofSeconds(10));
         groupRepo = new RepositoryConfig(
                 UUID.randomUUID(), "my-group", "maven2", RepositoryType.GROUP, true, "default", Map.of());
         hostedMember1 = new RepositoryConfig(
@@ -256,7 +260,7 @@ class GroupHandlerTest {
 
         GroupHandler.GroupResponse result = groupHandler.handleGet(groupRepo, JAR, request);
 
-        var error = assertInstanceOf(ErrorResponse.class, result.response());
+        var error = assertInstanceOf(ErrorResponseWithHeaders.class, result.response());
         assertEquals(502, error.statusCode());
         assertTrue(error.message().contains("proxy-central"), error.message());
         assertNull(result.servedBy());
@@ -329,9 +333,9 @@ class GroupHandlerTest {
         when(formatRequestHandler.handleHostedGet(hostedMember1, METADATA, request))
                 .thenReturn(new NotFoundResponse("not here"));
 
-        assertEquals(502, assertInstanceOf(ErrorResponse.class,
+        assertEquals(502, assertInstanceOf(ErrorResponseWithHeaders.class,
                 groupHandler.handleGet(groupRepo, METADATA, request).response()).statusCode());
-        assertEquals(502, assertInstanceOf(ErrorResponse.class,
+        assertEquals(502, assertInstanceOf(ErrorResponseWithHeaders.class,
                 groupHandler.handleGet(groupRepo, METADATA + ".sha1", request).response()).statusCode());
     }
 
@@ -386,6 +390,89 @@ class GroupHandlerTest {
         groupHandler.handleGet(groupRepo, METADATA, request);
 
         assertTrue(first.closed);
+    }
+
+    @Test
+    void handleGet_artifact_slowProxy_isPassedOver() {
+        givenMembers(proxyMember, hostedMember1);
+        givenSlowProxy("lib.jar", content("from upstream"));
+        when(formatRequestHandler.handleHostedGet(hostedMember1, "lib.jar", request)).thenReturn(content("internal"));
+
+        var result = groupHandler.handleGet(groupRepo, "lib.jar", request);
+
+        assertEquals(hostedMember1, result.servedBy());
+        verify(formatRequestHandler, times(1)).handleProxyGet(proxyMember, "lib.jar", request);
+    }
+
+    @Test
+    void handleGet_artifact_slowProxy_getsAllTheTimeItNeeds_ifNobodyElseHasIt() {
+        givenMembers(proxyMember, hostedMember1);
+        givenSlowProxy("lib.jar", content("from upstream"));
+        when(formatRequestHandler.handleHostedGet(hostedMember1, "lib.jar", request))
+                .thenReturn(new NotFoundResponse("no"));
+
+        var result = groupHandler.handleGet(groupRepo, "lib.jar", request);
+
+        assertInstanceOf(ContentResponse.class, result.response());
+        assertEquals(proxyMember, result.servedBy());
+    }
+
+    /** With the hosted repositories first, as recommended, a slow upstream is asked once and in full. */
+    @Test
+    void handleGet_artifact_lastMember_isNotHurried() {
+        givenMembers(hostedMember1, proxyMember);
+        givenSlowProxy("lib.jar", content("from upstream"));
+        when(formatRequestHandler.handleHostedGet(hostedMember1, "lib.jar", request))
+                .thenReturn(new NotFoundResponse("no"));
+
+        assertInstanceOf(ContentResponse.class, groupHandler.handleGet(groupRepo, "lib.jar", request).response());
+
+        verify(formatRequestHandler, times(1)).handleProxyGet(proxyMember, "lib.jar", request);
+    }
+
+    @Test
+    void handleGet_firstHitMetadata_fromASlowProxyAfterAll_isComplete() {
+        givenMembers(proxyMember, hostedMember1);
+        when(formatRequestHandler.isMetadataPath("lodash")).thenReturn(true);
+        when(formatRequestHandler.isFirstHitMetadata("lodash")).thenReturn(true);
+        givenSlowProxy("lodash", content("from upstream"));
+        when(formatRequestHandler.handleHostedGet(hostedMember1, "lodash", request))
+                .thenReturn(new NotFoundResponse("no"));
+
+        var response = assertInstanceOf(
+                ContentResponse.class, groupHandler.handleGet(groupRepo, "lodash", request).response());
+
+        assertFalse(response.headers().containsKey(GroupHandler.INCOMPLETE_HEADER));
+    }
+
+    @Test
+    void handleGet_mergedMetadata_slowProxy_isLeftOut_unlessNobodyElseHasTheDocument() {
+        givenMembers(proxyMember, hostedMember1);
+        when(formatRequestHandler.isMetadataPath("maven-metadata.xml")).thenReturn(true);
+        when(formatRequestHandler.mergeMetadata(eq(groupRepo), eq("maven-metadata.xml"), any()))
+                .thenReturn(Optional.empty());
+        givenSlowProxy("maven-metadata.xml", content("from upstream"));
+        when(formatRequestHandler.handleHostedGet(hostedMember1, "maven-metadata.xml", request))
+                .thenReturn(content("internal"), new NotFoundResponse("no"));
+
+        var without = assertInstanceOf(
+                ContentResponse.class, groupHandler.handleGet(groupRepo, "maven-metadata.xml", request).response());
+        assertEquals("proxy-central", without.headers().get(GroupHandler.INCOMPLETE_HEADER));
+
+        var with = assertInstanceOf(
+                ContentResponse.class, groupHandler.handleGet(groupRepo, "maven-metadata.xml", request).response());
+        assertFalse(with.headers().containsKey(GroupHandler.INCOMPLETE_HEADER));
+    }
+
+    /** Answers only a request that is not in a hurry. */
+    private void givenSlowProxy(String path, FormatResponse answer) {
+        when(formatRequestHandler.handleProxyGet(proxyMember, path, request)).thenAnswer(call -> {
+            if (UpstreamPatience.limit().isEmpty()) {
+                return answer;
+            }
+            UpstreamPatience.runOut();
+            return new ErrorResponse(502, "takes long to answer");
+        });
     }
 
     private void givenMembers(RepositoryConfig... members) {

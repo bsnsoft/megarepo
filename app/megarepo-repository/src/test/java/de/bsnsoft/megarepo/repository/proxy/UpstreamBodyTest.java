@@ -38,6 +38,24 @@ class UpstreamBodyTest {
     private final RemoteHttpClient client = new RemoteHttpClient(
             Duration.ofSeconds(5), READ_TIMEOUT, "MegaRepo/test", 0, OutboundProxyProperties.disabled());
 
+    /** Waits for the answer to start, once, for as long as the group has patience. */
+    @Test
+    void silentUpstream_requestInAHurry_givesUpAfterItsPatience() throws Exception {
+        var patientClient = new RemoteHttpClient(
+                Duration.ofSeconds(5), Duration.ofSeconds(20), "MegaRepo/test", 1, OutboundProxyProperties.disabled());
+        var testOver = new CountDownLatch(1);
+        try (var upstream = new Upstream(out -> testOver.await(20, TimeUnit.SECONDS))) {
+            long start = System.nanoTime();
+
+            UpstreamPatience.limitedTo(READ_TIMEOUT, () ->
+                    assertThrows(UpstreamTooSlowException.class, () -> patientClient.fetch(upstream.url(), Map.of())));
+
+            assertTrue(Duration.ofNanos(System.nanoTime() - start).compareTo(Duration.ofSeconds(5)) < 0);
+        } finally {
+            testOver.countDown();
+        }
+    }
+
     @Test
     void bodyThatStopsArriving_timesOut() throws Exception {
         var testOver = new CountDownLatch(1);

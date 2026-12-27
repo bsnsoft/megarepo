@@ -41,6 +41,18 @@
   for a download that is already running wait up to
   `megarepo.proxy.coalesced-wait-timeout` (5 minutes) and then get a 503 with
   `Retry-After`; they used to get a 404 after 60 seconds.
+- **An unreachable upstream no longer slows down every request** — after a failed
+  connection or a timeout, the upstream of a proxy repository is skipped for 30 seconds
+  (`megarepo.proxy.unreachable-pause`), then one request tries it again. Meanwhile cached
+  artifacts are served even if they have expired, groups go straight to the next member,
+  and other requests get a 502 that says why. The state is in the log, in the metrics
+  `megarepo_proxy_upstream_*` and on the repository's page in the web UI. Docker proxies
+  are not covered.
+- **Groups answer within the time limits of build tools** — a group waits 10 seconds for
+  the upstream of a proxy to start answering (`megarepo.proxy.group-wait-timeout`), not a
+  minute, before it asks its other members. If none of them has the artifact, it goes back
+  and gives the upstream the full time. The connect timeout of proxy repositories is
+  5 seconds instead of 10, and a connection attempt that timed out is not repeated.
 - **The default PyPI proxy works** — `pypi-proxy` is set up with
   `https://pypi.org/simple/`, but only `https://pypi.org/` was understood, so every
   package was "not found". Both forms work now. Packages that were asked for before the

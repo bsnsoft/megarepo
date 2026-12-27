@@ -258,10 +258,12 @@ megarepo:
 megarepo:
   proxy:
     user-agent: MegaRepo/1.0
-    connect-timeout: 10s
+    connect-timeout: 5s
     read-timeout: 30s            # longest silence, before and during the download
     retry-on-timeout: 1
     coalesced-wait-timeout: 5m   # wait for an artifact another request is fetching
+    unreachable-pause: 30s       # skip an unreachable upstream, then one request tries again
+    group-wait-timeout: 10s      # how long a group waits for one proxy to start answering
 ```
 
 ### Running Behind a Corporate Proxy
@@ -537,6 +539,7 @@ answers. What happens at the others depends on why they do not:
 |---|---|
 | does not have the artifact (404) | asks the next member |
 | is a proxy whose upstream fails, times out or is unreachable | asks the next member |
+| is a proxy whose upstream does not start to answer within `megarepo.proxy.group-wait-timeout` (10 seconds) | asks the next members, and returns to the proxy if none of them has the artifact. It then gets the full read timeout |
 | refuses it (repository firewall, proxy blacklist: 403) | stops and answers 403 |
 
 If no member has the artifact, the answer is **404** when every member could be asked and
@@ -545,8 +548,7 @@ only sends it when it is certain.
 
 - **Order hosted repositories before proxies.** Internal artifacts are then found without
   asking the upstream, which is faster, works while the upstream is down, and keeps the
-  names of internal packages from being sent to a public registry. While an upstream does
-  not respond at all, every artifact *behind* its proxy waits for the timeouts below.
+  names of internal packages from being sent to a public registry.
 - **Metadata.** `maven-metadata.xml` and NuGet version lists are merged from all members. npm
   packuments, PyPI index pages, NuGet registrations and NuGet search come from the first
   member that has them. If a proxy could not be asked, the document is still served, with
@@ -769,7 +771,8 @@ prefer the V3 endpoints.
 
 Proxy repositories cache remote artifacts locally. Cached artifacts are stored in the configured blob store. MegaRepo includes a scheduled task to purge negative cache entries every 15 minutes (configurable). The proxy connects with:
 
-- Connect timeout: 10s (configurable via `megarepo.proxy.connect-timeout`)
+- Connect timeout: 5s (configurable via `megarepo.proxy.connect-timeout`). A connection
+  attempt that times out is not repeated.
 - Read timeout: 30s (configurable via `megarepo.proxy.read-timeout`). This is the longest
   silence MegaRepo accepts from an upstream, until the response starts and between any two
   pieces of the body. It does not limit how long a large download takes.
@@ -781,6 +784,31 @@ never held in memory. A transfer that breaks off is not cached. An S3 blob store
 size of an object before the upload, so the content passes through a temporary file: provide
 enough space for the largest artifacts in the JVM's temporary directory
 (`-Djava.io.tmpdir`, `/tmp` by default).
+
+#### When an Upstream Cannot Be Reached
+
+After a failed connection or a timeout, MegaRepo skips that upstream for
+`megarepo.proxy.unreachable-pause` (30 seconds) instead of letting every request wait for the
+same timeout. After that, a single request tries it again while the others go on skipping it.
+Any answer ends the outage, including 401, 403, 404, 429 and 5xx: the upstream is there.
+
+During an outage
+
+- cached artifacts and metadata are served, also after they have expired;
+- a group goes straight to its next member;
+- everything else gets **502** at once, with the reason and the time of the next try in the
+  body: `The upstream of proxy repository 'maven-central' is unavailable: it does not accept
+  connections (timeout). Next try in 21 s.`
+
+The log has a warning when an outage begins and an entry when it ends. The page of the
+repository in the web UI shows the reason next to the status, and there are
+[metrics](monitoring.md#custom-megarepo-metrics). Each instance finds out for itself, and a
+restart or a change of the repository's proxy settings starts from scratch.
+
+For a single repository, set `attributes.proxy.unreachablePauseSeconds` through the REST API;
+`0` turns the pause off. Docker proxies use their own connection and are not covered.
+
+#### Requests for the Same Artifact
 
 Requests for an artifact that is already being fetched wait for that fetch instead of
 starting their own. After `megarepo.proxy.coalesced-wait-timeout` (5 minutes) they are

@@ -8,6 +8,7 @@ import de.bsnsoft.megarepo.core.format.FormatRequestHandler;
 import de.bsnsoft.megarepo.core.format.FormatResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.ContentResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.ErrorResponse;
+import de.bsnsoft.megarepo.core.format.FormatResponse.ErrorResponseWithHeaders;
 import de.bsnsoft.megarepo.core.format.FormatResponse.NotFoundResponse;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.core.storage.Blob;
@@ -30,6 +31,7 @@ import de.bsnsoft.megarepo.format.nuget.v2.NugetV2FeedGenerator;
 import de.bsnsoft.megarepo.repository.proxy.ProxyCacheChecker;
 import de.bsnsoft.megarepo.repository.proxy.ProxyFetchService;
 import de.bsnsoft.megarepo.repository.proxy.RemoteHttpClient;
+import de.bsnsoft.megarepo.repository.proxy.UpstreamUnavailableException;
 import de.bsnsoft.megarepo.storage.BlobStoreManager;
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
@@ -396,7 +398,7 @@ public class NugetRequestHandler implements FormatRequestHandler {
         Optional<UpstreamResources> upstream = upstreamResolver.resolve(repo);
         if (upstream.isEmpty()) {
             return staleOr(repo, cachedAsset,
-                    new ErrorResponse(502, "Failed to resolve upstream NuGet service index"));
+                    ErrorResponseWithHeaders.readable(502, upstreamResolver.describeFailure(repo)));
         }
 
         String suffix = path.substring(FLAT_CONTAINER_PREFIX.length());
@@ -424,7 +426,10 @@ public class NugetRequestHandler implements FormatRequestHandler {
         }
 
         Optional<UpstreamResources> upstream = upstreamResolver.resolve(repo);
-        if (upstream.isEmpty() || upstream.get().registrationsBase() == null) {
+        if (upstream.isEmpty()) {
+            return staleOr(repo, cachedAsset, ErrorResponseWithHeaders.readable(502, upstreamResolver.describeFailure(repo)));
+        }
+        if (upstream.get().registrationsBase() == null) {
             return staleOr(repo, cachedAsset,
                     new ErrorResponse(502, "Upstream feed exposes no registrations resource"));
         }
@@ -460,6 +465,8 @@ public class NugetRequestHandler implements FormatRequestHandler {
                     rewrittenBytes.length,
                     Map.of(),
                     Map.of());
+        } catch (UpstreamUnavailableException e) {
+            return staleOr(repo, cachedAsset, ErrorResponseWithHeaders.readable(502, e.getMessage()));
         } catch (IOException e) {
             log.warn("Failed to proxy NuGet registration for repo={} path={}: {}",
                     repo.name(), path, e.getMessage());
@@ -473,7 +480,10 @@ public class NugetRequestHandler implements FormatRequestHandler {
             return new ErrorResponse(502, "Proxy support is not available");
         }
         Optional<UpstreamResources> upstream = upstreamResolver.resolve(repo);
-        if (upstream.isEmpty() || upstream.get().searchBase() == null) {
+        if (upstream.isEmpty()) {
+            return ErrorResponseWithHeaders.readable(502, upstreamResolver.describeFailure(repo));
+        }
+        if (upstream.get().searchBase() == null) {
             return new ErrorResponse(502, "Upstream feed exposes no search resource");
         }
 
@@ -500,6 +510,8 @@ public class NugetRequestHandler implements FormatRequestHandler {
                     rewrittenBytes.length,
                     Map.of(),
                     Map.of());
+        } catch (UpstreamUnavailableException e) {
+            return ErrorResponseWithHeaders.readable(502, e.getMessage());
         } catch (IOException e) {
             return new ErrorResponse(502, "Failed to query upstream search: " + e.getMessage());
         }

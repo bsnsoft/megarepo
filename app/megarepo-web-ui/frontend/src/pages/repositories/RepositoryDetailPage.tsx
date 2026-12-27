@@ -282,6 +282,13 @@ export default function RepositoryDetailPage() {
                     status={repo.online ? 'online' : 'offline'}
                     label={repo.online ? 'Online' : 'Offline'}
                   />
+                  {repo.upstreamOutage && (
+                    <p className="mt-1.5 text-sm text-amber-800" role="status">
+                      <strong className="font-medium">Upstream unavailable:</strong> {repo.upstreamOutage}.
+                      Cached artifacts are still served, everything else fails. After a short pause the next
+                      request tries the upstream again.
+                    </p>
+                  )}
                 </dd>
               </div>
               <div className="flex py-3.5">

@@ -6,12 +6,16 @@ import de.bsnsoft.megarepo.core.format.FormatRequestHandler;
 import de.bsnsoft.megarepo.core.format.FormatResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.ContentResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.ErrorResponse;
+import de.bsnsoft.megarepo.core.format.FormatResponse.ErrorResponseWithHeaders;
 import de.bsnsoft.megarepo.core.format.FormatResponse.NotFoundResponse;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.core.repository.RepositoryType;
+import de.bsnsoft.megarepo.repository.proxy.UpstreamPatience;
+import de.bsnsoft.megarepo.repository.proxy.UpstreamPatience.Attempt;
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.io.ByteArrayInputStream;
@@ -20,6 +24,7 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HexFormat;
@@ -34,10 +39,19 @@ public class GroupHandler {
 
     private final GroupMemberResolver groupMemberResolver;
     private final FormatRegistry formatRegistry;
+    private final Duration waitPerProxy;
 
-    public GroupHandler(GroupMemberResolver groupMemberResolver, FormatRegistry formatRegistry) {
+    /**
+     * @param waitPerProxy how long to wait for the upstream of a proxy to start answering while
+     *     there are other members to ask; zero waits as long as the proxy itself would
+     */
+    public GroupHandler(
+            GroupMemberResolver groupMemberResolver,
+            FormatRegistry formatRegistry,
+            @Value("${megarepo.proxy.group-wait-timeout:10s}") Duration waitPerProxy) {
         this.groupMemberResolver = groupMemberResolver;
         this.formatRegistry = formatRegistry;
+        this.waitPerProxy = waitPerProxy;
     }
 
     /** Names the members that are missing from a metadata document. Absent when it is complete. */
@@ -85,6 +99,9 @@ public class GroupHandler {
      * down or times out) are both passed over. They differ in what the client is told if
      * nobody has it: 404 if every member could be asked, 502 otherwise. Build tools remember
      * a 404, and "we could not find out" must not be remembered as "does not exist".
+     * <p>
+     * A proxy whose upstream takes long to answer is passed over as well, but not given up:
+     * if no other member has the path, it is asked again and gets all the time it needs.
      */
     public GroupResponse handleGet(RepositoryConfig groupRepo, String path, HttpServletRequest request) {
         List<RepositoryConfig> members = groupMemberResolver.resolveMembers(groupRepo);
@@ -162,18 +179,45 @@ public class GroupHandler {
             List<RepositoryConfig> members,
             FormatRequestHandler handler) {
         List<String> failedMembers = new ArrayList<>();
+        Optional<GroupResponse> answer = search(path, request, members, handler, failedMembers);
+        answer.ifPresent(found -> log.debug(
+                "Group '{}': artifact '{}' found in member '{}'", groupRepo.name(), path, found.servedBy().name()));
+        return answer.orElseGet(() -> GroupResponse.ofGroup(nobodyHasIt(groupRepo, path, failedMembers)));
+    }
+
+    /**
+     * Asks the members in order until one answers.
+     *
+     * @param failedMembers receives the names of the proxies that could not be asked
+     */
+    private Optional<GroupResponse> search(
+            String path,
+            HttpServletRequest request,
+            List<RepositoryConfig> members,
+            FormatRequestHandler handler,
+            List<String> failedMembers) {
+        List<RepositoryConfig> slowMembers = new ArrayList<>();
         for (RepositoryConfig member : members) {
-            FormatResponse memberResponse = dispatchGet(handler, member, path, request);
-            if (isAnswer(memberResponse, member, failedMembers)) {
-                log.debug(
-                        "Group '{}': artifact '{}' found in member '{}'",
-                        groupRepo.name(),
-                        path,
-                        member.name());
-                return new GroupResponse(memberResponse, member);
+            boolean last = member == members.getLast();
+            Attempt<FormatResponse> attempt = last
+                    ? new Attempt<>(dispatchGet(handler, member, path, request), false)
+                    : dispatchHurriedGet(handler, member, path, request);
+            if (isTooSlow(attempt)) {
+                slowMembers.add(member);
+                failedMembers.add(member.name());
+            } else if (isAnswer(attempt.result(), member, failedMembers)) {
+                return Optional.of(new GroupResponse(attempt.result(), member));
             }
         }
-        return GroupResponse.ofGroup(nobodyHasIt(groupRepo, path, failedMembers));
+        // Nobody else has it, so there is nothing left that waiting would hold up.
+        for (RepositoryConfig member : slowMembers) {
+            failedMembers.remove(member.name());
+            FormatResponse memberResponse = dispatchGet(handler, member, path, request);
+            if (isAnswer(memberResponse, member, failedMembers)) {
+                return Optional.of(new GroupResponse(memberResponse, member));
+            }
+        }
+        return Optional.empty();
     }
 
     /** Metadata of a format that does not merge: same search as for artifacts. */
@@ -184,13 +228,9 @@ public class GroupHandler {
             List<RepositoryConfig> members,
             FormatRequestHandler handler) {
         List<String> failedMembers = new ArrayList<>();
-        for (RepositoryConfig member : members) {
-            FormatResponse memberResponse = dispatchGet(handler, member, path, request);
-            if (isAnswer(memberResponse, member, failedMembers)) {
-                return markIncomplete(groupRepo, path, memberResponse, failedMembers);
-            }
-        }
-        return nobodyHasIt(groupRepo, path, failedMembers);
+        return search(path, request, members, handler, failedMembers)
+                .map(found -> markIncomplete(groupRepo, path, found.response(), failedMembers))
+                .orElseGet(() -> nobodyHasIt(groupRepo, path, failedMembers));
     }
 
     private FormatResponse handleMetadataGet(
@@ -203,14 +243,36 @@ public class GroupHandler {
         List<String> failedMembers = new ArrayList<>();
         FormatResponse result = null;
         try {
+            List<RepositoryConfig> slowMembers = new ArrayList<>();
             FormatResponse firstAnswer = null;
             for (RepositoryConfig member : members) {
-                FormatResponse memberResponse = dispatchGet(handler, member, path, request);
+                Attempt<FormatResponse> attempt = members.size() > 1
+                        ? dispatchHurriedGet(handler, member, path, request)
+                        : new Attempt<>(dispatchGet(handler, member, path, request), false);
+                if (isTooSlow(attempt)) {
+                    slowMembers.add(member);
+                    failedMembers.add(member.name());
+                    continue;
+                }
+                FormatResponse memberResponse = attempt.result();
                 memberResponses.add(memberResponse);
                 if (memberResponse.isServerError()) {
                     failedMembers.add(member.name());
                 } else if (!memberResponse.isNotFound() && firstAnswer == null) {
                     firstAnswer = memberResponse;
+                }
+            }
+            if (firstAnswer == null) {
+                // Nobody else has it, so there is nothing left that waiting would hold up.
+                for (RepositoryConfig member : slowMembers) {
+                    FormatResponse memberResponse = dispatchGet(handler, member, path, request);
+                    memberResponses.add(memberResponse);
+                    if (!memberResponse.isServerError()) {
+                        failedMembers.remove(member.name());
+                    }
+                    if (!memberResponse.isServerError() && !memberResponse.isNotFound() && firstAnswer == null) {
+                        firstAnswer = memberResponse;
+                    }
                 }
             }
 
@@ -252,8 +314,9 @@ public class GroupHandler {
         }
         log.warn("Group '{}': '{}' not found, but these members could not be asked: {}",
                 groupRepo.name(), path, failedMembers);
-        return new ErrorResponse(502, "'%s' not found in group '%s', but these members could not be asked: %s"
-                .formatted(path, groupRepo.name(), String.join(", ", failedMembers)));
+        return ErrorResponseWithHeaders.readable(502,
+                "'%s' not found in group '%s', but these members could not be asked: %s"
+                        .formatted(path, groupRepo.name(), String.join(", ", failedMembers)));
     }
 
     /**
@@ -352,6 +415,19 @@ public class GroupHandler {
             case PROXY -> askProxy(handler, member, path, request);
             case GROUP -> handler.handleGroupGet(member, path, request);
         };
+    }
+
+    /** Asks a member while others are still waiting to be asked, see {@link UpstreamPatience}. */
+    private Attempt<FormatResponse> dispatchHurriedGet(
+            FormatRequestHandler handler, RepositoryConfig member, String path, HttpServletRequest request) {
+        return member.type() == RepositoryType.PROXY && waitPerProxy.isPositive()
+                ? UpstreamPatience.limitedTo(waitPerProxy, () -> dispatchGet(handler, member, path, request))
+                : new Attempt<>(dispatchGet(handler, member, path, request), false);
+    }
+
+    /** A proxy that stopped waiting but had an expired copy to serve has answered. */
+    private static boolean isTooSlow(Attempt<FormatResponse> attempt) {
+        return attempt.ranOut() && (attempt.result().isServerError() || attempt.result().isNotFound());
     }
 
     /** A proxy that fails on our side (say, its blob store is full) counts as failed like one whose upstream is down. */

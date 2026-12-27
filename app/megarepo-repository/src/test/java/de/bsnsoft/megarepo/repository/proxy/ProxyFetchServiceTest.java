@@ -19,6 +19,7 @@ import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
 import de.bsnsoft.megarepo.repository.AuditService;
 import de.bsnsoft.megarepo.storage.BlobStoreManager;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -34,6 +35,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.SequenceInputStream;
+import java.net.ConnectException;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
@@ -51,10 +53,12 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -67,6 +71,7 @@ import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -100,6 +105,11 @@ class ProxyFetchServiceTest {
     @Mock
     private ComponentCoordinateExtractor extractor;
 
+    private final AtomicLong clock = new AtomicLong();
+
+    private final UpstreamAvailability availability =
+            new UpstreamAvailability(Duration.ofSeconds(30), new SimpleMeterRegistry(), clock::get);
+
     private ProxyFetchService service;
 
     private static final UUID REPO_ID = UUID.randomUUID();
@@ -116,6 +126,7 @@ class ProxyFetchServiceTest {
     void setUp() {
         service = new ProxyFetchService(
                 remoteHttpClient,
+                availability,
                 assetRepository,
                 componentRepository,
                 blobStoreManager,
@@ -630,8 +641,8 @@ class ProxyFetchServiceTest {
 
     @Test
     void waitingTooLong_asksTheClientToComeBack_insteadOfClaimingNotFound() throws Exception {
-        service = new ProxyFetchService(remoteHttpClient, assetRepository, componentRepository, blobStoreManager,
-                negativeCacheService, blacklistService, auditService, Duration.ofMillis(50));
+        service = new ProxyFetchService(remoteHttpClient, availability, assetRepository, componentRepository,
+                blobStoreManager, negativeCacheService, blacklistService, auditService, Duration.ofMillis(50));
         RepositoryConfig repo = createProxyRepo();
         var gate = new CountDownLatch(1);
         var started = new CountDownLatch(1);
@@ -708,6 +719,132 @@ class ProxyFetchServiceTest {
                 .thenReturn(new RemoteHttpClient.RemoteResponse(404, InputStream.nullInputStream(), 0, "text/html"));
 
         assertInstanceOf(NotFoundResponse.class, service.fetchAndCache(repo, "missing.jar", null).orElseThrow());
+    }
+
+    @Test
+    void unreachableUpstream_isAskedOnce_andTheOthersAreToldWhy() throws IOException {
+        RepositoryConfig repo = createProxyRepo();
+        when(negativeCacheService.isEnabled(repo)).thenReturn(false);
+        when(remoteHttpClient.fetch(anyString(), any())).thenThrow(new ConnectException("Connection refused"));
+
+        assertTrue(service.fetchAndCache(repo, "first.jar", null).orElseThrow().isServerError());
+        var skipped = (ErrorResponseWithHeaders) service.fetchAndCache(repo, "second.jar", null).orElseThrow();
+
+        assertEquals(502, skipped.statusCode());
+        assertEquals("The upstream of proxy repository '%s' is unavailable: the connection failed. Next try in 30 s."
+                .formatted(repo.name()), skipped.message());
+        verify(remoteHttpClient, times(1)).fetch(anyString(), any());
+    }
+
+    @Test
+    void downloadThatFallsSilent_countsAsUnreachable() throws IOException {
+        RepositoryConfig repo = createProxyRepo();
+        givenUpstream(repo, "lib.jar", new FilterInputStream(InputStream.nullInputStream()) {
+            @Override
+            public int read(byte[] buffer, int offset, int length) throws IOException {
+                throw new UpstreamTimeoutException("Upstream sent nothing", null);
+            }
+        }, 1000);
+
+        assertTrue(service.fetchAndCache(repo, "lib.jar", null).orElseThrow().isServerError());
+
+        assertEquals(Optional.of("it stopped sending in the middle of a download"),
+                availability.outageOf(repo.name()));
+    }
+
+    @Test
+    void hurriedRequest_doesNotWaitForARunningFetchThatGotNoAnswerYet() throws Exception {
+        RepositoryConfig repo = createProxyRepo();
+        var upstreamAnswers = new CountDownLatch(1);
+        var started = new CountDownLatch(1);
+        when(negativeCacheService.isEnabled(repo)).thenReturn(false);
+        when(blobStoreManager.get("default")).thenReturn(blobStore);
+        when(remoteHttpClient.fetch(anyString(), any())).thenAnswer(inv -> {
+            started.countDown();
+            assertTrue(upstreamAnswers.await(10, TimeUnit.SECONDS));
+            return new RemoteHttpClient.RemoteResponse(200, new ByteArrayInputStream(new byte[10]), 10, "text/plain");
+        });
+
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            Future<Optional<FormatResponse>> patient =
+                    executor.submit(() -> service.fetchAndCache(repo, "lib.jar", null));
+            assertTrue(started.await(10, TimeUnit.SECONDS));
+
+            var hurried = UpstreamPatience.limitedTo(
+                    Duration.ofMillis(50), () -> service.fetchAndCache(repo, "lib.jar", null).orElseThrow());
+
+            assertTrue(hurried.ranOut());
+            assertTrue(hurried.result().isServerError());
+
+            upstreamAnswers.countDown();
+            assertInstanceOf(ContentResponse.class, patient.get(10, TimeUnit.SECONDS).orElseThrow());
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void hurriedRequest_waitsForADownloadThatIsUnderWay() throws Exception {
+        RepositoryConfig repo = createProxyRepo();
+        byte[] content = "jar-content".getBytes();
+        var gate = new CountDownLatch(1);
+        givenUpstream(repo, "lib.jar", gated(gate, content), content.length);
+
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        try {
+            Future<?> first = executor.submit(() -> service.fetchAndCache(repo, "lib.jar", null));
+            verify(blobStoreManager, timeout(10_000)).get("default");
+            Future<UpstreamPatience.Attempt<FormatResponse>> hurried = executor.submit(() -> UpstreamPatience.limitedTo(
+                    Duration.ofMillis(50), () -> service.fetchAndCache(repo, "lib.jar", null).orElseThrow()));
+            Thread.sleep(300);
+            assertFalse(hurried.isDone(), "the upstream is answering, so patience does not run out");
+            gate.countDown();
+
+            assertInstanceOf(ContentResponse.class, hurried.get(10, TimeUnit.SECONDS).result());
+            assertFalse(hurried.get().ranOut());
+            first.get(10, TimeUnit.SECONDS);
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    /** The first request was in a hurry and gave up. The one that waited for it is not, and asks itself. */
+    @Test
+    void patientRequest_doesNotInheritThatAHurriedOneGaveUp() throws Exception {
+        RepositoryConfig repo = createProxyRepo();
+        var bothAreHere = new CountDownLatch(1);
+        when(negativeCacheService.isEnabled(repo)).thenReturn(false);
+        when(blobStoreManager.get("default")).thenReturn(blobStore);
+        when(remoteHttpClient.fetch(anyString(), any()))
+                .thenAnswer(inv -> {
+                    assertTrue(bothAreHere.await(10, TimeUnit.SECONDS));
+                    throw new UpstreamTooSlowException("No answer", null);
+                })
+                .thenAnswer(inv -> new RemoteHttpClient.RemoteResponse(
+                        200, new ByteArrayInputStream(new byte[10]), 10, "text/plain"));
+
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        try {
+            List<Thread> threads = new CopyOnWriteArrayList<>();
+            Future<UpstreamPatience.Attempt<FormatResponse>> hurried = executor.submit(() -> {
+                threads.add(Thread.currentThread());
+                return UpstreamPatience.limitedTo(
+                        Duration.ofSeconds(5), () -> service.fetchAndCache(repo, "lib.jar", null).orElseThrow());
+            });
+            verify(remoteHttpClient, timeout(10_000)).fetch(anyString(), any());
+            Future<Optional<FormatResponse>> patient = executor.submit(() -> {
+                threads.add(Thread.currentThread());
+                return service.fetchAndCache(repo, "lib.jar", null);
+            });
+            awaitCoalescingOfAllBut(1, threads, 2);
+            bothAreHere.countDown();
+
+            assertTrue(hurried.get(10, TimeUnit.SECONDS).ranOut());
+            assertInstanceOf(ContentResponse.class, patient.get(10, TimeUnit.SECONDS).orElseThrow());
+        } finally {
+            executor.shutdownNow();
+        }
     }
 
     private void givenUpstream(RepositoryConfig repo, String path, InputStream body, long contentLength)

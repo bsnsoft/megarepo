@@ -15,6 +15,7 @@ import java.net.ProxySelector;
 import java.net.SocketAddress;
 import java.net.URI;
 import java.net.http.HttpClient;
+import java.net.http.HttpConnectTimeoutException;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
@@ -22,6 +23,7 @@ import java.time.Duration;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.zip.GZIPInputStream;
 
@@ -49,7 +51,7 @@ public class RemoteHttpClient {
     private final ConcurrentHashMap<String, HttpClient> proxyClientCache = new ConcurrentHashMap<>();
 
     public RemoteHttpClient(
-            @Value("${megarepo.proxy.connect-timeout:10s}") Duration connectTimeout,
+            @Value("${megarepo.proxy.connect-timeout:5s}") Duration connectTimeout,
             @Value("${megarepo.proxy.read-timeout:30s}") Duration readTimeout,
             @Value("${megarepo.proxy.user-agent:MegaRepo/1.0}") String userAgent,
             @Value("${megarepo.proxy.retry-on-timeout:1}") int retryOnTimeout,
@@ -203,6 +205,10 @@ public class RemoteHttpClient {
             HttpClient httpClient, String remoteUrl, Map<String, String> extraHeaders) throws IOException {
         log.debug("Fetching remote URL: {}", remoteUrl);
 
+        // A request in a hurry waits less for the answer to start, and only once.
+        Optional<Duration> patience = UpstreamPatience.limit().filter(limit -> limit.compareTo(readTimeout) < 0);
+        int retries = patience.isPresent() ? 0 : retryOnTimeout;
+
         HttpRequest.Builder requestBuilder = HttpRequest.newBuilder()
                 .uri(URI.create(remoteUrl))
                 .GET()
@@ -212,7 +218,7 @@ public class RemoteHttpClient {
                 // dramatically for text metadata — an npm packument such as
                 // @typescript-eslint/parser is ~15 MB raw but ~2.9 MB gzipped (GitHub #1).
                 .header("Accept-Encoding", "gzip")
-                .timeout(readTimeout);
+                .timeout(patience.orElse(readTimeout));
 
         if (extraHeaders != null) {
             extraHeaders.forEach(requestBuilder::header);
@@ -221,13 +227,13 @@ public class RemoteHttpClient {
         HttpRequest request = requestBuilder.build();
         HttpTimeoutException lastTimeout = null;
 
-        for (int attempt = 0; attempt <= retryOnTimeout; attempt++) {
+        for (int attempt = 0; attempt <= retries; attempt++) {
             try {
                 if (attempt > 0) {
                     log.warn(
                             "Retrying remote fetch (attempt {}/{}) after timeout for URL: {}",
                             attempt + 1,
-                            retryOnTimeout + 1,
+                            retries + 1,
                             remoteUrl);
                 }
 
@@ -261,35 +267,42 @@ public class RemoteHttpClient {
                         body,
                         contentLength,
                         contentType);
-            } catch (HttpTimeoutException e) {
-                lastTimeout = e;
-                log.warn(
-                        "Timeout fetching remote URL (attempt {}/{}): {}",
-                        attempt + 1,
-                        retryOnTimeout + 1,
-                        remoteUrl);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 throw new IOException("Remote fetch interrupted: " + remoteUrl, e);
             } catch (IOException e) {
-                // For non-timeout IOExceptions (e.g. connection refused), check if caused by timeout
-                if (e.getCause() instanceof HttpTimeoutException hte) {
-                    lastTimeout = hte;
-                    log.warn(
-                            "Timeout fetching remote URL (attempt {}/{}): {}",
-                            attempt + 1,
-                            retryOnTimeout + 1,
-                            remoteUrl);
-                } else {
+                HttpTimeoutException timeout = timeoutBehind(e);
+                if (timeout == null) {
                     throw e;
                 }
+                log.warn("Timeout fetching remote URL (attempt {}/{}): {}", attempt + 1, retries + 1, remoteUrl);
+                if (timeout instanceof HttpConnectTimeoutException) {
+                    // The operating system has repeated its connection attempts all along.
+                    // Another round costs the client the same time again and changes nothing.
+                    throw new UpstreamTimeoutException(
+                            "No connection within %d ms for URL: %s".formatted(connectTimeout.toMillis(), remoteUrl),
+                            timeout);
+                }
+                if (patience.isPresent()) {
+                    throw new UpstreamTooSlowException(
+                            "No answer within %d ms for URL: %s".formatted(patience.get().toMillis(), remoteUrl),
+                            timeout);
+                }
+                lastTimeout = timeout;
             }
         }
 
         // All retries exhausted
         throw new UpstreamTimeoutException(
-                "Upstream timeout after %d attempt(s) for URL: %s".formatted(retryOnTimeout + 1, remoteUrl),
+                "Upstream timeout after %d attempt(s) for URL: %s".formatted(retries + 1, remoteUrl),
                 lastTimeout);
+    }
+
+    private static HttpTimeoutException timeoutBehind(IOException failure) {
+        if (failure instanceof HttpTimeoutException timeout) {
+            return timeout;
+        }
+        return failure.getCause() instanceof HttpTimeoutException timeout ? timeout : null;
     }
 
     /** Reads the gzip header, so this can fail (or time out) like any other read of the body. */

@@ -64,6 +64,7 @@ public class ProxyFetchService {
     private static final String RETRY_AFTER_SECONDS = "30";
 
     private final RemoteHttpClient remoteHttpClient;
+    private final UpstreamAvailability upstreamAvailability;
     private final AssetJpaRepository assetRepository;
     private final ComponentJpaRepository componentRepository;
     private final BlobStoreManager blobStoreManager;
@@ -78,11 +79,11 @@ public class ProxyFetchService {
      * outcome names the stored blob but carries no content: each waiting request
      * opens the blob itself, so they neither share a stream nor hold a copy.
      */
-    private final ConcurrentHashMap<String, CompletableFuture<Outcome>> inFlightRequests =
-            new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Running> inFlightRequests = new ConcurrentHashMap<>();
 
     public ProxyFetchService(
             RemoteHttpClient remoteHttpClient,
+            UpstreamAvailability upstreamAvailability,
             AssetJpaRepository assetRepository,
             ComponentJpaRepository componentRepository,
             BlobStoreManager blobStoreManager,
@@ -91,6 +92,7 @@ public class ProxyFetchService {
             AuditService auditService,
             @Value("${megarepo.proxy.coalesced-wait-timeout:5m}") Duration coalescedWaitTimeout) {
         this.remoteHttpClient = remoteHttpClient;
+        this.upstreamAvailability = upstreamAvailability;
         this.assetRepository = assetRepository;
         this.componentRepository = componentRepository;
         this.blobStoreManager = blobStoreManager;
@@ -178,6 +180,21 @@ public class ProxyFetchService {
 
         /** The negative cache says the upstream does not have it. */
         record KnownMissing() implements Outcome {}
+
+        /** The fetching request was in a hurry and stopped waiting. Others may have more time. */
+        record GaveUp(FormatResponse response) implements Outcome {}
+    }
+
+    /**
+     * A fetch in progress.
+     *
+     * @param answered completes when the upstream starts to answer
+     */
+    private record Running(CompletableFuture<Void> answered, CompletableFuture<Outcome> outcome) {
+
+        Running() {
+            this(new CompletableFuture<>(), new CompletableFuture<>());
+        }
     }
 
     /** An outcome together with the blob the fetching request already has open, if there is one. */
@@ -236,13 +253,14 @@ public class ProxyFetchService {
      * Makes sure that at most one request at a time fetches a given artifact.
      *
      * <p>A request that waited may find the blob gone again, when the cache was
-     * invalidated or the entry replaced in the meantime. It then starts over; the
-     * bound only keeps a permanently broken blob store from looping.
+     * invalidated or the entry replaced in the meantime. Or the fetching request gave up
+     * sooner than this one has to. It then starts over; the bound only keeps a
+     * permanently broken blob store from looping.
      */
     private Optional<FormatResponse> fetchCoalesced(Fetch fetch) {
         for (int attempt = 0; attempt < 3; attempt++) {
-            CompletableFuture<Outcome> own = new CompletableFuture<>();
-            CompletableFuture<Outcome> running = inFlightRequests.putIfAbsent(fetch.key(), own);
+            Running own = new Running();
+            Running running = inFlightRequests.putIfAbsent(fetch.key(), own);
             if (running == null) {
                 return fetchForAll(fetch, own);
             }
@@ -254,6 +272,12 @@ public class ProxyFetchService {
                 case Outcome.KnownMissing ignored -> {
                     return Optional.empty();
                 }
+                case Outcome.GaveUp gaveUp -> {
+                    if (UpstreamPatience.limit().isPresent()) {
+                        UpstreamPatience.runOut();
+                        return Optional.of(gaveUp.response());
+                    }
+                }
                 case Outcome.Stored stored -> {
                     Optional<Blob> blob = open(stored.blobRef());
                     if (blob.isPresent()) {
@@ -263,25 +287,26 @@ public class ProxyFetchService {
                 }
             }
         }
-        return Optional.of(new ErrorResponse(
-                502, "The cached content disappeared repeatedly while serving: " + fetch.path()));
+        return Optional.of(new ErrorResponse(502, "Gave up after several attempts to fetch: " + fetch.path()));
     }
 
     /** Runs the fetch in this request and hands its outcome to everyone waiting for it. */
-    private Optional<FormatResponse> fetchForAll(Fetch fetch, CompletableFuture<Outcome> own) {
+    private Optional<FormatResponse> fetchForAll(Fetch fetch, Running own) {
         try {
-            Fetched fetched = fetch(fetch);
-            own.complete(fetched.outcome());
+            Fetched fetched = fetch(fetch, own.answered());
+            // Before the others are told, so that one that starts over does not meet this fetch again.
+            inFlightRequests.remove(fetch.key(), own);
+            own.outcome().complete(fetched.outcome());
             return switch (fetched.outcome()) {
                 case Outcome.Refused refused -> Optional.of(refused.response());
+                case Outcome.GaveUp gaveUp -> Optional.of(gaveUp.response());
                 case Outcome.KnownMissing ignored -> Optional.empty();
                 case Outcome.Stored stored -> Optional.of(contentOf(stored, fetched.blob()));
             };
         } catch (RuntimeException | Error e) {
-            own.completeExceptionally(e);
-            throw e;
-        } finally {
             inFlightRequests.remove(fetch.key(), own);
+            own.outcome().completeExceptionally(e);
+            throw e;
         }
     }
 
@@ -293,10 +318,17 @@ public class ProxyFetchService {
      * slow line simply takes longer. If the limit is reached anyway, the answer is
      * "not now, ask again". It must not be a 404 — Maven, among others, remembers
      * that and does not ask again for a day.
+     *
+     * <p>A group in a hurry also waits here no longer than its patience lasts, unless
+     * the upstream has started to answer.
      */
-    private Outcome awaitOutcome(CompletableFuture<Outcome> running, Fetch fetch) {
+    private Outcome awaitOutcome(Running running, Fetch fetch) {
+        Optional<Duration> patience = UpstreamPatience.limit();
+        if (patience.isPresent() && !startsWithin(patience.get(), running, fetch.repo())) {
+            return new Outcome.GaveUp(tooSlow(fetch));
+        }
         try {
-            return running.get(coalescedWaitTimeout.toMillis(), TimeUnit.MILLISECONDS);
+            return running.outcome().get(coalescedWaitTimeout.toMillis(), TimeUnit.MILLISECONDS);
         } catch (TimeoutException e) {
             log.warn("Gave up waiting after {} for the running fetch of repo={} path={}",
                     coalescedWaitTimeout, fetch.repo().name(), fetch.path());
@@ -310,6 +342,28 @@ public class ProxyFetchService {
         }
     }
 
+    private boolean startsWithin(Duration patience, Running running, RepositoryConfig repo) {
+        long start = upstreamAvailability.now();
+        try {
+            CompletableFuture.anyOf(running.answered(), running.outcome())
+                    .get(patience.toMillis(), TimeUnit.MILLISECONDS);
+            return true;
+        } catch (TimeoutException e) {
+            upstreamAvailability.tooSlow(repo, start);
+            return false;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        } catch (ExecutionException e) {
+            return true; // It is over, and awaitOutcome reports how.
+        }
+    }
+
+    private static FormatResponse tooSlow(Fetch fetch) {
+        return new ErrorResponse(502, "The upstream of proxy repository '%s' takes long to answer for path: %s"
+                .formatted(fetch.repo().name(), fetch.path()));
+    }
+
     private static FormatResponse stillFetching(Fetch fetch) {
         return new ErrorResponseWithHeaders(
                 503,
@@ -318,7 +372,7 @@ public class ProxyFetchService {
                 null);
     }
 
-    private Fetched fetch(Fetch fetch) {
+    private Fetched fetch(Fetch fetch, CompletableFuture<Void> answered) {
         RepositoryConfig repo = fetch.repo();
         String path = fetch.path();
 
@@ -335,8 +389,9 @@ public class ProxyFetchService {
         }
 
         try {
-            RemoteHttpClient.RemoteResponse response =
-                    fetchFromRemote(repo, fetch.url(), fetch.options().requestHeaders());
+            RemoteHttpClient.RemoteResponse response = upstreamAvailability.ask(
+                    repo, () -> fetchFromRemote(repo, fetch.url(), fetch.options().requestHeaders()));
+            answered.complete(null);
             int status = response.statusCode();
 
             if (status == 200 && response.body() != null) {
@@ -352,6 +407,12 @@ public class ProxyFetchService {
             log.warn("Upstream returned status {}{} for repo={} url={}",
                     status, status == 200 ? " without a body" : "", repo.name(), fetch.url());
             return Fetched.refused(new ErrorResponse(502, describe(status, path)));
+        } catch (UpstreamUnavailableException e) {
+            log.debug("Not asking the upstream for repo={} path={}: {}", repo.name(), path, e.getMessage());
+            return Fetched.refused(ErrorResponseWithHeaders.readable(502, e.getMessage()));
+        } catch (UpstreamTooSlowException e) {
+            log.debug("No longer waiting for the upstream for repo={} path={}", repo.name(), path);
+            return new Fetched(new Outcome.GaveUp(tooSlow(fetch)), null);
         } catch (UpstreamTimeoutException e) {
             log.warn("Upstream timeout for repo={} path={}: {}", repo.name(), path, e.getMessage());
             return Fetched.refused(new ErrorResponse(502, "Upstream timeout for path: " + path));
