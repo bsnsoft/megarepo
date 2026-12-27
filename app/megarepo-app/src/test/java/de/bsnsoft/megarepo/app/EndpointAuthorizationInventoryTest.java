@@ -2,6 +2,7 @@ package de.bsnsoft.megarepo.app;
 
 import de.bsnsoft.megarepo.app.EndpointAuthorizationInventory.Decision;
 import de.bsnsoft.megarepo.app.EndpointAuthorizationInventory.Entry;
+import de.bsnsoft.megarepo.database.entity.AnonymousAccessSettingsEntity;
 import de.bsnsoft.megarepo.database.repository.AnonymousAccessJpaRepository;
 import de.bsnsoft.megarepo.database.repository.UserJpaRepository;
 import de.bsnsoft.megarepo.security.SecurityConfig;
@@ -52,12 +53,14 @@ import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.fail;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 
@@ -98,8 +101,9 @@ import static org.springframework.security.test.web.servlet.setup.SecurityMockMv
  * <p>Two ways, because neither alone is enough.
  *
  * <p>Behaviourally: each endpoint is driven through the real {@link SecurityConfig}
- * filter chain three times — anonymous, as {@code nx-viewer}, as {@code nx-admin}
- * — and the decision is read off the statuses. No controller is registered in
+ * filter chain four times — without an account while anonymous access is off and
+ * again while it is on, as {@code nx-viewer}, as {@code nx-admin} — and the decision
+ * is read off the statuses. No controller is registered in
  * this context, so a request the chain lets through ends at 404 and the three
  * outcomes separate cleanly: 401 means credentials are required, 403 means the
  * role is, 404 means it was allowed. This is the same technique the existing
@@ -144,6 +148,7 @@ class EndpointAuthorizationInventoryTest {
     private static List<Endpoint> endpoints;
 
     @Autowired private WebApplicationContext context;
+    @Autowired private AnonymousAccessJpaRepository anonymousAccessRepository;
 
     private MockMvc mockMvc;
 
@@ -154,12 +159,10 @@ class EndpointAuthorizationInventoryTest {
     @BeforeEach
     void setUp() {
         mockMvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build();
-        // No reset() of the mock beans below, unlike the sibling authorization
-        // tests: nothing here stubs or verifies them. They exist only so that
-        // AnonymousAccessFilter and LoginRateLimitFilter can run against
-        // /repository/**, /v2/** and the login path without dereferencing null,
-        // and their default answers — an empty Optional, "not rate limited" —
-        // are exactly what is wanted on every request.
+        // The other mock beans below exist only so that AnonymousAccessFilter and
+        // LoginRateLimitFilter can run without dereferencing null; their default
+        // answers — no such account, "not rate limited" — are what is wanted.
+        anonymousAccess(false);
         chainRules = readAuthorizationRules();
         fallbackRuleIndex = indexOfFirstMatchingRule(HttpMethod.GET, FALLBACK_PROBE_PATH);
         if (endpoints == null) {
@@ -320,7 +323,7 @@ class EndpointAuthorizationInventoryTest {
      * them. These are the concrete paths that matter, asserted as themselves.
      */
     @Test
-    @DisplayName("the public paths inside the Docker and repository mappings stay public, the rest does not")
+    @DisplayName("inside the Docker and repository mappings: what is public, what is for the guest, what is not")
     void dockerAndRepositoryCarveOuts() throws Exception {
         // Docker: the version check and the token endpoint are what a client
         // reaches before it has any credentials.
@@ -328,30 +331,27 @@ class EndpointAuthorizationInventoryTest {
         assertThat(status(HttpMethod.GET, "/v2/token", null)).as("GET /v2/token").isEqualTo(404);
         assertThat(status(HttpMethod.POST, "/v2/token", null)).as("POST /v2/token").isEqualTo(404);
 
-        // Everything else under /v2 needs credentials, pulls included.
-        assertThat(status(HttpMethod.GET, "/v2/library/app/manifests/latest", null))
-                .as("GET a manifest, anonymously")
-                .isEqualTo(401);
-        assertThat(status(HttpMethod.PUT, "/v2/library/app/blobs/uploads/1", null))
-                .as("PUT a blob, anonymously")
-                .isEqualTo(401);
-        assertThat(status(HttpMethod.GET, "/v2/library/app/manifests/latest", viewer()))
-                .as("GET a manifest as a plain user")
-                .isEqualTo(404);
+        String manifest = "/v2/library/app/manifests/latest";
+        String upload = "/v2/library/app/blobs/uploads/1";
+        String artifact = "/repository/maven-internal/org/example/lib/1.0/lib-1.0.jar";
 
-        // Repository: reads public, writes credentialled, at every depth.
-        assertThat(status(HttpMethod.GET, "/repository/maven-central/org/example/lib/1.0/lib-1.0.jar", null))
-                .as("GET an artifact, anonymously")
-                .isEqualTo(404);
-        assertThat(status(HttpMethod.HEAD, "/repository/maven-central/org/example/lib/1.0/lib-1.0.jar", null))
-                .as("HEAD an artifact, anonymously")
-                .isEqualTo(404);
-        assertThat(status(HttpMethod.PUT, "/repository/maven-internal/org/example/lib/1.0/lib-1.0.jar", null))
-                .as("PUT an artifact, anonymously")
-                .isEqualTo(401);
-        assertThat(status(HttpMethod.PUT, "/repository/maven-internal/org/example/lib/1.0/lib-1.0.jar", viewer()))
-                .as("PUT an artifact as a plain user — the documented CI identity is not an admin")
-                .isEqualTo(404);
+        // Anonymous access off: nothing at all without an account.
+        assertThat(status(HttpMethod.GET, manifest, null)).as("GET a manifest, access off").isEqualTo(401);
+        assertThat(status(HttpMethod.GET, artifact, null)).as("GET an artifact, access off").isEqualTo(401);
+        assertThat(status(HttpMethod.HEAD, artifact, null)).as("HEAD an artifact, access off").isEqualTo(401);
+
+        // Anonymous access on: reads, at every depth, and still no writes.
+        anonymousAccess(true);
+        assertThat(status(HttpMethod.GET, manifest, null)).as("GET a manifest, access on").isEqualTo(404);
+        assertThat(status(HttpMethod.GET, artifact, null)).as("GET an artifact, access on").isEqualTo(404);
+        assertThat(status(HttpMethod.HEAD, artifact, null)).as("HEAD an artifact, access on").isEqualTo(404);
+        assertThat(status(HttpMethod.PUT, upload, null)).as("PUT a blob, access on").isEqualTo(401);
+        assertThat(status(HttpMethod.PUT, artifact, null)).as("PUT an artifact, access on").isEqualTo(401);
+        assertThat(status(HttpMethod.DELETE, artifact, null)).as("DELETE an artifact, access on").isEqualTo(401);
+
+        // A plain user does both — the documented CI identity is not an admin.
+        assertThat(status(HttpMethod.GET, manifest, viewer())).as("GET a manifest as a plain user").isEqualTo(404);
+        assertThat(status(HttpMethod.PUT, artifact, viewer())).as("PUT an artifact as a plain user").isEqualTo(404);
 
         // And the status pair, which the chain splits at an exact path.
         assertThat(status(HttpMethod.GET, "/api/v1/status", null)).as("GET /api/v1/status").isEqualTo(404);
@@ -413,6 +413,8 @@ class EndpointAuthorizationInventoryTest {
                                              after you have looked, and say in the rationale what you
                                              saw. This is the category every one of the three findings
                                              was sitting in.
+                  ACCOUNT_OR_GUEST           any logged-in account, and nobody in particular while
+                                             anonymous access is on. Downloads only.
                   PUBLIC                     reachable with no credentials at all.
 
                Files
@@ -429,7 +431,8 @@ class EndpointAuthorizationInventoryTest {
                  %s   (%s#%s)
                      inventory says  : %s
                      the chain does  : %s
-                     evidence        : anonymous -> %d, nx-viewer -> %d, nx-admin -> %d   (probed at %s)
+                     evidence        : no account -> %d, with anonymous access on -> %d,
+                                       nx-viewer -> %d, nx-admin -> %d   (probed at %s)
                      matched first by: %s
                      rationale on record:
                        "%s"\
@@ -441,6 +444,7 @@ class EndpointAuthorizationInventoryTest {
                         entry.decision(),
                         observed.decision(),
                         observed.anonymous(),
+                        observed.guest(),
                         observed.viewer(),
                         observed.admin(),
                         endpoint.samplePath(),
@@ -606,6 +610,9 @@ class EndpointAuthorizationInventoryTest {
 
     private Observation observe(Endpoint endpoint) {
         int anonymous = status(endpoint.method(), endpoint.samplePath(), null);
+        anonymousAccess(true);
+        int guest = status(endpoint.method(), endpoint.samplePath(), null);
+        anonymousAccess(false);
         int viewer = status(endpoint.method(), endpoint.samplePath(), viewer());
         int admin = status(endpoint.method(), endpoint.samplePath(), admin());
 
@@ -615,6 +622,8 @@ class EndpointAuthorizationInventoryTest {
         Decision decision;
         if (anonymous != 401 && anonymous != 403) {
             decision = Decision.PUBLIC;
+        } else if (guest != 401 && guest != 403) {
+            decision = Decision.ACCOUNT_OR_GUEST;
         } else if (viewer == 403) {
             decision = admin == 403 ? null : Decision.ADMIN_ONLY;
         } else {
@@ -625,7 +634,13 @@ class EndpointAuthorizationInventoryTest {
                     + " to nx-admin as well as to nx-viewer, which no inventory category describes. "
                     + "Either a rule requires a role nobody holds, or this test needs a new category.");
         }
-        return new Observation(decision, anonymous, viewer, admin, matchedRule);
+        return new Observation(decision, anonymous, guest, viewer, admin, matchedRule);
+    }
+
+    private void anonymousAccess(boolean enabled) {
+        var settings = new AnonymousAccessSettingsEntity();
+        settings.setEnabled(enabled);
+        when(anonymousAccessRepository.findById(1)).thenReturn(Optional.of(settings));
     }
 
     private int status(HttpMethod method, String path, RequestPostProcessor as) {
@@ -746,7 +761,8 @@ class EndpointAuthorizationInventoryTest {
     }
 
     /** What the chain did, and which rule did it. */
-    private record Observation(Decision decision, int anonymous, int viewer, int admin, String matchedRule) {}
+    private record Observation(
+            Decision decision, int anonymous, int guest, int viewer, int admin, String matchedRule) {}
 
     // ── Context ─────────────────────────────────────────────────────────
 
@@ -762,9 +778,7 @@ class EndpointAuthorizationInventoryTest {
      * {@code null}s the sibling authorization tests pass, because this test also
      * drives {@code /repository/**}, {@code /v2/**} and the login path, and
      * those are the paths on which {@code AnonymousAccessFilter} and
-     * {@code LoginRateLimitFilter} actually dereference their dependencies. The
-     * default answers are the ones wanted throughout: no anonymous access
-     * configured, nobody rate limited.
+     * {@code LoginRateLimitFilter} actually dereference their dependencies.
      */
     @Configuration
     @EnableWebMvc
@@ -778,9 +792,13 @@ class EndpointAuthorizationInventoryTest {
         }
 
         @Bean
-        AnonymousAccessFilter anonymousAccessFilter() {
-            return new AnonymousAccessFilter(
-                    mock(AnonymousAccessJpaRepository.class), mock(UserJpaRepository.class));
+        AnonymousAccessJpaRepository anonymousAccessJpaRepository() {
+            return mock(AnonymousAccessJpaRepository.class);
+        }
+
+        @Bean
+        AnonymousAccessFilter anonymousAccessFilter(AnonymousAccessJpaRepository settings) {
+            return new AnonymousAccessFilter(settings, mock(UserJpaRepository.class));
         }
 
         @Bean

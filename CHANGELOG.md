@@ -24,8 +24,25 @@
   and the admin guide had no effect, and the JVM ran with its default heap of a
   quarter of the container memory. The entrypoint now passes `JAVA_OPTS` on; the
   JVM stays PID 1 and still shuts down gracefully on `docker stop`.
+- **Helm: artifacts are stored on the volume** — the chart mounted its volume at
+  `/data`, but MegaRepo writes to `/opt/megarepo/data`, so every restart of the pod
+  deleted all artifacts. `persistence.mountPath` now defaults to the right path, the
+  volume is writable for the user of the image (`podSecurityContext.fsGroup`), and
+  upgrades stop the old pod before starting the new one (`strategy: Recreate`).
+  **Save the artifacts from the running pod before you upgrade**, and do not upgrade
+  with `--reuse-values`, which keeps the old path:
+  [upgrade guide](docs/upgrade-guide.md#helm-artifacts-were-not-stored-on-the-volume).
+  The compose file in `docs/nginx-docker-proxy.md` had the same mistake.
+- **Helm: `springConfig` takes effect** — it was mounted where Spring Boot does not
+  look for it.
 
 ### Security
+- **An uploaded page cannot take over a session** — artifacts are served from the same
+  origin as the web UI. A script in an uploaded HTML file could therefore read the
+  session token of whoever opened the file, including an administrator. Everything
+  under `/repository/` and `/v2/` is now sandboxed in the browser. Hosted HTML
+  documentation still works, scripts included, but no longer shares cookies or storage
+  with the web UI.
 - **No more default credentials** — new installations no longer start with
   `admin` / `admin123`. `admin` gets the password from
   `megarepo.security.default-admin-password` (`MEGAREPO_ADMIN_PASSWORD` in
@@ -34,11 +51,10 @@
   falls back to a value printed in the source, with which anyone could sign an
   administrator token; without a setting, or with one of the documented placeholders,
   a random secret is generated and kept in the database. The account `anonymous`,
-  which had the same password, can no longer log in; access without credentials is
-  unchanged. **Upgrading locks nobody out:** a password you have chosen is never
-  touched, and `admin123` keeps working where it is still in use, with a warning on
-  every start and a web UI that insists on a new one. Installations without a JWT
-  secret of their own have to log in again once. See
+  which had the same password, can no longer log in. **Upgrading locks nobody out:**
+  a password you have chosen is never touched, and `admin123` keeps working where it
+  is still in use, with a warning on every start and a web UI that insists on a new
+  one. Installations without a JWT secret of their own have to log in again once. See
   [docs/upgrade-guide.md](docs/upgrade-guide.md#default-credentials-removed).
 - **Changing a password means changing it** — an account with the status
   `CHANGE_PASSWORD` cannot use the web UI before it has a new password; until now the
@@ -80,6 +96,21 @@
   Check **Security → Users** for accounts with source `ldap` that should be local:
   they were converted by the old behaviour, and the update does not change them
   back.
+- **Anonymous access only reads** — while it was on, which is the default, requests
+  without credentials could also upload, overwrite and delete artifacts in every
+  format, Docker included; while it was off, `/repository/**` still served downloads.
+  Uploading and deleting now always need an account, and downloads do when anonymous
+  access is off. The same goes for the ways around it: tokens issued to a guest by
+  `/v2/token` are good for pulling only and end when anonymous access is switched off,
+  the account `anonymous` cannot log in, and `POST /api/v1/security/auth/regenerate-token`
+  no longer hands a valid token to callers without credentials. Accounts are not
+  affected. Builds that publish without credentials need an account now, and it is worth
+  checking the audit log for earlier changes by `anonymous`:
+  [upgrade guide](docs/upgrade-guide.md#anonymous-access-only-reads).
+- **Docker clients log in with anonymous access on** — `/v2/` answered 200 to a client
+  without credentials, so `docker login` accepted any password and `docker push` never
+  sent one. It now answers 401 with the token endpoint. Pulling without `docker login`
+  still works.
 - **Fix for CVE-2026-114938 ("Java2Shell")** — the Docker image runs on Temurin
   21.0.13.1, which fixes the flaw together with the other CVEs of the OpenJDK
   advisory of 2026-11-17 (CVE-2026-114939 to CVE-2026-114947). The flaw is a heap

@@ -74,7 +74,7 @@ class ApiWorkflowIntegrationTest extends BaseIntegrationTest {
         assertEquals(HttpStatus.CREATED, createResponse.getStatusCode(), "Repository creation should return 201");
 
         // 3. Upload a file to the repository
-        HttpHeaders uploadHeaders = new HttpHeaders();
+        HttpHeaders uploadHeaders = authHeaders(token);
         uploadHeaders.setContentType(MediaType.TEXT_PLAIN);
         ResponseEntity<String> uploadResponse = restTemplate.exchange(
                 repositoryUrl(WORKFLOW_REPO_NAME, "hello.txt"),

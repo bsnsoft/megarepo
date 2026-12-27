@@ -18,6 +18,8 @@ import java.util.Set;
 @Component
 public class JwtTokenProvider {
 
+    private static final String GUEST_TYPE = "guest";
+
     private final SecretKey signingKey;
     private final Duration accessTokenExpiry;
     private final Duration refreshTokenExpiry;
@@ -48,6 +50,22 @@ public class JwtTokenProvider {
                 .compact();
     }
 
+    /**
+     * A token for a Docker client without credentials. The client insists on having
+     * one before it pulls; it grants nothing beyond what a request without any token
+     * may do, see {@link #isGuestToken}.
+     */
+    public String generateGuestToken(String guestUserId) {
+        Instant now = Instant.now();
+        return Jwts.builder()
+                .subject(guestUserId)
+                .claim("type", GUEST_TYPE)
+                .issuedAt(Date.from(now))
+                .expiration(Date.from(now.plus(accessTokenExpiry)))
+                .signWith(signingKey)
+                .compact();
+    }
+
     public String generateRefreshToken(String userId) {
         Instant now = Instant.now();
         return Jwts.builder()
@@ -66,6 +84,16 @@ public class JwtTokenProvider {
         } catch (JwtException | IllegalArgumentException e) {
             return false;
         }
+    }
+
+    /**
+     * Whether a token stands for the guest instead of an account. The name counts as
+     * well as the type: earlier versions issued ordinary access tokens to guests.
+     */
+    public boolean isGuestToken(String token) {
+        Claims claims = parseClaims(token);
+        return GUEST_TYPE.equals(claims.get("type", String.class))
+                || GuestAuthenticationToken.isGuestName(claims.getSubject());
     }
 
     public String getUserIdFromToken(String token) {
