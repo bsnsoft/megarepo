@@ -23,16 +23,30 @@
   falls back to a value printed in the source, with which anyone could sign an
   administrator token; without a setting, or with one of the documented placeholders,
   a random secret is generated and kept in the database. The account `anonymous`,
-  which had the same password, can no longer log in; access without credentials is
-  unchanged. **Upgrading locks nobody out:** a password you have chosen is never
-  touched, and `admin123` keeps working where it is still in use, with a warning on
-  every start and a web UI that insists on a new one. Installations without a JWT
-  secret of their own have to log in again once. See
+  which had the same password, can no longer log in. **Upgrading locks nobody out:**
+  a password you have chosen is never touched, and `admin123` keeps working where it
+  is still in use, with a warning on every start and a web UI that insists on a new
+  one. Installations without a JWT secret of their own have to log in again once. See
   [docs/upgrade-guide.md](docs/upgrade-guide.md#default-credentials-removed).
 - **Changing a password means changing it** — an account with the status
   `CHANGE_PASSWORD` cannot use the web UI before it has a new password; until now the
   status was only displayed. The API and Basic Auth stay open for it. The server
   refuses the current password and `admin123` as a new password.
+- **Anonymous access only reads** — while it was on, which is the default, requests
+  without credentials could also upload, overwrite and delete artifacts in every
+  format, Docker included; while it was off, `/repository/**` still served downloads.
+  Uploading and deleting now always need an account, and downloads do when anonymous
+  access is off. The same goes for the ways around it: tokens issued to a guest by
+  `/v2/token` are good for pulling only and end when anonymous access is switched off,
+  the account `anonymous` cannot log in, and `POST /api/v1/security/auth/regenerate-token`
+  no longer hands a valid token to callers without credentials. Accounts are not
+  affected. Builds that publish without credentials need an account now, and it is worth
+  checking the audit log for earlier changes by `anonymous`:
+  [upgrade guide](docs/upgrade-guide.md#anonymous-access-only-reads).
+- **Docker clients log in with anonymous access on** — `/v2/` answered 200 to a client
+  without credentials, so `docker login` accepted any password and `docker push` never
+  sent one. It now answers 401 with the token endpoint. Pulling without `docker login`
+  still works.
 - **Fix for CVE-2026-114938 ("Java2Shell")** — the Docker image runs on Temurin
   21.0.13.1, which fixes the flaw together with the other CVEs of the OpenJDK
   advisory of 2026-11-17 (CVE-2026-114939 to CVE-2026-114947). The flaw is a heap

@@ -47,7 +47,7 @@ class RawRepositoryIntegrationTest extends BaseIntegrationTest {
         String content = "Hello, World!";
 
         // Upload
-        HttpHeaders uploadHeaders = new HttpHeaders();
+        HttpHeaders uploadHeaders = accountHeaders();
         uploadHeaders.setContentType(MediaType.TEXT_PLAIN);
         HttpEntity<String> uploadRequest = new HttpEntity<>(content, uploadHeaders);
 
@@ -84,7 +84,7 @@ class RawRepositoryIntegrationTest extends BaseIntegrationTest {
     @Test
     void uploadOverwriteWithAllowPolicy() {
         String path = "overwrite-test/file.txt";
-        HttpHeaders headers = new HttpHeaders();
+        HttpHeaders headers = accountHeaders();
         headers.setContentType(MediaType.TEXT_PLAIN);
 
         // First upload
@@ -123,7 +123,7 @@ class RawRepositoryIntegrationTest extends BaseIntegrationTest {
     @Test
     void deleteFile() {
         String path = "delete-test/file.txt";
-        HttpHeaders headers = new HttpHeaders();
+        HttpHeaders headers = accountHeaders();
         headers.setContentType(MediaType.TEXT_PLAIN);
 
         // Upload a file
@@ -138,7 +138,7 @@ class RawRepositoryIntegrationTest extends BaseIntegrationTest {
         ResponseEntity<String> deleteResponse = restTemplate.exchange(
                 repositoryUrl(REPO_NAME, path),
                 HttpMethod.DELETE,
-                null,
+                new HttpEntity<>(headers),
                 String.class);
 
         int deleteStatus = deleteResponse.getStatusCode().value();

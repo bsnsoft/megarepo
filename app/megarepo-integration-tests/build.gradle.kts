@@ -19,6 +19,7 @@ dependencies {
     testImplementation(project(":megarepo-app"))
     testImplementation(project(":megarepo-database"))
     testImplementation(project(":megarepo-core"))
+    testImplementation(project(":megarepo-security"))
     testImplementation(libs.spring.boot.starter.test)
     testImplementation(libs.spring.boot.starter.webmvc.test)
     testImplementation(libs.spring.boot.restclient)

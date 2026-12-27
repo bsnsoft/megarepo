@@ -1,24 +1,39 @@
 package de.bsnsoft.megarepo.security.auth;
 
 import de.bsnsoft.megarepo.database.entity.AnonymousAccessSettingsEntity;
-import de.bsnsoft.megarepo.database.entity.UserEntity;
 import de.bsnsoft.megarepo.database.repository.AnonymousAccessJpaRepository;
 import de.bsnsoft.megarepo.database.repository.UserJpaRepository;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.Authentication;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
+import org.springframework.security.web.util.matcher.OrRequestMatcher;
+import org.springframework.security.web.util.matcher.RequestMatcher;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
-import java.util.Optional;
+import java.util.List;
 
+/**
+ * Turns a request without an account into the guest, if anonymous access is on.
+ *
+ * <p>Runs after every filter that reads credentials, so it has the last word on who
+ * is a guest: also somebody who logged in as {@code anonymous}. It only says who is
+ * calling; what a guest may do is decided in {@code SecurityConfig}.
+ */
 @Component
 public class AnonymousAccessFilter extends OncePerRequestFilter {
+
+    /** The management API ({@code /api/v1/**}) knows no guest and always needs an account. */
+    private static final RequestMatcher GUEST_PATHS = new OrRequestMatcher(
+            PathPatternRequestMatcher.withDefaults().matcher("/repository/**"),
+            PathPatternRequestMatcher.withDefaults().matcher("/v2/**"));
 
     private final AnonymousAccessJpaRepository anonymousAccessJpaRepository;
     private final UserJpaRepository userJpaRepository;
@@ -33,30 +48,34 @@ public class AnonymousAccessFilter extends OncePerRequestFilter {
     protected void doFilterInternal(
             HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
             throws ServletException, IOException {
-        // Only apply anonymous authentication to repository and Docker V2 endpoints.
-        // Management API (/api/v1/**) must always require real credentials.
-        String path = request.getRequestURI();
-        boolean isRepositoryPath = path.startsWith("/repository/") || path.startsWith("/v2/") || path.startsWith("/v2");
-        if (isRepositoryPath && SecurityContextHolder.getContext().getAuthentication() == null) {
-            Optional<AnonymousAccessSettingsEntity> settings = anonymousAccessJpaRepository.findById(1);
-
-            if (settings.isPresent() && settings.get().isEnabled()) {
-                String anonymousUserId = settings.get().getUserId();
-                Optional<UserEntity> anonymousUser = userJpaRepository.findById(anonymousUserId);
-
-                if (anonymousUser.isPresent()) {
-                    UserEntity user = anonymousUser.get();
-                    var authorities = user.getRoles().stream()
-                            .map(role -> new SimpleGrantedAuthority("ROLE_" + role))
-                            .toList();
-
-                    var authentication =
-                            new UsernamePasswordAuthenticationToken(user.getUserId(), null, authorities);
-                    SecurityContextHolder.getContext().setAuthentication(authentication);
-                }
-            }
+        Authentication caller = SecurityContextHolder.getContext().getAuthentication();
+        if (caller == null || GuestAuthenticationToken.isGuestName(caller.getName())) {
+            SecurityContext context = SecurityContextHolder.createEmptyContext();
+            context.setAuthentication(guestFor(request));
+            SecurityContextHolder.setContext(context);
         }
 
         filterChain.doFilter(request, response);
+    }
+
+    /** The guest, or {@code null} where there is none: other paths, or anonymous access is off. */
+    private GuestAuthenticationToken guestFor(HttpServletRequest request) {
+        if (!GUEST_PATHS.matches(request)) {
+            return null;
+        }
+        return anonymousAccessJpaRepository
+                .findById(1)
+                .filter(AnonymousAccessSettingsEntity::isEnabled)
+                .map(settings -> new GuestAuthenticationToken(settings.getUserId(), rolesOf(settings.getUserId())))
+                .orElse(null);
+    }
+
+    private List<SimpleGrantedAuthority> rolesOf(String userId) {
+        return userJpaRepository
+                .findById(userId)
+                .map(user -> user.getRoles().stream()
+                        .map(role -> new SimpleGrantedAuthority("ROLE_" + role))
+                        .toList())
+                .orElse(List.of());
     }
 }

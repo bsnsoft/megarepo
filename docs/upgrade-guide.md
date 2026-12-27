@@ -152,7 +152,7 @@ preparation and locks nobody out:
 | The setting is `admin123`, as old Compose files pass it | It is ignored, with a warning. Remove it. |
 | `MEGAREPO_JWT_SECRET` is not set or one of the documented placeholders | A random secret is generated and kept in the database. **Everyone logs in again once**, and API keys (NuGet, npm, Maven tokens) have to be copied again. |
 | You have set your own JWT secret | Nothing changes. If it is shorter than 32 bytes, a warning asks for a longer one. |
-| Somebody logs in as `anonymous` with `admin123` | No longer possible. Access without credentials works as before. |
+| Somebody logs in as `anonymous` with `admin123` | No longer possible. For access without credentials see [Anonymous Access Only Reads](#anonymous-access-only-reads). |
 
 What to do after the upgrade:
 
@@ -166,6 +166,43 @@ What to do after the upgrade:
 A new password must differ from the current one, and `admin123` is refused. This also
 applies to `PUT /api/v1/security/users/{userId}/change-password`: a script that sets the
 same password on every run now gets `400` when there is nothing to change.
+
+### Anonymous Access Only Reads
+
+*Since 0.11.0.* While anonymous access was on, which is the default, a request without
+credentials could not only download artifacts but also upload, overwrite and delete
+them. While it was off, downloads were served without credentials all the same. Now:
+
+| Anonymous access | Download without an account | Upload or delete without an account |
+|---|---|---|
+| on (default) | yes | no |
+| off | no | no |
+
+Accounts are not affected. After the upgrade you may notice:
+
+- **A build that publishes without credentials fails with 401.** Give it an account
+  ([Creating Users via API](admin-guide.md#creating-users-via-api)).
+- **With anonymous access off, a client without credentials fails with 401 on
+  downloads.** Give it an account, or switch anonymous access on if everybody who can
+  reach the instance may read.
+- **`docker push` needs `docker login`**, and `docker login` reports a wrong password.
+  With anonymous access on it used to accept any, and pushes were recorded as
+  `anonymous`.
+- **`anonymous` cannot log in** to the web UI or the API any more, and cannot publish
+  with its password. Remove the name from clients that are configured with it: while
+  anonymous access was on, any password was accepted for it, now a wrong one is a 401.
+- If you have pointed anonymous access at an account other than `anonymous` and have set
+  a JWT secret of your own, tokens issued to guests before the upgrade still count as
+  tokens of that account. Change the secret to end them.
+
+Until now, everybody who could reach the instance could change artifacts, so check what
+was uploaded and deleted without an account:
+
+```sql
+SELECT timestamp, action, repository, path, ip_address FROM audit_log
+WHERE action IN ('UPLOAD', 'DELETE') AND user_id IN ('anonymous', 'anonymousUser')
+ORDER BY timestamp;
+```
 
 ## Tips
 

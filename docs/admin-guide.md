@@ -495,7 +495,22 @@ curl -X POST http://localhost:8080/api/v1/security/roles \
 
 ### Anonymous Access
 
-Anonymous access is enabled by default. The `anonymous` user has browse/read access to all repositories. To disable, update the anonymous access settings via the admin UI or API.
+Anonymous access is enabled by default. It lets everybody who can reach the instance download from every repository without an account. Uploading, overwriting and deleting always need an account, and so does the management API under `/api/v1`. Switched off, downloads need an account as well: a request without credentials gets a 401 with a challenge, which makes Maven, npm, pip, NuGet and Docker send the credentials they are configured with.
+
+To switch it off:
+
+```bash
+curl -X PUT http://localhost:8080/api/v1/security/anonymous \
+  -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"enabled": false, "userId": "anonymous", "realmName": "NexusAuthorizingRealm"}'
+```
+
+The change takes effect immediately.
+
+The account `anonymous` stands for these requests and is nobody's login: the web UI and the API reject it, and a client that sends its password can do no more than one that sends nothing.
+
+Docker clients can pull without `docker login` while anonymous access is on. `docker push` always needs a login.
 
 ---
 
