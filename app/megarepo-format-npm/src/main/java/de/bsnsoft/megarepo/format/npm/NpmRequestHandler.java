@@ -15,6 +15,7 @@ import de.bsnsoft.megarepo.format.npm.proxy.NpmProxyUrlRewriter;
 import de.bsnsoft.megarepo.format.npm.publish.NpmPublishHandler;
 import de.bsnsoft.megarepo.format.npm.registry.NpmPackageMaintenance;
 import de.bsnsoft.megarepo.format.npm.registry.NpmPackageMetadataBuilder;
+import de.bsnsoft.megarepo.repository.RepositoryRouter;
 import de.bsnsoft.megarepo.repository.proxy.ProxyCacheChecker;
 import de.bsnsoft.megarepo.repository.proxy.ProxyFetchService;
 import de.bsnsoft.megarepo.storage.BlobStoreManager;
@@ -110,8 +111,8 @@ public class NpmRequestHandler implements FormatRequestHandler {
             return new NotFoundResponse("Invalid package path: " + path);
         }
 
-        String baseUrl = resolveBaseUrl(request);
-        return metadataBuilder.buildMetadata(repo, packageName, baseUrl, wantsAbbreviatedMetadata(request));
+        return metadataBuilder.buildMetadata(
+                repo, packageName, repositoryUrl(repo, request) + "/", wantsAbbreviatedMetadata(request));
     }
 
     @Override
@@ -279,9 +280,8 @@ public class NpmRequestHandler implements FormatRequestHandler {
         try (InputStream in = content.content()) {
             byte[] raw = in.readAllBytes();
             String remoteUrl = proxyFetchService.getRemoteUrl(repo);
-            String repoBase = resolveBaseUrl(request) + "/repository/" + repo.name();
-
-            NpmProxyUrlRewriter.RewriteResult result = proxyUrlRewriter.rewrite(raw, remoteUrl, repoBase);
+            NpmProxyUrlRewriter.RewriteResult result = proxyUrlRewriter.rewrite(
+                    raw, remoteUrl, repositoryUrl(repo, request));
             log.debug(
                     "Rewrote {} tarball URL(s) through repo={} for npm proxy metadata",
                     result.rewrittenCount(),
@@ -394,6 +394,14 @@ public class NpmRequestHandler implements FormatRequestHandler {
         }
 
         return null;
+    }
+
+    /**
+     * The address the client uses. Through a group that is the group's: a client has
+     * credentials for the repository it is configured with, not for the members behind it.
+     */
+    private String repositoryUrl(RepositoryConfig repo, HttpServletRequest request) {
+        return resolveBaseUrl(request) + "/repository/" + RepositoryRouter.requestedRepository(request, repo);
     }
 
     private String resolveBaseUrl(HttpServletRequest request) {

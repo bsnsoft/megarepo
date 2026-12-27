@@ -184,8 +184,12 @@ abstract class HostedRepositoryTestBase {
         return send("POST", path, body.toByteArray(), "Content-Type", "multipart/form-data; boundary=boundary");
     }
 
+    protected String url(String path) {
+        return "http://localhost:" + port + path;
+    }
+
     private Response send(String method, String path, byte[] body, String... headers) {
-        HttpRequest.Builder request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
+        HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(url(path)))
                 .method(method, body == null ? BodyPublishers.noBody() : BodyPublishers.ofByteArray(body))
                 .header("Authorization", authorization());
         if (headers.length > 0) {

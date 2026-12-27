@@ -56,11 +56,12 @@ public class NpmPackageMetadataBuilder {
     }
 
     /**
+     * @param repositoryUrl where the client downloads the tarballs, with a trailing slash
      * @param abbreviated whether the client asked for the shorter document meant for
      *     installations ({@link #ABBREVIATED_MEDIA_TYPE})
      */
     public FormatResponse buildMetadata(
-            RepositoryConfig repo, String packageName, String baseUrl, boolean abbreviated) {
+            RepositoryConfig repo, String packageName, String repositoryUrl, boolean abbreviated) {
         List<Version> versions = packages.versions(repo, packageName);
         if (versions.isEmpty()) {
             return new NotFoundResponse("Package not found: " + packageName);
@@ -68,7 +69,6 @@ public class NpmPackageMetadataBuilder {
 
         try {
             Map<String, String> tags = distTags.of(repo.id(), packageName, versions);
-            String repositoryUrl = baseUrl + "/repository/" + repo.name() + "/";
             Instant modified = versions.stream()
                     .map(version -> version.component().getUpdatedAt())
                     .max(Comparator.naturalOrder())

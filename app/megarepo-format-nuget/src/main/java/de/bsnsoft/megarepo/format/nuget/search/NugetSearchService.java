@@ -35,7 +35,7 @@ public class NugetSearchService {
         this.componentRepository = componentRepository;
     }
 
-    public FormatResponse search(RepositoryConfig repo, String query, int skip, int take, String baseUrl) {
+    public FormatResponse search(RepositoryConfig repo, String query, int skip, int take, String repoBase) {
         List<ComponentEntity> components = (query == null || query.isBlank())
                 ? componentRepository.findByRepositoryId(repo.id(), Pageable.unpaged()).getContent()
                 : componentRepository
@@ -47,8 +47,6 @@ public class NugetSearchService {
         components.stream()
                 .sorted(Comparator.comparing(ComponentEntity::getName))
                 .forEach(c -> byId.computeIfAbsent(c.getName(), k -> new java.util.ArrayList<>()).add(c));
-
-        String repoBase = baseUrl + "/repository/" + repo.name();
 
         ObjectNode root = objectMapper.createObjectNode();
         root.put("totalHits", byId.size());

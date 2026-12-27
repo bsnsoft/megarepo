@@ -124,7 +124,7 @@ class NpmRequestHandlerTest {
 
         ContentResponse metadataResponse = new ContentResponse(
                 new ByteArrayInputStream("{}".getBytes()), "application/json", 2, Map.of(), Map.of());
-        when(metadataBuilder.buildMetadata(REPO_CONFIG, "lodash", "http://localhost:8080", false))
+        when(metadataBuilder.buildMetadata(REPO_CONFIG, "lodash", "http://localhost:8080/repository/npm-hosted/", false))
                 .thenReturn(metadataResponse);
 
         var response = handler.handleHostedGet(REPO_CONFIG, "lodash", request);
@@ -145,7 +145,7 @@ class NpmRequestHandlerTest {
 
         handler.handleHostedGet(REPO_CONFIG, "lodash", request);
 
-        verify(metadataBuilder).buildMetadata(REPO_CONFIG, "lodash", "http://localhost", true);
+        verify(metadataBuilder).buildMetadata(REPO_CONFIG, "lodash", "http://localhost/repository/npm-hosted/", true);
     }
 
     @Test

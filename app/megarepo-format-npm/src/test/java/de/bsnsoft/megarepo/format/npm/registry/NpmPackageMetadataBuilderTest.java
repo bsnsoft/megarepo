@@ -66,7 +66,7 @@ class NpmPackageMetadataBuilderTest {
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     private static final UUID REPO_ID = UUID.randomUUID();
-    private static final String BASE_URL = "http://localhost:8080";
+    private static final String REPOSITORY_URL = "http://localhost:8080/repository/npm-hosted/";
     private static final RepositoryConfig REPO_CONFIG = new RepositoryConfig(
             REPO_ID, "npm-hosted", "npm", RepositoryType.HOSTED, true, "default", Map.of());
     private static final Map<String, Object> MANIFEST = Map.of(
@@ -207,13 +207,13 @@ class NpmPackageMetadataBuilderTest {
         when(componentRepository.findByRepositoryIdAndNamespaceAndName(REPO_ID, null, "nonexistent"))
                 .thenReturn(List.of());
 
-        var response = builder.buildMetadata(REPO_CONFIG, "nonexistent", BASE_URL, false);
+        var response = builder.buildMetadata(REPO_CONFIG, "nonexistent", REPOSITORY_URL, false);
 
         assertInstanceOf(NotFoundResponse.class, response);
     }
 
     private JsonNode document(String packageName, boolean abbreviated) throws IOException {
-        var response = builder.buildMetadata(REPO_CONFIG, packageName, BASE_URL, abbreviated);
+        var response = builder.buildMetadata(REPO_CONFIG, packageName, REPOSITORY_URL, abbreviated);
         ContentResponse content = assertInstanceOf(ContentResponse.class, response);
         assertEquals(abbreviated ? "application/vnd.npm.install-v1+json" : "application/json",
                 content.contentType());

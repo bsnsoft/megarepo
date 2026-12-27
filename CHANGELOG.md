@@ -33,6 +33,13 @@
 - **npm dist-tags** — `npm publish --tag` was ignored and `latest` was whatever had been
   published last, prereleases included. Tags are stored now, `latest` follows the rules
   of npm, and `npm dist-tag add|rm|ls`, `npm deprecate` and `npm unpublish` work.
+- **npm and NuGet groups link to themselves** — the metadata a group served sent the
+  client to the member repository for the download. With anonymous access off, pnpm
+  failed with 401 there, because it sends credentials only to the repository it is
+  configured with. Tarball addresses of npm groups and the links in NuGet
+  registrations, search results and the V2 feed name the group now. Checksums do not
+  change and existing lock files stay valid; the upgrade guide says when a
+  `pnpm-lock.yaml` has to be adjusted.
 - **Uploads with `curl --data-binary` are no longer stored empty** — curl labels
   such a body `application/x-www-form-urlencoded`, and for PUT and PATCH a Spring
   filter parsed it as a form before the repository saw it. The request was answered

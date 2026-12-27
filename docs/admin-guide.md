@@ -525,7 +525,7 @@ Docker clients can pull without `docker login` while anonymous access is on. `do
 
 - **Hosted**: stores artifacts uploaded directly (deploys, uploads).
 - **Proxy**: caches artifacts fetched from a remote repository (Maven Central, npmjs.org, etc.). Subsequent requests are served from the local cache.
-- **Group**: merges multiple hosted and proxy repositories under one URL. Clients configure one URL; MegaRepo searches member repos in order.
+- **Group**: merges multiple hosted and proxy repositories under one URL. Clients configure one URL; MegaRepo searches member repos in order. The metadata links to the group as well, so a client needs credentials for the group only.
 
 ### Format-Native Endpoints
 

@@ -382,6 +382,28 @@ What you may notice:
   highest version that is not a prerelease, until the next publish or `npm dist-tag add` sets it.
 - Deleting the tarball of a version also removes the version from **Browse**.
 
+### npm and NuGet Groups Link to Themselves
+
+*Since 0.11.0.* The metadata of a group named the member that has the package as the download
+address: a client configured for `npm-public` was sent to `/repository/npm-hosted/…`. Clients
+that send their credentials only to the repository they are configured with, pnpm among them, got a
+401 there once anonymous access was off. The addresses point to the group now. NuGet registrations,
+search results and the V2 feed had the same mistake. Checksums do not change, and the members can
+still be used directly. The audit log lists these downloads under the group, like those of the
+other formats.
+
+Lock files written before contain the old addresses. They stay valid, so nothing has to be done
+**while anonymous access is on**. With anonymous access off, `pnpm install` still fails with a 401
+for an old `pnpm-lock.yaml` if the client only has credentials for the group. Either replace the
+names of the members in the lock file with the name of the group
+
+```bash
+sed -E 's#/repository/(npm-hosted|npm-proxy)/#/repository/npm-public/#' pnpm-lock.yaml > new.yaml && mv new.yaml pnpm-lock.yaml
+```
+
+or give the client credentials for all repositories in `.npmrc`:
+`//megarepo.example.com/repository/:_auth=…`
+
 ## Tips
 
 - **Always test upgrades in staging first.** Deploy the new image against a copy
