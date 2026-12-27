@@ -77,6 +77,7 @@
  * | Repositories to choose from (UploadPage)   | POST /api/v1/components/upload     |
  * | Bootstrap from Nexus / Import Preset / Export YAML | /api/v1/admin/**           |
  * | Blob store picker (RepositoryCreatePage)   | GET /api/v1/blobstores/**          |
+ * | Routing rule picker (RoutingRuleField)     | GET /api/v1/routing-rules/**       |
  *
  * The first two sit under `/browse`, which every logged-in account opens for
  * its actual purpose. Gating the route there would take browsing away to hide

@@ -998,7 +998,8 @@ the names of internal packages inside: without a rule, a request for a version o
 
 2. **Assign it** in the settings of each proxy repository it is meant for
    (`attributes.proxy.routingRule`). **A rule that no repository uses has no effect**; the list
-   of rules shows by which it is used.
+   of rules shows by which it is used. Whoever may change the settings of a repository may
+   assign one or take it out. Rules themselves are for `nx-admin`, so others have to know the name.
 
 ```bash
 curl -X POST http://localhost:8080/api/v1/routing-rules \
