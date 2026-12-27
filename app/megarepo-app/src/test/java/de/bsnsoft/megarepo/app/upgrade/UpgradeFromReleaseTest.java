@@ -136,10 +136,10 @@ class UpgradeFromReleaseTest {
             everyArtifactIsTheSame(old, admin);
             for (JsonNode refused : old.get("refused")) {
                 assertThat(get(refused.asText(), admin, null).statusCode())
-                        .as("the firewall still refuses %s", refused).isEqualTo(403);
+                        .as("%s is still refused", refused).isEqualTo(403);
             }
             publishingWorks(old);
-            permissionsAreNotEnforced(admin, output);
+            permissionsAreEnforcedAsBefore(old, admin, output);
             theCheckOfTheBlobStoresIsRight(running, jdbcUrl);
             everyArtifactIsTheSame(old, admin);
         }
@@ -247,11 +247,17 @@ class UpgradeFromReleaseTest {
         assertThat(get(path, deployer, null).body()).isEqualTo("new".getBytes(StandardCharsets.UTF_8));
     }
 
-    /** Its roles were never tried out, so only an administrator may start to enforce them. */
-    private void permissionsAreNotEnforced(String admin, CapturedOutput output) throws Exception {
-        HttpResponse<byte[]> settings = get("/api/v1/security/repository-permissions", admin, null);
-        assertThat(JSON.readTree(settings.body()).get("enforced").asBoolean()).isFalse();
-        assertThat(output).contains("Repository permissions are not enforced");
+    /**
+     * Before 0.12.0 nobody could enforce them. The roles of such an installation were never tried
+     * out, so only an administrator may start to. Once enforced, they must not be dropped.
+     */
+    private void permissionsAreEnforcedAsBefore(JsonNode old, String admin, CapturedOutput output) throws Exception {
+        String path = "/api/v1/security/repository-permissions";
+        boolean before = old.get("answers").path(path).path("enforced").asBoolean(false);
+        assertThat(JSON.readTree(get(path, admin, null).body()).get("enforced").asBoolean()).isEqualTo(before);
+        if (!before) {
+            assertThat(output).contains("Repository permissions are not enforced");
+        }
     }
 
     /** It names the files nobody needs, and people delete what it names. */

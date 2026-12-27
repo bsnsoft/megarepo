@@ -44,8 +44,12 @@ ENDPOINTS = [
     "/api/v1/admin/firewall/enforcement",
     "/api/v1/admin/firewall/status",
 ]
-VOLATILE = {"availableSpaceInBytes", "currentState", "lastDownloaded", "lastRun", "lastRunResult", "message",
-            "nextRun", "summary", "violations"}
+SINCE_0_12 = [
+    "/api/v1/security/repository-permissions",
+    "/api/v1/system/network",
+]
+VOLATILE = {"availableSpaceInBytes", "capacityInBytes", "configuredTrustedProxies", "currentState", "ignoredProxies", "lastDownloaded",
+            "lastRun", "lastRunResult", "message", "nextRun", "summary", "violations"}
 
 
 class Client:
@@ -142,7 +146,14 @@ def fill(url, initial_password):
     downloads = publish(Client(url, "deployer", USERS["deployer"]))
     refused = add_firewall_rule(admin)
     change_settings(admin)
+    if knows(admin, SINCE_0_12[-1]):
+        refused += change_settings_since_0_12(admin)
     return record(admin, downloads, refused)
+
+
+def knows(admin, path):
+    """Whether this version has the endpoint. "fill" works with older ones as well."""
+    return admin.send("GET", path)[0] == 200
 
 
 def add_users(admin):
@@ -301,7 +312,7 @@ def change_settings(admin):
     admin.must("POST", "/api/v1/cleanup-policies", {
         "name": "old-snapshots", "format": "maven2", "notes": "Upgrade test", "criteria": {"lastDownloadedDays": 30}})
     admin.must("POST", "/api/v1/routing-rules", {
-        "name": "no-internal", "description": "Upgrade test", "mode": "BLOCK", "matchers": ["^com/example/.*"]})
+        "name": "no-internal", "description": "Upgrade test", "mode": "BLOCK", "matchers": ["^/com/example/.*"]})
     admin.must("POST", "/api/v1/security/ldap", {
         "name": "directory", "sortOrder": 0, "protocol": "ldaps", "hostname": "ldap.example.com", "port": 636,
         "searchBase": "dc=example,dc=com", "authScheme": "SIMPLE", "authUsername": "cn=upgrade-test",
@@ -309,6 +320,24 @@ def change_settings(admin):
         "userBaseDn": "ou=people", "userSubtree": True, "userObjectClass": "inetOrgPerson", "userIdAttribute": "uid",
         "userNameAttribute": "cn", "userEmailAttribute": "mail", "ldapGroupsAsRoles": False,
         "groupType": "STATIC", "groupSubtree": False, "enabled": False})
+
+
+def change_settings_since_0_12(admin):
+    """What could not be used before. Returns a path that the routing rule refuses."""
+    admin.must("PUT", "/api/v1/system/network", {
+        "allowedPrivateNetworks": ["10.20.0.0/16"], "approvedHttpProxies": [], "trustedProxies": ["10.20.30.40"]})
+    admin.must("POST", "/api/v1/cleanup-policies", {
+        "name": "unused-files", "format": "raw", "notes": "Upgrade test", "criteria": {"lastDownloaded": 365},
+        "repositories": ["team-files"]})
+    admin.must("PUT", "/api/v1/security/repository-permissions", {"enforced": True})
+    partner = admin.get("/api/v1/repositories/partner")
+    partner["attributes"]["proxy"] |= {"password": "upgrade-test-upstream", "routingRule": "no-internal"}
+    admin.must("PUT", "/api/v1/repositories/partner", partner)
+    refused = "/repository/partner/com/example/internal/1.0/internal-1.0.pom"
+    status = admin.send("GET", refused)[0]
+    if status != 403:
+        sys.exit(f"The routing rule is not in force: GET {refused} answered {status}")
+    return [refused]
 
 
 # --- record and check ----------------------------------------------------------------
@@ -326,7 +355,8 @@ def record(admin, downloads, refused):
 
 
 def answers(admin):
-    result = {path: without_secrets(admin.get(path)) for path in ENDPOINTS}
+    paths = ENDPOINTS + [path for path in SINCE_0_12 if knows(admin, path)]
+    result = {path: without_secrets(admin.get(path)) for path in paths}
     for repository in result["/api/v1/repositories"]:
         for kind in ("components", "assets"):
             if repository["type"] != "GROUP":
