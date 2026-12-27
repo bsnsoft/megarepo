@@ -10,7 +10,7 @@
 # docker-compose.yml
 services:
   megarepo:
-    image: bsnsoft/megarepo:0.11.0
+    image: bsnsoft/megarepo:0.12.0
     ports:
       - "8080:8080"
     environment:

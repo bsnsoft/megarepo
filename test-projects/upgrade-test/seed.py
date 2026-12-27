@@ -362,6 +362,8 @@ def missing(before, after, at=""):
         return [m for entry in before for m in (
             missing(entry, found[entry[key]], f"{at}[{entry[key]}]") if entry[key] in found
             else [f"{at}[{entry[key]}] is gone"])]
+    if before == [] and isinstance(after, list):
+        return []  # Whatever is in there now was not there before.
     return [] if before == after else [f"{at}: {before!r} became {after!r}"]
 
 

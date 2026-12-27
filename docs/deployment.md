@@ -18,7 +18,7 @@ Use `docker-compose.prod.yml` from the repository, or this short version of it:
 ```yaml
 services:
   megarepo:
-    image: bsnsoft/megarepo:0.11.0
+    image: bsnsoft/megarepo:0.12.0
     ports:
       - "8080:8080"
     environment:

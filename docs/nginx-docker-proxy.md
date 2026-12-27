@@ -103,7 +103,7 @@ Save as `docker-compose.prod.yml`:
 ```yaml
 services:
   megarepo:
-    image: bsnsoft/megarepo:0.11.0
+    image: bsnsoft/megarepo:0.12.0
     restart: unless-stopped
     environment:
       SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/megarepo?stringtype=unspecified

@@ -67,6 +67,8 @@ val gitVersion = providers.exec {
 tasks.register("generateVersionProperties") {
     val outputDir = layout.buildDirectory.dir("generated-resources/version")
     val version = gitVersion
+    // Without it, a build after another commit keeps the version of the one before.
+    inputs.property("version", version)
     outputs.dir(outputDir)
     doLast {
         val dir = outputDir.get().asFile

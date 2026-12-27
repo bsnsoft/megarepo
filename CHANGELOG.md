@@ -1,9 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.12.0 (2026-12-27)
 
-Before upgrading, read [Files Are Deleted Later](docs/upgrade-guide.md#files-are-deleted-later)
-in the upgrade guide.
+Before upgrading, read [Breaking Changes](docs/upgrade-guide.md#breaking-changes) in the upgrade guide.
+Installations that use a repository firewall or LDAP should upgrade soon, see *Security*.
 
 ### Added
 - **Permissions per repository** — roles decide who may read, publish, replace and delete
@@ -125,9 +125,11 @@ in the upgrade guide.
 - **Messages do not name members of a group** to somebody who may use the group but has no
   permission for the member: error texts, `X-MegaRepo-Incomplete` and the page of a download that
   the firewall has refused.
-- **A blocked package cannot be had by writing its address differently** — a proxy answered
-  `com/ac%6de/lib` with the package `com/acme/lib`, but both firewalls and the blacklist took it
-  for another one. This concerned proxies of all formats but Docker.
+- **A blocked package cannot be had by writing its address differently** — both firewalls and the
+  blacklist took it for another one and let it through. A capital letter was enough for NuGet, a
+  percent sign for proxies of all formats but Docker: they answered `com/ac%6de/lib` with the package
+  `com/acme/lib`. What a proxy has stored under such an address before keeps the wrong name until it
+  is fetched again or deleted.
 - **The NVD API key is no longer readable** — the API returned it to administrators.
 - **The CSV export of the audit log contains no formulas** — paths, accounts and addresses come from
   clients, and a spreadsheet calculates values that begin with `=`, `+`, `-`, `@`, a tab or a carriage
@@ -172,9 +174,8 @@ in the upgrade guide.
   with `dotnet nuget delete`, and `1.0` or `1.0.0+build.7` found nothing where `1.0.0` was
   stored. Ids and versions are compared the way NuGet does it now: case does not count, `1.0`
   is `1.0.0`, and neither does anything after a `+`. This applies to publishing, downloading,
-  deleting and the metadata, to hosted, proxy and group repositories, to routing rules, and
-  **to both firewalls**: they did not recognize a package whose URL was not in lower case, and
-  let it through.
+  deleting and the metadata, to hosted, proxy and group repositories, to routing rules and to both
+  firewalls.
 - **Artifacts of more than 5 GB can be stored on S3** — they were answered with 500, because S3
   takes no more in one request. Objects of more than 100 MB are uploaded in parts now. The parts
   of an upload that failed are removed; for this, the account needs
