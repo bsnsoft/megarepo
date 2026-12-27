@@ -17,7 +17,6 @@ import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
 import de.bsnsoft.megarepo.database.repository.RepositoryJpaRepository;
 import de.bsnsoft.megarepo.repository.DownloadTracker;
-import de.bsnsoft.megarepo.repository.UnreferencedBlobs;
 import de.bsnsoft.megarepo.repository.assets.AssetContents;
 import de.bsnsoft.megarepo.repository.assets.AssetRows;
 import de.bsnsoft.megarepo.repository.assets.AssetStore;
@@ -154,7 +153,6 @@ abstract class DockerRegistryTest {
     final DockerProperties properties =
             new DockerProperties(new DockerProperties.Gc(GRACE_PERIOD), new DockerProperties.Proxy(List.of()));
 
-    UnreferencedBlobs unreferencedBlobs;
     BlobDeletions blobDeletions;
     AssetStore assetStore;
     DownloadTracker downloads;
@@ -170,21 +168,19 @@ abstract class DockerRegistryTest {
         jdbc.update("DELETE FROM cleanup_policies");
         jdbc.update("DELETE FROM repositories");
         blobStores.create("default", BlobStoreType.FILE, Map.of("path", blobDirectory.toString()));
-        unreferencedBlobs = new UnreferencedBlobs(assetRepository, blobStores);
-        downloads = new DownloadTracker(assetRepository);
         jdbc.update("DELETE FROM blob_deletions");
         blobDeletions = new BlobDeletions(
                 jdbc, transactionManager, blobStores, new StorageProperties(Duration.ZERO, false));
+        downloads = new DownloadTracker(assetRepository);
         assetStore = new AssetStore(
                 blobStores, new AssetContents(blobStores), blobDeletions, new AssetRows(jdbc), assetRepository,
                 mock(FirewallUploadGate.class), downloads, transactionManager);
-        assets = new DockerAssets(jdbc, transactionManager, blobStores, unreferencedBlobs);
+        assets = new DockerAssets(jdbc, assetStore, new DockerCoordinateExtractor());
         uploads = new DockerUploads(properties);
-        var components = new DockerComponents(componentRepository, new DockerCoordinateExtractor());
         registry = new DockerRequestHandler(
-                assetRepository, components, assets, uploads,
-                new DockerProxy(proxyClient(), assets, components, assetRepository, new ProxyCacheChecker()),
-                blobStores, null, null, downloads);
+                assetRepository, assets, uploads,
+                new DockerProxy(proxyClient(), assets, assetStore, assetRepository, new ProxyCacheChecker()),
+                assetStore, null, null, downloads);
         garbageCollector = new DockerGarbageCollector(
                 assets, uploads, repositoryRepository, mock(TaskRunner.class), properties);
         hosted = repository("docker-hosted", RepositoryType.HOSTED, Map.of());

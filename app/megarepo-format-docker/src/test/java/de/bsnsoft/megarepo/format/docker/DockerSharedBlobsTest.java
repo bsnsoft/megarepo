@@ -3,15 +3,12 @@ package de.bsnsoft.megarepo.format.docker;
 import de.bsnsoft.megarepo.core.format.FormatResponse.ContentResponse;
 import de.bsnsoft.megarepo.database.repository.NegativeCacheJpaRepository;
 import de.bsnsoft.megarepo.repository.AssetParts;
-import de.bsnsoft.megarepo.repository.AssetService;
 import de.bsnsoft.megarepo.repository.MissingBlobs;
 import de.bsnsoft.megarepo.repository.MissingBlobs.MissingBlob;
 import de.bsnsoft.megarepo.repository.proxy.CacheService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.context.ApplicationEventPublisher;
-import org.springframework.transaction.support.TransactionTemplate;
 
 import java.io.ByteArrayInputStream;
 import java.sql.Connection;
@@ -24,7 +21,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -99,24 +95,13 @@ class DockerSharedBlobsTest extends DockerRegistryTest {
     void deleteThroughTheManagementApi() {
         pushImage("app", "1.0", "config", "layer");
         pushImage("app", "latest", "config", "layer");
-        var assetService = new AssetService(
-                assetRepository, blobStores, unreferencedBlobs, mock(ApplicationEventPublisher.class));
-        var transaction = new TransactionTemplate(transactionManager);
-
-        transaction.executeWithoutResult(status ->
-                assetService.deleteAsset(asset("v2/app/manifests/latest").getId()));
-        assertThat(pull("app", "1.0")).isEmpty();
-
-        // Content goes after the commit, and not at all if there is none.
-        assertThatThrownBy(() -> transaction.executeWithoutResult(status -> {
-            assetService.deleteAsset(asset("v2/app/manifests/1.0").getId());
-            assetService.deleteAsset(asset("v2/app/manifests/" + digest(manifestOf("config", "layer"))).getId());
-            throw new IllegalStateException("rolled back");
-        })).hasMessage("rolled back");
+        assetStore.delete(asset("v2/app/manifests/latest").getId());
+        blobDeletions.purge();
         assertThat(pull("app", "1.0")).isEmpty();
 
         new CacheService(assetRepository, mock(NegativeCacheJpaRepository.class), assetStore)
                 .invalidateAsset(hosted, "v2/app/manifests/1.0");
+        blobDeletions.purge();
         assertThat(pull("app", digest(manifestOf("config", "layer")))).isEmpty();
         assertConsistent();
     }
@@ -204,7 +189,7 @@ class DockerSharedBlobsTest extends DockerRegistryTest {
     void deleteWaitsForTheMount() throws Exception {
         pushImage("base", "1", "base config", "shared");
         String shared = digest(bytes("shared"));
-        var other = new DockerAssets(jdbc, transactionManager, blobStores, unreferencedBlobs);
+        var other = new DockerAssets(jdbc, assetStore, new DockerCoordinateExtractor());
         CompletableFuture<Boolean> delete;
 
         try (var connection = jdbc.getDataSource().getConnection()) {

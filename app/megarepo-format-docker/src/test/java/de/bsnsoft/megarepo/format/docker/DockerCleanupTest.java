@@ -161,7 +161,7 @@ class DockerCleanupTest extends DockerRegistryTest {
 
         pushImage("app", "1.0", "config", "layer");
 
-        assertThat(assetRepository.deleteIfUnchanged(seen.getId(), seen.getBlobRef(), seen.getUpdatedAt())).isZero();
+        assertThat(assetStore.deleteUnchanged(List.of(seen))).isEmpty();
     }
 
     private void cleanUp(Map<String, Object> criteria) {

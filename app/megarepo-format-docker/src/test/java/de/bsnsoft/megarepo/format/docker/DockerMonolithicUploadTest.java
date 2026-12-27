@@ -5,16 +5,16 @@ import de.bsnsoft.megarepo.core.format.FormatResponse.CreatedResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.EmptyResponse;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.core.repository.RepositoryType;
+import de.bsnsoft.megarepo.core.storage.BlobContent;
 import jakarta.servlet.ServletInputStream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.time.Duration;
 import java.util.HexFormat;
@@ -46,16 +46,18 @@ class DockerMonolithicUploadTest {
     private DockerRequestHandler handler;
 
     @BeforeEach
-    void setUp() {
+    void setUp() throws IOException {
         DockerAssets assets = mock(DockerAssets.class);
         doAnswer(call -> {
-            stored.set(Files.readAllBytes(call.getArgument(3, Path.class)));
-            return null;
+            var content = new ByteArrayOutputStream();
+            call.getArgument(3, BlobContent.class).writeTo(content);
+            stored.set(content.toByteArray());
+            return (long) content.size();
         }).when(assets).storeBlob(any(), anyString(), anyString(), any(), any());
         var properties = new DockerProperties(
                 new DockerProperties.Gc(Duration.ofHours(24)), new DockerProperties.Proxy(List.of()));
         handler = new DockerRequestHandler(
-                null, null, assets, new DockerUploads(properties), null, null, null, null, null);
+                null, assets, new DockerUploads(properties), null, null, null, null, null);
     }
 
     @Test

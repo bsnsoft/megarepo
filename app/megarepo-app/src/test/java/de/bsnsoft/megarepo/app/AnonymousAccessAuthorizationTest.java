@@ -14,7 +14,7 @@ import de.bsnsoft.megarepo.database.repository.AnonymousAccessJpaRepository;
 import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.database.repository.UserJpaRepository;
 import de.bsnsoft.megarepo.format.docker.DockerAssets;
-import de.bsnsoft.megarepo.format.docker.DockerComponents;
+import de.bsnsoft.megarepo.format.docker.DockerCoordinateExtractor;
 import de.bsnsoft.megarepo.format.docker.DockerProperties;
 import de.bsnsoft.megarepo.format.docker.DockerProxy;
 import de.bsnsoft.megarepo.format.docker.DockerRequestHandler;
@@ -23,7 +23,8 @@ import de.bsnsoft.megarepo.repository.ActivityBroadcaster;
 import de.bsnsoft.megarepo.repository.AuditService;
 import de.bsnsoft.megarepo.repository.DownloadTracker;
 import de.bsnsoft.megarepo.repository.RepositoryRouter;
-import de.bsnsoft.megarepo.repository.UnreferencedBlobs;
+import de.bsnsoft.megarepo.repository.assets.AssetRows;
+import de.bsnsoft.megarepo.repository.assets.AssetStore;
 import de.bsnsoft.megarepo.repository.firewall.FirewallBlockProperties;
 import de.bsnsoft.megarepo.repository.firewall.FirewallDownloadObserver;
 import de.bsnsoft.megarepo.repository.firewall.FirewallEnforcementService;
@@ -38,7 +39,6 @@ import de.bsnsoft.megarepo.security.auth.JwtAuthenticationFilter;
 import de.bsnsoft.megarepo.security.auth.JwtTokenProvider;
 import de.bsnsoft.megarepo.security.auth.ratelimit.LoginRateLimitFilter;
 import de.bsnsoft.megarepo.security.auth.ratelimit.LoginRateLimiter;
-import de.bsnsoft.megarepo.storage.BlobStoreManager;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -64,7 +64,6 @@ import org.springframework.test.context.junit.jupiter.SpringExtension;
 import org.springframework.test.context.web.WebAppConfiguration;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
-import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.web.context.WebApplicationContext;
 import org.springframework.web.servlet.config.annotation.EnableWebMvc;
 
@@ -76,6 +75,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -88,6 +88,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.setup.SecurityMockMvcConfigurers.springSecurity;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.request;
@@ -158,7 +159,7 @@ class AnonymousAccessAuthorizationTest {
     @Autowired private AnonymousAccessJpaRepository settingsRepository;
     @Autowired private UserJpaRepository userRepository;
     @Autowired private FormatRequestHandler rawHandler;
-    @Autowired private BlobStoreManager blobStoreManager;
+    @Autowired private AssetStore assetStore;
     @Autowired private JwtTokenProvider tokenProvider;
 
     private MockMvc mockMvc;
@@ -166,7 +167,8 @@ class AnonymousAccessAuthorizationTest {
     @BeforeEach
     void setUp() {
         mockMvc = MockMvcBuilders.webAppContextSetup(context).apply(springSecurity()).build();
-        reset(rawHandler, blobStoreManager, userRepository);
+        reset(rawHandler, userRepository);
+        clearInvocations(assetStore);
         when(rawHandler.handleHostedGet(any(), anyString(), any())).thenAnswer(call -> new ContentResponse(
                 new ByteArrayInputStream("content".getBytes(StandardCharsets.UTF_8)),
                 "text/plain", 7, Map.of(), Map.of()));
@@ -391,7 +393,7 @@ class AnonymousAccessAuthorizationTest {
 
     private void assertEveryWriteIsChallenged(Guest guest) throws Exception {
         HttpHeaders headers = headersOf(guest);
-        clearInvocations(rawHandler, blobStoreManager);
+        clearInvocations(rawHandler, assetStore);
         for (Call write : WRITES) {
             var response = send(write, headers);
             assertThat(response.getStatus()).as("%s as %s", write, guest).isEqualTo(401);
@@ -401,7 +403,7 @@ class AnonymousAccessAuthorizationTest {
         }
         verify(rawHandler, never()).handleHostedPut(any(), anyString(), any());
         verify(rawHandler, never()).handleHostedDelete(any(), anyString(), any());
-        verify(blobStoreManager, never()).get(anyString());
+        verifyNoInteractions(assetStore);
     }
 
     private HttpHeaders headersOf(Guest guest) throws Exception {
@@ -565,25 +567,22 @@ class AnonymousAccessAuthorizationTest {
         @Bean
         RepositoryRouter repositoryRouter(
                 FormatRequestHandler rawHandler,
-                BlobStoreManager blobStoreManager,
+                AssetStore assetStore,
                 JwtTokenProvider tokenProvider,
                 AuthenticationProvider provider) {
             // Every image exists and has no tags.
             var jdbc = mock(JdbcTemplate.class);
             when(jdbc.queryForObject(anyString(), eq(Boolean.class), any(Object[].class))).thenReturn(true);
             var assets = mock(AssetJpaRepository.class);
+            when(assetStore.inTransaction(any(), any())).thenAnswer(
+                    call -> call.<Function<AssetRows, ?>>getArgument(1).apply(new AssetRows(jdbc)));
             var dockerHandler = new DockerRequestHandler(
                     assets,
-                    mock(DockerComponents.class),
-                    new DockerAssets(
-                            jdbc,
-                            mock(PlatformTransactionManager.class),
-                            blobStoreManager,
-                            new UnreferencedBlobs(assets, blobStoreManager)),
+                    new DockerAssets(jdbc, assetStore, new DockerCoordinateExtractor()),
                     new DockerUploads(new DockerProperties(
                             new DockerProperties.Gc(Duration.ofHours(24)), new DockerProperties.Proxy(List.of()))),
                     mock(DockerProxy.class),
-                    blobStoreManager,
+                    assetStore,
                     tokenProvider,
                     provider,
                     mock(DownloadTracker.class));
@@ -623,8 +622,8 @@ class AnonymousAccessAuthorizationTest {
         }
 
         @Bean
-        BlobStoreManager blobStoreManager() {
-            return mock(BlobStoreManager.class);
+        AssetStore assetStore() {
+            return mock(AssetStore.class);
         }
 
         @Bean

@@ -25,23 +25,10 @@ final class DockerDigest {
     }
 
     static String of(byte[] content) {
-        return format(newMessageDigest().digest(content));
-    }
-
-    /** The digest of everything the given one has been fed with. */
-    static String of(MessageDigest finished) {
-        return format(finished.digest());
-    }
-
-    static MessageDigest newMessageDigest() {
         try {
-            return MessageDigest.getInstance("SHA-256");
+            return PREFIX + HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(content));
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException("SHA-256 not available", e);
         }
-    }
-
-    private static String format(byte[] hash) {
-        return PREFIX + HexFormat.of().formatHex(hash);
     }
 }
