@@ -489,6 +489,25 @@ class RepositoryPermissionsEndToEndTest extends HostedRepositoryTestBase {
     }
 
     @Test
+    @DisplayName("the health check tells everybody whether it is up, and administrators only what it consists of")
+    void healthDetails() {
+        createRole("all-repositories", "nx-repository-view-*-*-*", "nx-repository-admin-*-*-*");
+        createUser("henry", "all-repositories", "nx-viewer");
+
+        JsonNode complete = get("/actuator/health").json();
+        assertThat(complete.path("status").asText()).isEqualTo("UP");
+        assertThat(complete.path("components").path("blobStore").path("details")).isNotEmpty();
+
+        Response probe = send(null, "GET", "/actuator/health", null);
+        assertThat(probe.status()).isEqualTo(200);
+        assertThat(probe.json().path("status").asText()).isEqualTo("UP");
+        assertThat(probe.json().has("components")).isFalse();
+        assertThat(as("henry", "GET", "/actuator/health", null)).isEqualTo(probe);
+        assertThat(as("henry", "GET", "/actuator/health/blobStore", null).status()).isEqualTo(404);
+        assertThat(get("/actuator/health/blobStore").status()).isEqualTo(200);
+    }
+
+    @Test
     @DisplayName("a routing rule is assigned with the permission for the settings of the repository, and with no other")
     void routingRule() {
         assertThat(postJson("/api/v1/routing-rules", Map.of(

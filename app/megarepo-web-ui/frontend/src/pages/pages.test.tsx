@@ -529,6 +529,17 @@ describe('the frame of the application', () => {
     expect(await screen.findByRole('link', { name: 'System problem' })).toHaveAttribute('href', '/admin/status');
   });
 
+  it('shows what the server consists of to administrators, who are the only ones to be told', async () => {
+    const details = { match: '/actuator/health', body: { status: 'UP', components: { db: { status: 'UP' } } } };
+    open('/admin/status', [details]);
+    expect(await screen.findByRole('rowheader', { name: 'Database' })).toBeInTheDocument();
+    cleanup();
+    open('/admin/status', [{ match: '/actuator/health', body: { status: 'UP' } }], viewerToken());
+    expect(await screen.findByRole('heading', { name: 'Server' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Components' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/details are not available/)).not.toBeInTheDocument();
+  });
+
   it('jumps to the search with a slash, but not while somebody is typing', async () => {
     const user = userEvent.setup();
     open('/browse');

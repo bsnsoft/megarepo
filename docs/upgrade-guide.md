@@ -220,6 +220,9 @@ The list of policies shows these repositories now.
 - `DELETE /api/v1/blobstores/{name}` answers `409` while a repository uses the blob store.
 - A task with a schedule that is no Quartz expression, and a cleanup policy with a pattern that is no
   regular expression, are refused with `400`.
+- `GET /actuator/health` returns `components` to administrators only, not to every account. If your
+  monitoring reads them, give its account the role `nx-admin`, or use the
+  [metrics](monitoring.md). The status without a login is unchanged.
 
 ### Files Are Deleted Later
 

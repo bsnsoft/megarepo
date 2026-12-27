@@ -1617,7 +1617,10 @@ Response when healthy:
 { "status": "UP" }
 ```
 
-This endpoint is used by Kubernetes liveness/readiness probes and Docker health checks.
+This endpoint is used by Kubernetes liveness/readiness probes and Docker health checks. It needs no
+login. With the login of an administrator (`nx-admin`), the answer also contains `components`: the
+database, the blob stores with their directories, and the disks. All other accounts get the same as
+without a login.
 
 ### Logging
 

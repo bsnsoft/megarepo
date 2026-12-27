@@ -58,39 +58,41 @@ export default function StatusPage() {
           </Loadable>
         </Card>
 
-        <Card title="Components" padded={false}>
-          <Loadable source={health} what="the health check">
-            {({ report }) =>
-              report?.components ? (
-                <table className="w-full text-sm">
-                  <tbody>
-                    {Object.entries(report.components)
-                      // Liveness, readiness and ping are questions of Kubernetes, not parts of the system.
-                      .filter(([name, component]) => name in COMPONENTS || component.status !== 'UP')
-                      .map(([name, component]) => (
-                        <tr key={name} className="border-b border-gray-100 last:border-b-0">
-                          <th scope="row" className="px-4 py-2 text-left font-medium text-gray-900">
-                            {COMPONENTS[name] ?? name}
-                          </th>
-                          <td className="px-4 py-2 text-gray-700">{detailOf(component)}</td>
-                          <td className="px-4 py-2 text-right">
-                            <StateBadge status={component.status} />
-                          </td>
-                        </tr>
-                      ))}
-                  </tbody>
-                </table>
-              ) : (
-                <div className="p-4">
-                  <Notice>
-                    The details are not available here, probably because a proxy in front of MegaRepo does not pass on
-                    /actuator/health.
-                  </Notice>
-                </div>
-              )
-            }
-          </Loadable>
-        </Card>
+        {isAdmin && (
+          <Card title="Components" padded={false}>
+            <Loadable source={health} what="the health check">
+              {({ report }) =>
+                report?.components ? (
+                  <table className="w-full text-sm">
+                    <tbody>
+                      {Object.entries(report.components)
+                        // Liveness, readiness and ping are questions of Kubernetes, not parts of the system.
+                        .filter(([name, component]) => name in COMPONENTS || component.status !== 'UP')
+                        .map(([name, component]) => (
+                          <tr key={name} className="border-b border-gray-100 last:border-b-0">
+                            <th scope="row" className="px-4 py-2 text-left font-medium text-gray-900">
+                              {COMPONENTS[name] ?? name}
+                            </th>
+                            <td className="px-4 py-2 text-gray-700">{detailOf(component)}</td>
+                            <td className="px-4 py-2 text-right">
+                              <StateBadge status={component.status} />
+                            </td>
+                          </tr>
+                        ))}
+                    </tbody>
+                  </table>
+                ) : (
+                  <div className="p-4">
+                    <Notice>
+                      The details are not available here, probably because a proxy in front of MegaRepo does not pass on
+                      /actuator/health.
+                    </Notice>
+                  </div>
+                )
+              }
+            </Loadable>
+          </Card>
+        )}
 
         {isAdmin && (
           <Card
