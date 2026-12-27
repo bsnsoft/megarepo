@@ -9,8 +9,8 @@
 #   - curl installed
 #
 # Usage:
-#   ./load-test.sh
-#   MEGAREPO_URL=http://megarepo:8080 CONCURRENCY=20 REQUESTS=200 ./load-test.sh
+#   MEGAREPO_PASS='<password>' ./load-test.sh
+#   MEGAREPO_PASS='<password>' MEGAREPO_URL=http://megarepo:8080 CONCURRENCY=20 REQUESTS=200 ./load-test.sh
 
 set -euo pipefail
 
@@ -18,7 +18,7 @@ MEGAREPO_URL="${MEGAREPO_URL:-http://localhost:8080}"
 CONCURRENCY="${CONCURRENCY:-10}"
 REQUESTS="${REQUESTS:-100}"
 USERNAME="${MEGAREPO_USER:-admin}"
-PASSWORD="${MEGAREPO_PASS:-admin123}"
+PASSWORD="${MEGAREPO_PASS:?Set MEGAREPO_PASS to the password of the MegaRepo user (new installation: <data-directory>/admin.password)}"
 
 PROXY_REPO="${PROXY_REPO:-maven-central-proxy}"
 HOSTED_REPO="${HOSTED_REPO:-raw-hosted}"

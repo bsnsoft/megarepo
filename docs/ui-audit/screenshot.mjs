@@ -2,6 +2,9 @@ import { chromium } from 'playwright';
 
 const BASE = 'http://localhost:8080';
 const OUT = 'docs/ui-audit/screenshots';
+// The password must not be an initial one, or every page is the "new password" form.
+const PASSWORD = process.env.MEGAREPO_PASS;
+if (!PASSWORD) throw new Error('Set MEGAREPO_PASS to the password of admin');
 
 const pages = [
   { name: '01-login', path: '/login', noAuth: true },
@@ -33,7 +36,7 @@ const page = await context.newPage();
 // Login first
 await page.goto(`${BASE}/login`);
 await page.fill('input[id="username"]', 'admin');
-await page.fill('input[id="password"]', 'admin123');
+await page.fill('input[id="password"]', PASSWORD);
 await page.screenshot({ path: `${OUT}/01-login.png`, fullPage: true });
 await page.click('button[type="submit"]');
 await page.waitForURL('**/');
