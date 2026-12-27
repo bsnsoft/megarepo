@@ -133,6 +133,7 @@ class UserServiceTest {
         assertNotEquals(before.get("jdoe"), after.get("jdoe"));
         assertEquals(before.get("other"), after.get("other"));
         assertEquals(before.get(" jdoe"), after.get(" jdoe"), "a local account");
+        assertEquals(Map.of("jdoe", List.of("JDoe"), "JDoe", List.of("jdoe")), service.accountsOfTheSameName());
     }
 
     private Map<String, String> stamps() {

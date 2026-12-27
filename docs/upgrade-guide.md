@@ -865,6 +865,15 @@ directory finds, see [Accounts From LDAP](admin-guide.md#accounts-from-ldap).
 - **If one of several accounts of a person is locked, none can be used any more.** That is the only case
   in which somebody loses access by the upgrade.
 
+Look for these lines after the first start. They name the accounts and say which are locked:
+
+```
+The names of the LDAP accounts 'JDoe' (ACTIVE), 'jdoe' (DISABLED) differ only in what most directories ignore, ...
+```
+
+Somebody whose account was locked may have used another one since. If a line names a locked account, the
+audit log says what was done under the other names.
+
 ### Passwords Are Not Checked With Every Request
 
 *Since 0.12.0.* Build tools send their password with every request, and MegaRepo checked it every

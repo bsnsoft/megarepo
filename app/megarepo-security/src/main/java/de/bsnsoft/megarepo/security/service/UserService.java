@@ -20,6 +20,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -300,6 +301,21 @@ public class UserService {
     public Map<String, List<String>> rolesFromDirectory() {
         return userJpaRepository.findDirectoryRoles().stream().collect(Collectors.groupingBy(
                 DirectoryRole::getUserId, Collectors.mapping(DirectoryRole::getRoleId, Collectors.toList())));
+    }
+
+    /**
+     * For each account from a directory the others that probably belong to the same person: their
+     * names are the same for most directories. Whether they are for this one is only asked at a login.
+     */
+    public Map<String, List<String>> accountsOfTheSameName() {
+        Map<String, List<String>> alike = userJpaRepository.findAllNames().stream()
+                .filter(account -> Account.isFromDirectory(account.getSource()))
+                .map(AccountName::getUserId)
+                .collect(Collectors.groupingBy(AccountNames::comparable));
+        Map<String, List<String>> others = new HashMap<>();
+        alike.values().stream().filter(names -> names.size() > 1).forEach(names -> names.forEach(name ->
+                others.put(name, names.stream().filter(other -> !other.equals(name)).toList())));
+        return others;
     }
 
     public List<UserEntity> findAll() {

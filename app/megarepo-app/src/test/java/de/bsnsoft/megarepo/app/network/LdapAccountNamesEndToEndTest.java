@@ -10,8 +10,10 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.context.ApplicationContext;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
@@ -20,6 +22,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.Base64;
 import java.util.Collection;
 import java.util.List;
@@ -32,6 +35,7 @@ import java.util.stream.Collectors;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
@@ -49,6 +53,9 @@ class LdapAccountNamesEndToEndTest extends HostedRepositoryTestBase {
 
     @Autowired
     private JdbcTemplate jdbc;
+
+    @Autowired
+    private ApplicationContext application;
 
     @BeforeEach
     void answers() throws Exception {
@@ -142,6 +149,8 @@ class LdapAccountNamesEndToEndTest extends HostedRepositoryTestBase {
         String token = session("Tina");
         assertThat(as("Bearer " + token)).isEqualTo(200);
         assertThat(build("Tina", PASSWORD)).isEqualTo(200);
+        assertThat(user("Tina").path("sameNameAs")).extracting(JsonNode::asText).containsExactly("tina");
+        assertThat(user("admin").path("sameNameAs")).isEmpty();
 
         setStatus("tina", "LOCKED");
 
@@ -151,6 +160,9 @@ class LdapAccountNamesEndToEndTest extends HostedRepositoryTestBase {
         assertThat(output).contains("'Tina' cannot be used: it is the same person in the directory as the account "
                 + "'tina', which is LOCKED");
         assertThat(user("Tina").path("status").asText()).as("nobody has touched it").isEqualTo("ACTIVE");
+        application.publishEvent(new ApplicationReadyEvent(
+                mock(org.springframework.boot.SpringApplication.class), null, null, Duration.ZERO));
+        assertThat(output).contains("'Tina' (ACTIVE)", "'tina' (LOCKED)", "differ only in what most directories ignore");
 
         setStatus("tina", "ACTIVE");
         assertThat(as("Bearer " + token)).as("a session that has ended does not come back").isEqualTo(401);

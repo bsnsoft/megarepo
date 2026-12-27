@@ -844,6 +844,10 @@ stay as they are, each with its roles, and whoever types one of the names uses t
 are one person: **if one of them is locked, none can be used**, and the sessions and tokens of the others
 end as well.
 
+The log names such accounts at every start, and `GET /api/v1/security/users` lists for each account
+the others in `sameNameAs`. Both go by the names alone. Accounts for different names of one entry are
+named in the log when one of them logs in.
+
 To clean up, give one account the roles it needs and **lock** or delete the others. Mind the
 difference: a locked one keeps the person out altogether, so delete those that are only superfluous,
 and delete the locked one last if you want to let somebody in again.
