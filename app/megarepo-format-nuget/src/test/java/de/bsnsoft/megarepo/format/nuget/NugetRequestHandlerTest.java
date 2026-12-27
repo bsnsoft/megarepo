@@ -118,7 +118,6 @@ class NugetRequestHandlerTest {
         when(assetRepository.findByRepositoryIdAndPath(
                         eq(REPO_ID), eq("v3-flatcontainer/my.pkg/1.0.0/my.pkg.1.0.0.nupkg")))
                 .thenReturn(Optional.of(asset));
-        when(assetRepository.save(asset)).thenReturn(asset);
         when(blobStoreManager.get("default")).thenReturn(blobStore);
         when(blobStore.get(new BlobRef("default", "blob1"))).thenReturn(Optional.of(new Blob(
                 new BlobRef("default", "blob1"),
@@ -211,7 +210,6 @@ class NugetRequestHandlerTest {
         when(assetRepository.findByRepositoryIdAndPath(
                         eq(proxy.id()), eq("v3-flatcontainer/pkg/1.0.0/pkg.1.0.0.nupkg")))
                 .thenReturn(Optional.of(asset));
-        when(assetRepository.save(asset)).thenReturn(asset);
         when(blobStoreManager.get("default")).thenReturn(blobStore);
         when(blobStore.get(new BlobRef("default", "blob2"))).thenReturn(Optional.of(new Blob(
                 new BlobRef("default", "blob2"),

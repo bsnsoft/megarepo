@@ -15,6 +15,8 @@ import de.bsnsoft.megarepo.database.entity.AssetEntity;
 import de.bsnsoft.megarepo.database.entity.ComponentEntity;
 import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
+import de.bsnsoft.megarepo.repository.DownloadTracker;
+import de.bsnsoft.megarepo.repository.RepositoryMetrics;
 import de.bsnsoft.megarepo.repository.proxy.ProxyCacheChecker;
 import de.bsnsoft.megarepo.repository.proxy.ProxyFetchService;
 import de.bsnsoft.megarepo.storage.BlobStoreManager;
@@ -50,6 +52,9 @@ public class RawRequestHandler implements FormatRequestHandler {
 
     @Autowired(required = false)
     private ProxyCacheChecker proxyCacheChecker;
+
+    @Autowired(required = false)
+    private DownloadTracker downloadTracker;
 
     public RawRequestHandler(
             AssetJpaRepository assetRepository,
@@ -187,6 +192,7 @@ public class RawRequestHandler implements FormatRequestHandler {
             boolean expired = proxyCacheChecker != null && proxyCacheChecker.isExpired(asset, repo);
             if (!expired) {
                 log.debug("Proxy cache hit for repo={} path={}", repo.name(), path);
+                RepositoryMetrics.countCacheHit();
                 return serveCachedAsset(repo, asset);
             }
             log.debug("Proxy cache expired for repo={} path={}", repo.name(), path);
@@ -246,8 +252,9 @@ public class RawRequestHandler implements FormatRequestHandler {
         }
 
         Blob blob = blobOpt.get();
-        asset.setLastDownloaded(Instant.now());
-        assetRepository.save(asset);
+        if (downloadTracker != null) {
+            downloadTracker.recordDownload(asset);
+        }
 
         String contentType = asset.getContentType() != null ? asset.getContentType() : DEFAULT_CONTENT_TYPE;
         long size = asset.getSize() != null ? asset.getSize() : blob.properties().size();

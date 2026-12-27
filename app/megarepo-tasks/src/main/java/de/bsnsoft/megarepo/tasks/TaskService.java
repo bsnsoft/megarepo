@@ -28,16 +28,16 @@ public class TaskService {
         return taskRepository.findById(id);
     }
 
+    /** Starts the task in the background; its state tells when it is done. */
     public void triggerTask(UUID id) {
-        var task = taskRepository.findById(id)
-                .orElseThrow(() -> new NotFoundException("Scheduled task not found: " + id));
-        taskRunner.runTask(task.getId());
+        taskRunner.runNow(id);
     }
 
+    /** Asks a running task to stop. It stays locked until it has really ended. */
     public void stopTask(UUID id) {
-        var task = taskRepository.findById(id)
-                .orElseThrow(() -> new NotFoundException("Scheduled task not found: " + id));
-        task.setCurrentState("WAITING");
-        taskRepository.save(task);
+        if (!taskRepository.existsById(id)) {
+            throw new NotFoundException("Scheduled task not found: " + id);
+        }
+        taskRunner.requestStop(id);
     }
 }

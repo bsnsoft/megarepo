@@ -4,6 +4,7 @@ import de.bsnsoft.megarepo.database.entity.AssetEntity;
 import de.bsnsoft.megarepo.database.entity.CleanupPolicyEntity;
 import de.bsnsoft.megarepo.database.entity.ComponentEntity;
 import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
+import de.bsnsoft.megarepo.repository.DownloadTracker;
 import org.springframework.stereotype.Component;
 
 import java.time.Instant;
@@ -14,6 +15,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Pattern;
@@ -50,7 +52,12 @@ public class CleanupPolicyEvaluator {
             int days = toInt(criteria.get("lastDownloaded"));
             var threshold = now.minus(days, ChronoUnit.DAYS);
             if (asset.getLastDownloaded() != null) {
-                allMatch = asset.getLastDownloaded().isBefore(threshold);
+                // The date is only written once per DownloadTracker.RESOLUTION, so the last
+                // download may have been that much later. In doubt the file stays for now.
+                var latestPossible = days == 0
+                        ? asset.getLastDownloaded()
+                        : asset.getLastDownloaded().plus(DownloadTracker.RESOLUTION);
+                allMatch = latestPossible.isBefore(threshold);
             } else {
                 // Never downloaded: check if created long enough ago
                 allMatch = asset.getCreatedAt() != null && asset.getCreatedAt().isBefore(threshold);
@@ -81,32 +88,36 @@ public class CleanupPolicyEvaluator {
             List<AssetEntity> assets,
             UUID repositoryId,
             ComponentJpaRepository componentRepository) {
+        return evaluateForDeletion(policy, assets, findSurplusVersions(policy, repositoryId, componentRepository));
+    }
 
-        Map<String, Object> criteria = policy.getCriteria();
-        if (criteria == null || criteria.isEmpty()) {
-            return List.of();
-        }
-
-        // First pass: filter by per-asset criteria (everything except retainNVersions)
-        List<AssetEntity> candidates = new ArrayList<>();
-        for (var asset : assets) {
-            if (shouldDelete(policy, asset)) {
-                candidates.add(asset);
-            }
-        }
-
-        // If retainNVersions is not specified, we're done
-        if (!criteria.containsKey("retainNVersions")) {
-            return candidates;
-        }
-
-        int retainN = toInt(criteria.get("retainNVersions"));
-        Set<UUID> versionDeletionSet = computeVersionDeletionSet(repositoryId, retainN, componentRepository);
-
-        // Intersect: keep only candidates whose component version is marked for deletion
-        return candidates.stream()
-                .filter(asset -> asset.getComponentId() != null && versionDeletionSet.contains(asset.getComponentId()))
+    /**
+     * The same for one of several batches of a repository.
+     *
+     * @param surplusVersions what {@link #findSurplusVersions} has found, once for all batches
+     */
+    List<AssetEntity> evaluateForDeletion(
+            CleanupPolicyEntity policy, List<AssetEntity> assets, Optional<Set<UUID>> surplusVersions) {
+        // A policy without criteria deletes nothing; shouldDelete takes care of that.
+        return assets.stream()
+                .filter(asset -> shouldDelete(policy, asset))
+                .filter(asset -> surplusVersions.isEmpty()
+                        || (asset.getComponentId() != null && surplusVersions.get().contains(asset.getComponentId())))
                 .toList();
+    }
+
+    /**
+     * The components beyond the number of versions the policy keeps, or empty if the policy
+     * does not limit the number of versions.
+     */
+    Optional<Set<UUID>> findSurplusVersions(
+            CleanupPolicyEntity policy, UUID repositoryId, ComponentJpaRepository componentRepository) {
+        Map<String, Object> criteria = policy.getCriteria();
+        if (criteria == null || !criteria.containsKey("retainNVersions")) {
+            return Optional.empty();
+        }
+        return Optional.of(computeVersionDeletionSet(
+                repositoryId, toInt(criteria.get("retainNVersions")), componentRepository));
     }
 
     /**

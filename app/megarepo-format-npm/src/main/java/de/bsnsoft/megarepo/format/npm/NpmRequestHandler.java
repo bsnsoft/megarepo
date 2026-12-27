@@ -14,6 +14,8 @@ import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.format.npm.proxy.NpmProxyUrlRewriter;
 import de.bsnsoft.megarepo.format.npm.publish.NpmPublishHandler;
 import de.bsnsoft.megarepo.format.npm.registry.NpmPackageMetadataBuilder;
+import de.bsnsoft.megarepo.repository.DownloadTracker;
+import de.bsnsoft.megarepo.repository.RepositoryMetrics;
 import de.bsnsoft.megarepo.repository.proxy.ProxyCacheChecker;
 import de.bsnsoft.megarepo.repository.proxy.ProxyFetchService;
 import de.bsnsoft.megarepo.storage.BlobStoreManager;
@@ -25,7 +27,6 @@ import org.springframework.stereotype.Component;
 
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
-import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -62,6 +63,9 @@ public class NpmRequestHandler implements FormatRequestHandler {
 
     @Autowired(required = false)
     private ProxyCacheChecker proxyCacheChecker;
+
+    @Autowired(required = false)
+    private DownloadTracker downloadTracker;
 
     public NpmRequestHandler(
             AssetJpaRepository assetRepository,
@@ -135,6 +139,7 @@ public class NpmRequestHandler implements FormatRequestHandler {
                 boolean expired = proxyCacheChecker != null && proxyCacheChecker.isExpired(asset, repo);
                 if (!expired) {
                     log.debug("npm proxy cache hit for repo={} path={}", repo.name(), path);
+                    RepositoryMetrics.countCacheHit();
                     return serveCachedAsset(repo, asset);
                 }
             }
@@ -180,6 +185,7 @@ public class NpmRequestHandler implements FormatRequestHandler {
             boolean expired = proxyCacheChecker != null && proxyCacheChecker.isMetadataExpired(asset, repo);
             if (!expired) {
                 log.debug("npm proxy metadata cache hit for repo={} path={}", repo.name(), path);
+                RepositoryMetrics.countCacheHit();
                 return serveRewrittenMetadata(repo, asset, request);
             }
         }
@@ -417,8 +423,9 @@ public class NpmRequestHandler implements FormatRequestHandler {
         }
 
         Blob blob = blobOpt.get();
-        asset.setLastDownloaded(Instant.now());
-        assetRepository.save(asset);
+        if (downloadTracker != null) {
+            downloadTracker.recordDownload(asset);
+        }
 
         String contentType = asset.getContentType() != null ? asset.getContentType() : DEFAULT_CONTENT_TYPE;
         long size = asset.getSize() != null ? asset.getSize() : blob.properties().size();

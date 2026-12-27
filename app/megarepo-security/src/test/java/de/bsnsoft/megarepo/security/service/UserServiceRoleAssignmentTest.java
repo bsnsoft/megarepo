@@ -67,7 +67,7 @@ class UserServiceRoleAssignmentTest {
         authenticateAs("reader", "ROLE_nx-viewer");
 
         assertThatThrownBy(() -> userService.createUser(
-                        "backdoor", "Back", "Door", "b@d.example", "hunter2hunter2", Set.of("nx-admin")))
+                        "backdoor", "Back", "Door", "b@d.example", "hunter2hunter2", "ACTIVE", Set.of("nx-admin")))
                 .isInstanceOf(AccessDeniedException.class);
 
         verify(userJpaRepository, never()).save(any());
@@ -116,7 +116,7 @@ class UserServiceRoleAssignmentTest {
         SecurityContextHolder.clearContext();
 
         assertThatThrownBy(() -> userService.createUser(
-                        "backdoor", "Back", "Door", "b@d.example", "hunter2hunter2", Set.of("nx-admin")))
+                        "backdoor", "Back", "Door", "b@d.example", "hunter2hunter2", "ACTIVE", Set.of("nx-admin")))
                 .isInstanceOf(AccessDeniedException.class);
 
         verify(userJpaRepository, never()).save(any());
@@ -130,7 +130,7 @@ class UserServiceRoleAssignmentTest {
         when(userJpaRepository.save(any(UserEntity.class))).thenAnswer(i -> i.getArgument(0));
 
         UserEntity created = userService.createUser(
-                "newuser", "New", "User", "n@d.example", "hunter2hunter2", Set.of("nx-admin"));
+                "newuser", "New", "User", "n@d.example", "hunter2hunter2", "ACTIVE", Set.of("nx-admin"));
 
         assertThat(created.getRoles()).containsExactly("nx-admin");
     }

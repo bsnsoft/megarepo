@@ -1,49 +1,58 @@
 package de.bsnsoft.megarepo.repository;
 
 import de.bsnsoft.megarepo.database.entity.AuditLogEntity;
+import de.bsnsoft.megarepo.database.repository.AuditLogBatchWriter;
 import de.bsnsoft.megarepo.database.repository.AuditLogJpaRepository;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+import jakarta.annotation.PreDestroy;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
-import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 
+/**
+ * Writes and reads the audit log.
+ *
+ * <p>Entries are written in the background, so that a download does not wait for its audit
+ * entry. They show up a moment after the request, with the time of the request. If more
+ * come in than the database takes, requests write their entries themselves; see
+ * {@link WriteBehindQueue}.
+ */
 @Service
+@EnableConfigurationProperties(AuditProperties.class)
 public class AuditService {
 
-    private static final Logger log = LoggerFactory.getLogger(AuditService.class);
-
     private final AuditLogJpaRepository auditLogJpaRepository;
+    private final WriteBehindQueue<AuditLogEntity> queue;
 
-    public AuditService(AuditLogJpaRepository auditLogJpaRepository) {
+    public AuditService(
+            AuditLogJpaRepository auditLogJpaRepository,
+            AuditLogBatchWriter batchWriter,
+            AuditProperties properties) {
         this.auditLogJpaRepository = auditLogJpaRepository;
+        this.queue = new WriteBehindQueue<>("audit-log", properties.queueCapacity(), batchWriter::insert);
     }
 
-    @Async
-    @Transactional
+    /** By now the web server has answered its last request, so nothing is added any more. */
+    @PreDestroy
+    void close() {
+        queue.close();
+    }
+
     public void logDownload(
             String user, String repo, String path, String format, long size, String ip, long durationMs) {
-        saveEntry("DOWNLOAD", user, repo, path, null, format, size, ip, durationMs);
+        add("DOWNLOAD", user, repo, path, null, format, size, ip, durationMs);
     }
 
-    @Async
-    @Transactional
     public void logUpload(String user, String repo, String path, String format, long size, String ip) {
-        saveEntry("UPLOAD", user, repo, path, null, format, size, ip, null);
+        add("UPLOAD", user, repo, path, null, format, size, ip, null);
     }
 
-    @Async
-    @Transactional
     public void logDelete(String user, String repo, String path, String format, String ip) {
-        saveEntry("DELETE", user, repo, path, null, format, null, ip, null);
+        add("DELETE", user, repo, path, null, format, null, ip, null);
     }
 
-    @Async
-    @Transactional
     public void logProxyFetch(
             String user,
             String repo,
@@ -53,13 +62,11 @@ public class AuditService {
             long size,
             String ip,
             long durationMs) {
-        saveEntry("PROXY_FETCH", user, repo, path, sourceUrl, format, size, ip, durationMs);
+        add("PROXY_FETCH", user, repo, path, sourceUrl, format, size, ip, durationMs);
     }
 
-    @Async
-    @Transactional
     public void logCacheHit(String user, String repo, String path, String format, String ip) {
-        saveEntry("CACHE_HIT", user, repo, path, null, format, null, ip, null);
+        add("CACHE_HIT", user, repo, path, null, format, null, ip, null);
     }
 
     public Page<AuditLogEntity> findByRepository(String repository, Pageable pageable) {
@@ -91,7 +98,7 @@ public class AuditService {
         return auditLogJpaRepository.findAll(pageable);
     }
 
-    private void saveEntry(
+    private void add(
             String action,
             String user,
             String repo,
@@ -101,21 +108,25 @@ public class AuditService {
             Long size,
             String ip,
             Long durationMs) {
-        try {
-            var entry = new AuditLogEntity();
-            entry.setTimestamp(Instant.now());
-            entry.setUserId(user);
-            entry.setAction(action);
-            entry.setRepository(repo);
-            entry.setPath(path);
-            entry.setSourceUrl(sourceUrl);
-            entry.setFormat(format);
-            entry.setSize(size);
-            entry.setIpAddress(ip);
-            entry.setDurationMs(durationMs);
-            auditLogJpaRepository.save(entry);
-        } catch (Exception e) {
-            log.error("Failed to save audit log entry: action={} repo={} path={}", action, repo, path, e);
-        }
+        var entry = new AuditLogEntity();
+        entry.setTimestamp(Instant.now());
+        entry.setUserId(limit(user, 200));
+        entry.setAction(action);
+        entry.setRepository(repo);
+        entry.setPath(limit(path, 2048));
+        entry.setSourceUrl(limit(sourceUrl, 2048));
+        entry.setFormat(format);
+        entry.setSize(size);
+        entry.setIpAddress(limit(ip, 45));
+        entry.setDurationMs(durationMs);
+        queue.add(entry);
+    }
+
+    /**
+     * Cuts what the client controls to the width of its column. The address, for one, comes
+     * from a header: refusing an entry because of it would let anybody stay out of the log.
+     */
+    private static String limit(String value, int length) {
+        return value == null || value.length() <= length ? value : value.substring(0, length);
     }
 }
