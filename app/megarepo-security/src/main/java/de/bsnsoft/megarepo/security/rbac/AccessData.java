@@ -14,6 +14,8 @@ import de.bsnsoft.megarepo.database.repository.RepositoryPermissionSettingsJpaRe
 import de.bsnsoft.megarepo.database.repository.RoleJpaRepository;
 import de.bsnsoft.megarepo.database.repository.RoleJpaRepository.RoleItem;
 import de.bsnsoft.megarepo.database.repository.UserJpaRepository;
+import de.bsnsoft.megarepo.database.repository.UserJpaRepository.AccountName;
+import de.bsnsoft.megarepo.security.auth.AccountNames;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.event.TransactionalEventListener;
@@ -29,6 +31,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
+import java.util.stream.Collectors;
 
 /**
  * What every request needs from the database to be authorized, kept in memory.
@@ -67,12 +70,21 @@ public class AccessData {
             Cache<String, Boolean> enforced,
             Cache<String, Map<String, Set<Grant>>> grants,
             Cache<String, Optional<Account>> accounts,
+            Cache<String, Names> names,
             Cache<String, String> formats) {
 
         private Known(Ticker ticker) {
-            this(cache(ticker), cache(ticker), cache(ticker), cache(ticker));
+            this(cache(ticker), cache(ticker), cache(ticker), cache(ticker), cache(ticker));
         }
     }
+
+    /**
+     * The names of all accounts.
+     *
+     * @param alike  the accounts whose names a directory may take for the same, by {@link AccountNames#comparable}
+     * @param locked the accounts from a directory that are locked or disabled
+     */
+    private record Names(Map<String, List<AccountName>> alike, Set<String> locked) {}
 
     private final Ticker ticker;
     private volatile Known known;
@@ -132,6 +144,61 @@ public class AccessData {
     public Optional<Account> currentAccount(String userId) {
         known.accounts().invalidate(userId);
         return account(userId);
+    }
+
+    public boolean isAccount(String userId) {
+        return accountsLike(List.of(userId)).stream().anyMatch(account -> account.getUserId().equals(userId));
+    }
+
+    /**
+     * The accounts, local ones as well, that a directory may mean by one of these names. Only the
+     * directory can say which of them it does.
+     */
+    public List<AccountName> accountsLike(Collection<String> names) {
+        Map<String, List<AccountName>> alike = names().alike();
+        return names.stream()
+                .map(AccountNames::comparable)
+                .distinct()
+                .flatMap(name -> alike.getOrDefault(name, List.of()).stream())
+                .toList();
+    }
+
+    /** The same, read from the database now. For who is about to create one. */
+    public List<AccountName> currentAccountsLike(Collection<String> names) {
+        known.names().invalidateAll();
+        return accountsLike(names);
+    }
+
+    /**
+     * Whether an account from a directory must not be used because the person has another one, which
+     * is locked.
+     *
+     * @param accounts all accounts of the person, as the directory has said; {@code null} if it has
+     *     not been asked. Then a locked account counts if it may be one of them
+     */
+    public boolean isLockedUnderAnotherName(Account account, Collection<String> accounts) {
+        if (!account.fromDirectory()) {
+            return false;
+        }
+        Set<String> locked = names().locked();
+        return !locked.isEmpty() && (accounts != null
+                ? accounts.stream()
+                : accountsLike(List.of(account.userId())).stream().map(AccountName::getUserId))
+                .anyMatch(locked::contains);
+    }
+
+    private Names names() {
+        return get(known.names(), "", () -> {
+            List<AccountName> all = userRepository.findAllNames();
+            return new Names(
+                    all.stream().collect(Collectors.groupingBy(
+                            account -> AccountNames.comparable(account.getUserId()))),
+                    all.stream()
+                            .filter(account -> Account.isFromDirectory(account.getSource()))
+                            .filter(account -> !USABLE.contains(account.getStatus()))
+                            .map(AccountName::getUserId)
+                            .collect(Collectors.toUnmodifiableSet()));
+        });
     }
 
     /** Empty if there is no such repository. That is not remembered, it may be created next. */

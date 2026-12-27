@@ -57,7 +57,7 @@ public class VerifiedPasswords {
     private static final int MAX_ACCOUNTS = 10_000;
 
     /** @param directory {@code null} for an account of MegaRepo */
-    private record Verified(byte[] proof, long since, DirectoryCheck directory) {}
+    private record Verified(String userId, byte[] proof, long since, DirectoryCheck directory) {}
 
     /** @param directory what the directory said when it was asked, {@code null} if there is none */
     public record Login(Account account, DirectoryCheck directory) {}
@@ -66,7 +66,8 @@ public class VerifiedPasswords {
     private final Duration directoryInterval;
     private final LongSupplier clock;
     private final SecretKeySpec key;
-    private final Cache<String, Verified> byAccount;
+    /** By the name that was typed. A directory finds an account under other spellings of its name, too. */
+    private final Cache<String, Verified> byName;
     /** By name and password, as an HMAC like the rest. */
     private final Map<ByteBuffer, CompletableFuture<Void>> runningChecks = new ConcurrentHashMap<>();
 
@@ -86,7 +87,7 @@ public class VerifiedPasswords {
         new SecureRandom().nextBytes(random);
         this.key = new SecretKeySpec(random, "HmacSHA256");
         // This only cleans up. How long an entry counts is decided when it is used.
-        this.byAccount = CacheBuilder.newBuilder()
+        this.byName = CacheBuilder.newBuilder()
                 .maximumSize(MAX_ACCOUNTS)
                 .expireAfterWrite(LOCAL.compareTo(directoryInterval) > 0 ? LOCAL : directoryInterval)
                 .build();
@@ -98,27 +99,26 @@ public class VerifiedPasswords {
      * <p>A build starts with many requests at once. If they bring the same password, one of them
      * has it checked and the others wait for that.
      *
-     * @param userId the name as it was typed. An account has exactly this name: in another spelling
-     *     it is another account, also if a directory finds the same entry for both
+     * @param name as it was typed
      * @param check says for which account the password is right, or throws
      */
-    public Login findOrCheck(String userId, String password, Supplier<Login> check) {
-        Optional<Login> known = find(userId, password);
+    public Login findOrCheck(String name, String password, Supplier<Login> check) {
+        Optional<Login> known = find(name, password);
         if (known.isPresent()) {
             return known.get();
         }
-        ByteBuffer attempt = ByteBuffer.wrap(hmac(userId, password));
+        ByteBuffer attempt = ByteBuffer.wrap(hmac(name, password));
         var mine = new CompletableFuture<Void>();
         CompletableFuture<Void> running = runningChecks.putIfAbsent(attempt, mine);
         if (running != null) {
             await(running);
             // Not simply its result: the password may have been changed since that check began. And
             // if it is not to be remembered, everybody has to ask.
-            return find(userId, password).orElseGet(() -> checkNow(password, check));
+            return find(name, password).orElseGet(() -> checkNow(name, password, check));
         }
         try {
             // Another check may have ended between the first look and now.
-            Login login = find(userId, password).orElseGet(() -> checkNow(password, check));
+            Login login = find(name, password).orElseGet(() -> checkNow(name, password, check));
             mine.complete(null);
             return login;
         } catch (RuntimeException e) {
@@ -145,29 +145,36 @@ public class VerifiedPasswords {
         }
     }
 
-    private Login checkNow(String password, Supplier<Login> check) {
+    private Login checkNow(String name, String password, Supplier<Login> check) {
         Login login = check.get();
-        remember(login, password);
+        remember(name, login, password);
         return login;
     }
 
-    private Optional<Login> find(String userId, String password) {
-        Verified verified = byAccount.getIfPresent(userId);
+    private Optional<Login> find(String name, String password) {
+        Verified verified = byName.getIfPresent(name);
         if (verified == null || clock.getAsLong() - verified.since() >= lifetime(verified.directory()).toNanos()) {
             return Optional.empty();
         }
-        return accessData.account(userId)
+        // An account of exactly this name goes before one that the directory has found by it.
+        if (!name.equals(verified.userId()) && accessData.isAccount(name)) {
+            return Optional.empty();
+        }
+        return accessData.account(verified.userId())
                 .filter(account -> MessageDigest.isEqual(verified.proof(), proof(account, password)))
+                .filter(account -> verified.directory() == null
+                        || !accessData.isLockedUnderAnotherName(account, verified.directory().accounts()))
                 .map(account -> new Login(account, verified.directory()));
     }
 
     /** With the account as it was when it was checked. If it has changed since, this has no effect. */
-    private void remember(Login login, String password) {
+    private void remember(String name, Login login, String password) {
         if (!lifetime(login.directory()).isPositive()) {
             return;
         }
         String userId = login.account().userId();
-        byAccount.put(userId, new Verified(proof(login.account(), password), clock.getAsLong(), login.directory()));
+        byName.put(name,
+                new Verified(userId, proof(login.account(), password), clock.getAsLong(), login.directory()));
         // A change made on another instance may not have been noticed yet. Until it is, no
         // comparison would succeed, and every request would have the password checked again.
         accessData.currentAccount(userId);

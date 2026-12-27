@@ -1,5 +1,6 @@
 package de.bsnsoft.megarepo.security.ldap;
 
+import de.bsnsoft.megarepo.database.repository.UserJpaRepository.AccountName;
 import de.bsnsoft.megarepo.security.auth.DirectoryCheck;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -26,23 +27,32 @@ public class DirectorySessions {
         /** There is no such account any more. It has lost the roles of its groups. */
         record Gone() implements Answer {}
 
+        /** The account must not be used, because another one of the same person is locked. */
+        record Locked() implements Answer {}
+
         /** Nobody knows, for example because the directory cannot be reached. */
         record Unknown() implements Answer {}
     }
 
     private final LdapAuthenticationService directory;
+    private final DirectoryAccounts accounts;
     private final DirectoryRoles roles;
 
-    public DirectorySessions(LdapAuthenticationService directory, DirectoryRoles roles) {
+    DirectorySessions(LdapAuthenticationService directory, DirectoryAccounts accounts, DirectoryRoles roles) {
         this.directory = directory;
+        this.accounts = accounts;
         this.roles = roles;
     }
 
     /** @param server the one that has confirmed the password, {@code null} if that is not known */
     public Answer ask(String userId, UUID server) {
         LdapAuthenticationService.Standing standing;
+        DirectoryAccounts.Found found = null;
         try {
             standing = directory.lookUp(userId, server);
+            if (standing.entry() != null) {
+                found = accounts.find(standing.entry(), userId);
+            }
         } catch (Exception e) {
             log.warn("Could not ask the directory about '{}', who goes on with a session: {}", userId, e.getMessage());
             return new Answer.Unknown();
@@ -50,10 +60,15 @@ public class DirectorySessions {
         if (standing.groups() != null) {
             roles.update(userId, standing.groups());
         }
-        if (!standing.exists()) {
+        if (found == null) {
             log.info("'{}' is no longer in the directory, so their session is not renewed", userId);
             return new Answer.Gone();
         }
-        return new Answer.Confirmed(new DirectoryCheck(standing.server(), Instant.now()));
+        if (!found.locked().isEmpty()) {
+            AccountName locked = found.locked().getFirst();
+            accounts.reportLocked(userId, locked.getUserId(), locked.getStatus());
+            return new Answer.Locked();
+        }
+        return new Answer.Confirmed(new DirectoryCheck(standing.server(), Instant.now(), found.names()));
     }
 }

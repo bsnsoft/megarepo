@@ -9,6 +9,7 @@ import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -25,6 +26,23 @@ public interface UserJpaRepository extends JpaRepository<UserEntity, String> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT u FROM UserEntity u WHERE u.userId = :userId")
     Optional<UserEntity> findForUpdate(@Param("userId") String userId);
+
+    /** The same for several accounts, always in the same order. */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT u FROM UserEntity u WHERE u.userId IN :userIds ORDER BY u.userId")
+    List<UserEntity> findAllForUpdate(@Param("userIds") Collection<String> userIds);
+
+    /** An account without its roles and its password. */
+    interface AccountName {
+        String getUserId();
+
+        String getSource();
+
+        String getStatus();
+    }
+
+    @Query("SELECT u.userId AS userId, u.source AS source, u.status AS status FROM UserEntity u ORDER BY u.userId")
+    List<AccountName> findAllNames();
 
     /** A role an account has from its groups in a directory. */
     interface DirectoryRole {

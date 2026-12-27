@@ -9,8 +9,12 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import javax.naming.CommunicationException;
 import javax.naming.NamingEnumeration;
 import javax.naming.NamingException;
+import javax.naming.PartialResultException;
+import javax.naming.ServiceUnavailableException;
+import javax.naming.SizeLimitExceededException;
 import javax.naming.directory.Attributes;
 import javax.naming.directory.BasicAttribute;
 import javax.naming.directory.BasicAttributes;
@@ -23,13 +27,15 @@ import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.Hashtable;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
-import javax.naming.ServiceUnavailableException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -220,6 +226,7 @@ class LdapAuthenticationServiceTest {
         memberOfAttr.add("cn=admins,ou=groups,dc=example,dc=com");
 
         BasicAttributes attrs = new BasicAttributes();
+        attrs.put(new BasicAttribute("uid", "TestUser"));
         attrs.put(new BasicAttribute("cn", "Test User"));
         attrs.put(new BasicAttribute("mail", "test@example.com"));
         attrs.put(memberOfAttr);
@@ -229,7 +236,7 @@ class LdapAuthenticationServiceTest {
         LdapUserInfo info = service.extractUserInfo(
                 mockCtx, server, "testuser", "uid=testuser,ou=users,dc=example,dc=com");
 
-        assertEquals("testuser", info.username());
+        assertEquals(List.of("TestUser"), info.names(), "as the directory writes it");
         assertEquals("Test User", info.displayName());
         assertEquals("test@example.com", info.email());
         assertTrue(info.groups().contains("developers"));
@@ -261,6 +268,7 @@ class LdapAuthenticationServiceTest {
         BasicAttribute memberOf = new BasicAttribute("memberOf", "cn=developers,ou=groups,dc=example,dc=com");
         BasicAttributes attributes = new BasicAttributes();
         attributes.put(memberOf);
+        attributes.put(new BasicAttribute("uid", "jdoe"));
         SearchResult entry = mock(SearchResult.class);
         lenient().when(entry.getNameInNamespace()).thenReturn("uid=jdoe,ou=users,dc=example,dc=com");
         NamingEnumeration<SearchResult> results = mock(NamingEnumeration.class);
@@ -279,12 +287,14 @@ class LdapAuthenticationServiceTest {
         LdapServerEntity server = createTestServer("test-ldap");
         when(ldapServerRepository.findAllByEnabledTrueOrderBySortOrder()).thenReturn(List.of(server));
 
-        assertEquals(new LdapAuthenticationService.Standing(true, Set.of("developers"), server.getId()),
+        var entry = new LdapUserInfo("uid=jdoe,ou=users,dc=example,dc=com", List.of("jdoe"), "jdoe", "",
+                Set.of("developers"), server.getId());
+        assertEquals(new LdapAuthenticationService.Standing(entry, Set.of("developers"), server.getId()),
                 directoryWith(server, true).lookUp("jdoe", server.getId()));
-        assertEquals(new LdapAuthenticationService.Standing(false, Set.of(), server.getId()),
+        assertEquals(new LdapAuthenticationService.Standing(null, Set.of(), server.getId()),
                 directoryWith(server, false).lookUp("jdoe", null));
         server.setLdapGroupsAsRoles(false);
-        assertEquals(new LdapAuthenticationService.Standing(false, null, server.getId()),
+        assertEquals(new LdapAuthenticationService.Standing(null, null, server.getId()),
                 directoryWith(server, false).lookUp("jdoe", server.getId()));
     }
 
@@ -298,6 +308,112 @@ class LdapAuthenticationServiceTest {
         assertThrows(ServiceUnavailableException.class, () -> service.lookUp("jdoe", null));
         assertThrows(ServiceUnavailableException.class, () -> service.lookUp("jdoe", UUID.randomUUID()));
         assertThrows(NamingException.class, () -> service.lookUp("jdoe", second.getId()), "it cannot be reached");
+    }
+
+    // ---- Names of an entry ----
+
+    private static final String JANE = "uid=jdoe,ou=users,dc=example,dc=com";
+
+    private LdapUserInfo entryWith(String dn, Object... names) throws NamingException {
+        LdapServerEntity server = createTestServer("test-ldap");
+        server.setLdapGroupsAsRoles(false);
+        var attribute = new BasicAttribute("UID");
+        List.of(names).forEach(attribute::add);
+        var attributes = new BasicAttributes(true);
+        attributes.put(attribute);
+        LdapContext context = mock(LdapContext.class);
+        when(context.getAttributes(anyString(), any(String[].class))).thenReturn(attributes);
+        return service.extractUserInfo(context, server, "typed", dn);
+    }
+
+    @Test
+    void extractUserInfo_putsTheNamesInAnOrderThatDoesNotChange() throws NamingException {
+        assertEquals(List.of("jdoe", "alias", "zoe"), entryWith(JANE, "zoe", "alias", "jdoe").names(), "DN first");
+        assertEquals(List.of("a", "b"), entryWith("cn=Doe\\, Jane,dc=example", "b", "a").names());
+        assertEquals(List.of("jdoe"), entryWith(JANE, "jdoe", " ", new byte[] {1, 2}).names(), "nothing else is a name");
+        assertEquals(List.of(), entryWith(JANE).names());
+        assertEquals("typed", entryWith(JANE).displayName());
+    }
+
+    /** What a search finds: entries, and then the end or a reason why there is no more. */
+    private static NamingEnumeration<SearchResult> results(NamingException end, String... dns) {
+        List<String> left = new ArrayList<>(List.of(dns));
+        return new NamingEnumeration<>() {
+            @Override
+            public boolean hasMore() throws NamingException {
+                if (left.isEmpty() && end != null) {
+                    throw end;
+                }
+                return !left.isEmpty();
+            }
+
+            @Override
+            public SearchResult next() {
+                var result = new SearchResult(null, null, new BasicAttributes("cn", "group of " + left.getFirst()));
+                result.setNameInNamespace(left.removeFirst());
+                return result;
+            }
+
+            @Override
+            public void close() {}
+
+            @Override
+            public boolean hasMoreElements() {
+                return !left.isEmpty();
+            }
+
+            @Override
+            public SearchResult nextElement() {
+                return next();
+            }
+        };
+    }
+
+    @Test
+    void namesOf_countsOnlyWhatFindsThisEntryAndNoOther() throws NamingException {
+        LdapServerEntity server = createTestServer("test-ldap");
+        when(ldapServerRepository.findAllByEnabledTrueOrderBySortOrder()).thenReturn(List.of(server));
+        String other = "uid=other,ou=users,dc=example,dc=com";
+        Map<String, NamingEnumeration<SearchResult>> found = new HashMap<>(Map.of(
+                "JDoe", results(null, JANE),
+                "nobody", results(null),
+                "other", results(null, other),
+                "both", results(null, JANE, other),
+                "many", results(new SizeLimitExceededException(), JANE),
+                "with references", results(new PartialResultException(), JANE),
+                "references only", results(new PartialResultException())));
+        LdapContext context = mock(LdapContext.class);
+        when(context.search(anyString(), anyString(), any(SearchControls.class))).thenAnswer(call ->
+                found.get(call.<String>getArgument(1).replaceAll(".*uid=([^)]*).*", "$1")));
+        LdapAuthenticationService spied = spy(service);
+        lenient().doReturn(context).when(spied).createContext(server);
+        var jane = new LdapUserInfo(JANE, List.of("jdoe"), "Jane", "", null, server.getId());
+
+        assertEquals(Set.of("JDoe", "with references"), spied.namesOf(jane, List.copyOf(found.keySet())));
+
+        found.put("broken", results(new CommunicationException()));
+        assertThrows(CommunicationException.class, () -> spied.namesOf(jane, List.of("broken")));
+        assertEquals(Set.of(), service.namesOf(jane, List.of()), "nothing to ask");
+    }
+
+    @Test
+    void searchForGroups_findsThoseOfAllNamesOfTheEntry() throws NamingException {
+        LdapServerEntity server = createTestServer("test-ldap");
+        server.setGroupType("static");
+        server.setGroupMemberAttribute("memberUid");
+        server.setGroupMemberFormat("${username}");
+        var attributes = new BasicAttributes(true);
+        var uid = new BasicAttribute("uid", "jdoe");
+        uid.add("jane(doe)");
+        attributes.put(uid);
+        LdapContext context = mock(LdapContext.class);
+        when(context.getAttributes(anyString(), any(String[].class))).thenReturn(attributes);
+        when(context.search(eq("ou=groups,dc=example,dc=com"),
+                eq("(&(objectClass=groupOfNames)(|(memberUid=jdoe)(memberUid=jane\\28doe\\29)))"), any(SearchControls.class)))
+                .thenReturn(results(null, "cn=devs,ou=groups"));
+
+        assertEquals(Set.of("group of cn=devs,ou=groups"),
+                service.extractUserInfo(context, server, "JDOE", JANE).groups());
     }
 
     private static LdapServerEntity createTestServer(String name) {

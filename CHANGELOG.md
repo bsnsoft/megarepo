@@ -62,6 +62,10 @@ in the upgrade guide.
   login (`megarepo.security.jwt.max-session`). See
   [docs/upgrade-guide.md](docs/upgrade-guide.md#tokens-end-with-their-account).
 - **A disabled LDAP account stays disabled** — its next login made it active again.
+- **A locked LDAP account cannot be used under another spelling of its name** — a directory finds
+  `jdoe` also as `JDoe` or with a space behind it, and each spelling became a new account with the roles
+  of the LDAP groups. All versions with LDAP are affected. The name now comes from the directory. If
+  somebody already has several accounts and one is locked, none can be used. See the [upgrade guide](docs/upgrade-guide.md#ldap-accounts-have-one-name).
 - **Upstreams cannot lead MegaRepo to internal services** — the address of an upstream was
   checked when its repository was saved. A redirect, or another DNS answer later on, could
   reach services on the same machine and the metadata service of the cloud. Every connection

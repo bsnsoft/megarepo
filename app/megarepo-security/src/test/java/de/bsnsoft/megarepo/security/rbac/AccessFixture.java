@@ -11,9 +11,12 @@ import de.bsnsoft.megarepo.database.repository.RepositoryPermissionSettingsJpaRe
 import de.bsnsoft.megarepo.database.repository.RoleJpaRepository;
 import de.bsnsoft.megarepo.database.repository.RoleJpaRepository.RoleItem;
 import de.bsnsoft.megarepo.database.repository.UserJpaRepository;
+import de.bsnsoft.megarepo.database.repository.UserJpaRepository.AccountName;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -42,6 +45,13 @@ public final class AccessFixture {
         }
     }
 
+    /** What a query has read, which does not change with the account. */
+    private record Name(String getUserId, String getSource, String getStatus) implements AccountName {
+        private Name(UserEntity user) {
+            this(user.getUserId(), user.getSource(), user.getStatus());
+        }
+    }
+
     public final RepositoryPermissionSettingsJpaRepository settingsRepository =
             mock(RepositoryPermissionSettingsJpaRepository.class);
     public final RoleJpaRepository roleRepository = mock(RoleJpaRepository.class);
@@ -65,6 +75,17 @@ public final class AccessFixture {
         when(privilegeRepository.findAll()).thenAnswer(call -> List.copyOf(privileges));
         when(userRepository.findById(anyString()))
                 .thenAnswer(call -> Optional.ofNullable(users.get(call.<String>getArgument(0))));
+        when(userRepository.findAllNames()).thenAnswer(call -> users.values().stream().map(Name::new).toList());
+        when(userRepository.findAllForUpdate(any())).thenAnswer(call -> call.<Collection<String>>getArgument(0).stream()
+                .sorted()
+                .filter(users::containsKey)
+                .map(users::get)
+                .toList());
+        when(userRepository.save(any())).thenAnswer(call -> {
+            UserEntity user = call.getArgument(0);
+            users.put(user.getUserId(), user);
+            return user;
+        });
         when(repositoryRepository.findByName(anyString()))
                 .thenAnswer(call -> Optional.ofNullable(repositories.get(call.<String>getArgument(0))));
         when(repositoryRepository.findAll()).thenAnswer(call -> List.copyOf(repositories.values()));
@@ -119,8 +140,13 @@ public final class AccessFixture {
         var user = new UserEntity();
         user.setUserId(id);
         user.setRoles(Set.of(roles));
+        user.setCreatedAt(Instant.now());
         users.put(id, user);
         return user;
+    }
+
+    public Set<String> userIds() {
+        return Set.copyOf(users.keySet());
     }
 
     public void deleteUser(String id) {

@@ -813,8 +813,40 @@ before a login, with the user name and password in the settings of the LDAP serv
 - **The account is only disabled in the directory** but still there with its groups: nobody can log
   in with it, but MegaRepo does not see that when it renews a session.
 
+
 A token that is not renewed is valid until it expires, for 12 hours unless configured otherwise. If
 somebody has to lose access at once, lock the account in MegaRepo.
+
+### Accounts From LDAP
+
+The first login of somebody from the directory creates an account. A directory finds its entries
+under many spellings: most ignore upper and lower case and spaces at the ends, Active Directory
+ignores accents as well. All of them lead to the same account. It has the name from the attribute in
+*User ID Attribute*, whatever was typed.
+
+- **Lock an account to keep somebody out, do not delete it.** An account with the status `LOCKED` or
+  `DISABLED` stays locked. **A deleted one comes back** with the next login as long as the
+  directory accepts the password. It has the roles of its groups then, those assigned by hand are gone.
+- **An entry with several names**, that is several values of the attribute, is one person. A new account
+  gets the name that is in the DN, or else the first in the order of the alphabet.
+- **If the directory changes the name of somebody**, that is a new account for MegaRepo. Lock the old
+  and the new one if the person has to stay out.
+- **The account in the settings of the LDAP server must be allowed to read the attribute with the user
+  name.** Otherwise existing accounts can log in, but no new ones are created.
+- **Local accounts are never used for LDAP.** If the name of somebody in the directory leads to a local
+  account, they cannot log in with their password from there. Delete the local account if it is meant to
+  be the same person.
+
+#### Several Accounts of One Person
+
+Versions before 0.12.0 created an account for each spelling, so `jdoe` and `JDoe` can both exist. They
+stay as they are, each with its roles, and whoever types one of the names uses that account. But they
+are one person: **if one of them is locked, none can be used**, and the sessions and tokens of the others
+end as well.
+
+To clean up, give one account the roles it needs and **lock** or delete the others. Mind the
+difference: a locked one keeps the person out altogether, so delete those that are only superfluous,
+and delete the locked one last if you want to let somebody in again.
 
 ### Creating Users via API
 

@@ -185,7 +185,7 @@ happened to the account, and could be renewed for ever. Now:
   only ever renews its token has to log in from time to time, or you raise
   `megarepo.security.jwt.max-session`.
 - An LDAP account with the status `DISABLED` stays locked out. Its next login used to make it
-  active again.
+  active again. This includes [other spellings of its name](#ldap-accounts-have-one-name).
 - **Sessions of LDAP accounts are renewed only if the directory still knows the account**, and with the
   roles its groups give then. If the directory does not answer, that ends 24 hours after its last
   answer. See [Roles From LDAP Groups](admin-guide.md#roles-from-ldap-groups).
@@ -851,6 +851,19 @@ them, once per account:
 
 Look for these lines during the first days, or go through the LDAP accounts under *Security →
 Users* and take away what is not marked with *(LDAP)* and not wanted. Start with `nx-admin`.
+
+### LDAP Accounts Have One Name
+
+*Since 0.12.0.* An LDAP directory finds `jdoe` also as `JDoe` or with a space behind it, and MegaRepo
+made an account of its own for each spelling. So somebody whose account was locked got in with
+another spelling of their name, with the roles of their LDAP groups. Now what counts is the entry the
+directory finds, see [Accounts From LDAP](admin-guide.md#accounts-from-ldap).
+
+- **Existing accounts keep their names and roles**, and everybody can go on using the name they are used
+  to. If there is no account of exactly the name that is typed, an existing one of the same person is
+  used, and no new one is created.
+- **If one of several accounts of a person is locked, none can be used any more.** That is the only case
+  in which somebody loses access by the upgrade.
 
 ### Passwords Are Not Checked With Every Request
 

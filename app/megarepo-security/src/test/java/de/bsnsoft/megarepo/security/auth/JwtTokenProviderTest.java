@@ -37,13 +37,24 @@ class JwtTokenProviderTest {
     @Test
     void readAccessToken_returnsWhatWasIssued() {
         Instant login = Instant.ofEpochSecond(1_800_000_000);
-        var check = new DirectoryCheck(UUID.randomUUID(), Instant.ofEpochSecond(1_800_000_600));
+        var check = new DirectoryCheck(UUID.randomUUID(), Instant.ofEpochSecond(1_800_000_600),
+                Set.of("jdoe", "Jane, Doe"));
         String token = jwtTokenProvider.generateAccessToken(
                 "testuser", Set.of("nx-viewer"), "stamp", login, check, Instant.now().plusSeconds(60));
 
         assertEquals(
                 Optional.of(new JwtTokenProvider.AccessToken("testuser", "stamp", login, check)),
                 jwtTokenProvider.readAccessToken(token));
+    }
+
+    /** "Not asked" must not become "has no other account". */
+    @Test
+    void readAccessToken_knowsWhetherTheDirectoryWasAskedForOtherAccounts() {
+        var check = new DirectoryCheck(null, Instant.ofEpochSecond(1_800_000_600), null);
+        String token = jwtTokenProvider.generateAccessToken(
+                "testuser", Set.of(), "stamp", Instant.now(), check, Instant.now().plusSeconds(60));
+
+        assertEquals(check, jwtTokenProvider.readAccessToken(token).orElseThrow().directory());
     }
 
     @Test

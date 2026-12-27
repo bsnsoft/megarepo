@@ -1,0 +1,173 @@
+package de.bsnsoft.megarepo.app.network;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import de.bsnsoft.megarepo.app.hosted.HostedRepositoryTestBase;
+import de.bsnsoft.megarepo.security.ldap.LdapAuthenticationService;
+import de.bsnsoft.megarepo.security.ldap.LdapAuthenticationService.Standing;
+import de.bsnsoft.megarepo.security.ldap.LdapUserInfo;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
+import java.util.Collection;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import java.util.stream.Collectors;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.when;
+
+/**
+ * A directory that ignores case and spaces at the ends of a name, with the accounts it leads to in
+ * a real database. Passwords are remembered, as they are by default.
+ */
+@ExtendWith(OutputCaptureExtension.class)
+class LdapAccountNamesEndToEndTest extends HostedRepositoryTestBase {
+
+    private static final String PASSWORD = "directory-password";
+    private static final UUID SERVER = UUID.randomUUID();
+
+    @MockitoBean
+    private LdapAuthenticationService directory;
+
+    @Autowired
+    private JdbcTemplate jdbc;
+
+    @BeforeEach
+    void answers() throws Exception {
+        when(directory.authenticate(any(), eq(PASSWORD))).thenAnswer(call -> find(call.getArgument(0)));
+        when(directory.lookUp(any(), any())).thenAnswer(call -> find(call.getArgument(0))
+                .map(entry -> new Standing(entry, entry.groups(), SERVER))
+                .orElse(new Standing(null, Set.of(), SERVER)));
+        when(directory.namesOf(any(), any())).thenAnswer(call -> call.<Collection<String>>getArgument(1).stream()
+                .filter(name -> find(name).equals(Optional.of(call.<LdapUserInfo>getArgument(0))))
+                .collect(Collectors.toSet()));
+    }
+
+    /** Everybody is in it, and a member of a group that makes them an administrator. */
+    private static Optional<LdapUserInfo> find(String name) {
+        String own = name.strip().toLowerCase();
+        return Optional.of(new LdapUserInfo(
+                "uid=" + own + ",dc=example", List.of(own), "Jane Doe", own + "@example.com", Set.of("nx-admin"), SERVER));
+    }
+
+    private int build(String user, String password) {
+        String login = Base64.getEncoder().encodeToString((user + ":" + password).getBytes(StandardCharsets.UTF_8));
+        return as("Basic " + login);
+    }
+
+    private int as(String authorization) {
+        HttpRequest request = HttpRequest.newBuilder(URI.create(url("/api/v1/security/roles")))
+                .header("Authorization", authorization).build();
+        try (HttpClient http = HttpClient.newHttpClient()) {
+            return http.send(request, HttpResponse.BodyHandlers.discarding()).statusCode();
+        } catch (Exception e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    private String session(String user) {
+        Response response = post("/api/v1/security/auth/login",
+                "{\"username\": \"%s\", \"password\": \"%s\"}".formatted(user, PASSWORD), "Content-Type", "application/json");
+        return response.status() == 200 ? response.json().path("token").asText() : String.valueOf(response.status());
+    }
+
+    /** As a version before 0.12.0 has made it. */
+    private void oldAccount(String name) {
+        jdbc.update("""
+                INSERT INTO users (user_id, first_name, last_name, email, password_hash, status, source)
+                VALUES (?, 'Jane', 'Doe', 'jane@example.com', '-', 'ACTIVE', 'ldap')""", name);
+        jdbc.update("INSERT INTO user_roles (user_id, role_id) VALUES (?, 'nx-viewer')", name);
+    }
+
+    private void setStatus(String user, String status) {
+        Response response = putJson("/api/v1/security/users/" + user, Map.of(
+                "userId", user, "firstName", "Jane", "lastName", "Doe", "emailAddress", "jane@example.com",
+                "password", "unused-password", "status", status, "roles", List.of("nx-admin")));
+        assertThat(response.status()).as(response.body()).isEqualTo(200);
+    }
+
+    private List<String> accountsLike(String name) {
+        return jdbc.queryForList(
+                "SELECT user_id FROM users WHERE lower(trim(user_id)) = ? ORDER BY user_id COLLATE \"C\"", String.class, name);
+    }
+
+    private JsonNode user(String name) {
+        for (JsonNode user : get("/api/v1/security/users").json()) {
+            if (name.equals(user.path("userId").asText())) {
+                return user;
+            }
+        }
+        throw new AssertionError("no user " + name);
+    }
+
+    @Test
+    @DisplayName("a disabled LDAP account cannot be used under another spelling, and that makes no new account")
+    void disabled() {
+        assertThat(build("mallory", PASSWORD)).isEqualTo(200);
+        assertThat(build("Mallory", PASSWORD)).as("the same account").isEqualTo(200);
+        assertThat(accountsLike("mallory")).containsExactly("mallory");
+
+        setStatus("mallory", "DISABLED");
+
+        for (String spelling : List.of("mallory", "Mallory", "MALLORY", " mallory", "mallory ")) {
+            assertThat(build(spelling, PASSWORD)).as(spelling).isEqualTo(401);
+            assertThat(session(spelling)).as(spelling).isEqualTo("401");
+        }
+        assertThat(accountsLike("mallory")).containsExactly("mallory");
+    }
+
+    @Test
+    @DisplayName("if one of several accounts is locked, sessions and remembered passwords of the others end at once")
+    void severalAccounts(CapturedOutput output) {
+        oldAccount("tina");
+        oldAccount("Tina");
+        String token = session("Tina");
+        assertThat(as("Bearer " + token)).isEqualTo(200);
+        assertThat(build("Tina", PASSWORD)).isEqualTo(200);
+
+        setStatus("tina", "LOCKED");
+
+        assertThat(as("Bearer " + token)).isEqualTo(401);
+        assertThat(build("Tina", PASSWORD)).isEqualTo(401);
+        assertThat(build("TINA", PASSWORD)).isEqualTo(401);
+        assertThat(output).contains("'Tina' cannot be used: it is the same person in the directory as the account "
+                + "'tina', which is LOCKED");
+        assertThat(user("Tina").path("status").asText()).as("nobody has touched it").isEqualTo("ACTIVE");
+
+        setStatus("tina", "ACTIVE");
+        assertThat(as("Bearer " + token)).as("a session that has ended does not come back").isEqualTo(401);
+        assertThat(build("Tina", PASSWORD)).isEqualTo(200);
+    }
+
+    @Test
+    @DisplayName("a deleted LDAP account comes back at the next login, without the roles assigned by hand")
+    void deleted() {
+        assertThat(build("phoenix", PASSWORD)).isEqualTo(200);
+        jdbc.update("INSERT INTO user_roles (user_id, role_id) VALUES ('phoenix', 'nx-publisher')");
+        String token = session("phoenix");
+        assertThat(delete("/api/v1/security/users/phoenix").status()).isEqualTo(204);
+        assertThat(as("Bearer " + token)).isEqualTo(401);
+
+        assertThat(build("Phoenix", PASSWORD)).isEqualTo(200);
+        assertThat(user("phoenix").path("roles")).extracting(JsonNode::asText).containsExactly("nx-admin");
+        assertThat(as("Bearer " + token)).as("the old session").isEqualTo(401);
+    }
+}
