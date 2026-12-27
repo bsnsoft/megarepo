@@ -11,4 +11,5 @@ public record RepositoryXO(
         Map<String, Object> attributes,
         long componentCount,
         long assetCount,
-        long totalSize) {}
+        long totalSize,
+        RepositoryPermissionsXO permissions) {}

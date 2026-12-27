@@ -170,7 +170,7 @@ abstract class DockerRegistryTest {
         registry = new DockerRequestHandler(
                 assetRepository, components, assets, uploads,
                 new DockerProxy(proxyClient(), assets, components, assetRepository, new ProxyCacheChecker()),
-                blobStores, null, null, downloads);
+                blobStores, null, null, null, downloads);
         garbageCollector = new DockerGarbageCollector(
                 assets, uploads, repositoryRepository, mock(TaskRunner.class), properties);
         hosted = repository("docker-hosted", RepositoryType.HOSTED, Map.of());

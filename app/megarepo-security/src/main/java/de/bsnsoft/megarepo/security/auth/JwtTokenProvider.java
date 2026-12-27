@@ -13,12 +13,24 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Date;
+import java.util.Optional;
 import java.util.Set;
 
 @Component
 public class JwtTokenProvider {
 
     private static final String GUEST_TYPE = "guest";
+    private static final String STAMP = "stamp";
+    private static final String LOGIN_TIME = "auth_time";
+
+    /**
+     * What a token says about an account. Whether that is still true is up to
+     * {@link AccessTokens}.
+     *
+     * @param stamp see {@code UserEntity.getTokenStamp}; {@code null} for an account without one
+     * @param loggedInAt when its owner last presented a password
+     */
+    record AccessToken(String userId, String stamp, Instant loggedInAt) {}
 
     private final SecretKey signingKey;
     private final Duration accessTokenExpiry;
@@ -35,14 +47,24 @@ public class JwtTokenProvider {
         this.accessTokenExpiry = accessTokenExpiry;
     }
 
-    public String generateAccessToken(String userId, Set<String> roles) {
+    /**
+     * A token for an account. The roles in it are for the web UI, which decides by them what to
+     * show; the server never reads them back.
+     *
+     * @param validUntil the latest expiry, if that is before the configured lifetime ends
+     */
+    String generateAccessToken(
+            String userId, Set<String> roles, String stamp, Instant loggedInAt, Instant validUntil) {
         Instant now = Instant.now();
+        Instant expiry = now.plus(accessTokenExpiry);
         return Jwts.builder()
                 .subject(userId)
                 .claim("roles", String.join(",", roles))
                 .claim("type", "access")
+                .claim(STAMP, stamp)
+                .claim(LOGIN_TIME, loggedInAt.getEpochSecond())
                 .issuedAt(Date.from(now))
-                .expiration(Date.from(now.plus(accessTokenExpiry)))
+                .expiration(Date.from(expiry.isBefore(validUntil) ? expiry : validUntil))
                 .signWith(signingKey)
                 .compact();
     }
@@ -82,17 +104,20 @@ public class JwtTokenProvider {
                 || GuestAuthenticationToken.isGuestName(claims.getSubject());
     }
 
-    public String getUserIdFromToken(String token) {
-        return parseClaims(token).getSubject();
-    }
-
-    public Set<String> getRolesFromToken(String token) {
-        Claims claims = parseClaims(token);
-        String roles = claims.get("roles", String.class);
-        if (roles == null || roles.isBlank()) {
-            return Set.of();
+    /** Empty for a token that is not valid, or that belongs to the guest. */
+    Optional<AccessToken> readAccessToken(String token) {
+        if (!validateToken(token) || isGuestToken(token)) {
+            return Optional.empty();
         }
-        return Set.of(roles.split(","));
+        Claims claims = parseClaims(token);
+        if (claims.getSubject() == null) {
+            return Optional.empty();
+        }
+        // Tokens from before 0.12.0 do not say when their owner logged in.
+        Long loginTime = claims.get(LOGIN_TIME, Long.class);
+        Instant loggedInAt =
+                loginTime != null ? Instant.ofEpochSecond(loginTime) : claims.getIssuedAt().toInstant();
+        return Optional.of(new AccessToken(claims.getSubject(), claims.get(STAMP, String.class), loggedInAt));
     }
 
     private Claims parseClaims(String token) {

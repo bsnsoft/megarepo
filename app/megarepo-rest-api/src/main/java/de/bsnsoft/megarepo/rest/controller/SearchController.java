@@ -8,6 +8,7 @@ import de.bsnsoft.megarepo.database.repository.RepositoryJpaRepository;
 import de.bsnsoft.megarepo.rest.dto.common.PageResponse;
 import de.bsnsoft.megarepo.rest.dto.component.AssetXO;
 import de.bsnsoft.megarepo.rest.dto.component.ComponentXO;
+import de.bsnsoft.megarepo.security.rbac.RepositoryAccess;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -15,11 +16,10 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.function.Function;
-import java.util.stream.Collectors;
 
 @RestController
 @RequestMapping("/api/v1/search")
@@ -30,14 +30,17 @@ public class SearchController {
     private final ComponentJpaRepository componentJpaRepository;
     private final AssetJpaRepository assetJpaRepository;
     private final RepositoryJpaRepository repositoryJpaRepository;
+    private final RepositoryAccess repositoryAccess;
 
     public SearchController(
             ComponentJpaRepository componentJpaRepository,
             AssetJpaRepository assetJpaRepository,
-            RepositoryJpaRepository repositoryJpaRepository) {
+            RepositoryJpaRepository repositoryJpaRepository,
+            RepositoryAccess repositoryAccess) {
         this.componentJpaRepository = componentJpaRepository;
         this.assetJpaRepository = assetJpaRepository;
         this.repositoryJpaRepository = repositoryJpaRepository;
+        this.repositoryAccess = repositoryAccess;
     }
 
     @GetMapping
@@ -58,17 +61,21 @@ public class SearchController {
             repos = repositoryJpaRepository.findAll();
         }
 
-        Map<UUID, RepositoryEntity> repoMap = repos.stream()
-                .collect(Collectors.toMap(RepositoryEntity::getId, Function.identity()));
+        // Before anything is counted or cut off, so that hits the caller may not see do not take
+        // the place of hits they may.
+        var visibility = repositoryAccess.visibility();
+        Map<UUID, RepositoryEntity> shownAs = new LinkedHashMap<>();
+        repos.forEach(repo -> visibility.shownAs(repo).ifPresent(shown -> shownAs.put(repo.getId(), shown)));
 
         List<ComponentXO> results = repos.stream()
+                .filter(repo -> shownAs.containsKey(repo.getId()))
                 .flatMap(repo -> componentJpaRepository
                         .findByRepositoryId(repo.getId(), PageRequest.of(0, PAGE_SIZE))
                         .getContent()
                         .stream())
                 .filter(c -> q == null || q.isBlank() || c.getName().toLowerCase().contains(q.toLowerCase()))
                 .limit(PAGE_SIZE)
-                .map(c -> toXO(c, repoMap.get(c.getRepositoryId())))
+                .map(c -> toXO(c, shownAs.get(c.getRepositoryId())))
                 .toList();
 
         return ResponseEntity.ok(new PageResponse<>(results, null));

@@ -119,6 +119,9 @@ megarepo:
       # additionally renews the token periodically while it is open (sliding
       # session), so active users are never logged out mid-work.
       access-token-expiry: 12h
+      # How long tokens can be renewed after a login. Then the password is needed again,
+      # in the web UI as well as for a script that renews its token.
+      max-session: 30d
     # Password of "admin" on a new installation. Leave empty to have a random one
     # generated and written to <data-directory>/admin.password. Applied only while
     # nobody has chosen a password; never overwrites one.

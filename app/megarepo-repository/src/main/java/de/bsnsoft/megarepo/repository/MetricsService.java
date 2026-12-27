@@ -1,7 +1,8 @@
 package de.bsnsoft.megarepo.repository;
 
-import de.bsnsoft.megarepo.database.repository.AuditLogJpaRepository;
+import de.bsnsoft.megarepo.database.entity.RepositoryEntity;
 import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
+import de.bsnsoft.megarepo.database.repository.AuditLogJpaRepository;
 import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
 import de.bsnsoft.megarepo.database.repository.RepositoryJpaRepository;
 import de.bsnsoft.megarepo.storage.BlobStoreManager;
@@ -10,6 +11,8 @@ import org.springframework.stereotype.Service;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Objects;
+import java.util.function.Predicate;
 
 @Service
 public class MetricsService {
@@ -43,7 +46,25 @@ public class MetricsService {
                         info.metrics().availableSpaceBytes()))
                 .toList();
 
-        var repos = repositoryJpaRepository.findAll();
+        long totalBlobSize = blobStores.stream().mapToLong(BlobStoreMetric::totalSizeBytes).sum();
+        return systemMetrics(blobStores, repositoryJpaRepository.findAll(), totalBlobSize);
+    }
+
+    /**
+     * The same for some of the repositories, as if there were no others. Without blob stores:
+     * they usually have the name of the repository that uses them.
+     */
+    public SystemMetrics getRepositoryMetrics(Predicate<RepositoryEntity> included) {
+        var repos = repositoryJpaRepository.findAll().stream().filter(included).toList();
+        long totalSize = repos.stream()
+                .map(repo -> assetJpaRepository.sumSizeByRepositoryId(repo.getId()))
+                .filter(Objects::nonNull)
+                .mapToLong(Long::longValue)
+                .sum();
+        return systemMetrics(List.of(), repos, totalSize);
+    }
+
+    private SystemMetrics systemMetrics(List<BlobStoreMetric> blobStores, List<RepositoryEntity> repos, long totalSize) {
         var repositoryMetrics = repos.stream()
                 .map(repo -> new RepositoryMetric(
                         repo.getName(),
@@ -55,9 +76,8 @@ public class MetricsService {
 
         long totalComponents = repositoryMetrics.stream().mapToLong(RepositoryMetric::componentCount).sum();
         long totalAssets = repositoryMetrics.stream().mapToLong(RepositoryMetric::assetCount).sum();
-        long totalBlobSize = blobStores.stream().mapToLong(BlobStoreMetric::totalSizeBytes).sum();
 
-        var totals = new TotalMetrics(repos.size(), totalComponents, totalAssets, totalBlobSize);
+        var totals = new TotalMetrics(repos.size(), totalComponents, totalAssets, totalSize);
 
         return new SystemMetrics(blobStores, repositoryMetrics, totals);
     }

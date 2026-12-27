@@ -4,6 +4,7 @@ import de.bsnsoft.megarepo.core.exception.NotFoundException;
 import de.bsnsoft.megarepo.core.exception.ValidationException;
 import de.bsnsoft.megarepo.core.format.FormatRegistry;
 import de.bsnsoft.megarepo.core.repository.WritePolicy;
+import de.bsnsoft.megarepo.core.security.RepositoryAction;
 import de.bsnsoft.megarepo.core.security.SecretAttributes;
 import de.bsnsoft.megarepo.core.validation.UrlSsrfValidator;
 import de.bsnsoft.megarepo.database.entity.GroupMemberEntity;
@@ -14,8 +15,10 @@ import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
 import de.bsnsoft.megarepo.database.repository.GroupMemberJpaRepository;
 import de.bsnsoft.megarepo.database.repository.RepositoryJpaRepository;
 import de.bsnsoft.megarepo.rest.dto.repository.CreateRepositoryRequest;
+import de.bsnsoft.megarepo.rest.dto.repository.RepositoryPermissionsXO;
 import de.bsnsoft.megarepo.rest.dto.repository.RepositoryXO;
 import de.bsnsoft.megarepo.rest.dto.repository.UpdateRepositoryRequest;
+import de.bsnsoft.megarepo.security.rbac.RepositoryAccess;
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -30,9 +33,11 @@ import org.springframework.web.bind.annotation.RestController;
 import java.net.URI;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 @RestController
 @RequestMapping("/api/v1/repositories")
@@ -44,6 +49,7 @@ public class RepositoryController {
     private final ComponentJpaRepository componentJpaRepository;
     private final AssetJpaRepository assetJpaRepository;
     private final FormatRegistry formatRegistry;
+    private final RepositoryAccess repositoryAccess;
 
     public RepositoryController(
             RepositoryJpaRepository repositoryJpaRepository,
@@ -51,19 +57,23 @@ public class RepositoryController {
             GroupMemberJpaRepository groupMemberJpaRepository,
             ComponentJpaRepository componentJpaRepository,
             AssetJpaRepository assetJpaRepository,
-            FormatRegistry formatRegistry) {
+            FormatRegistry formatRegistry,
+            RepositoryAccess repositoryAccess) {
         this.repositoryJpaRepository = repositoryJpaRepository;
         this.blobStoreJpaRepository = blobStoreJpaRepository;
         this.groupMemberJpaRepository = groupMemberJpaRepository;
         this.componentJpaRepository = componentJpaRepository;
         this.assetJpaRepository = assetJpaRepository;
         this.formatRegistry = formatRegistry;
+        this.repositoryAccess = repositoryAccess;
     }
 
     @GetMapping
     public ResponseEntity<List<RepositoryXO>> list() {
+        var visibility = repositoryAccess.visibility();
         var repos = repositoryJpaRepository.findAll().stream()
-                .map(this::toXO)
+                .filter(repo -> visibility.names(repo) || mayChange(repo))
+                .map(repo -> toXO(repo, visibility))
                 .toList();
         return ResponseEntity.ok(repos);
     }
@@ -73,11 +83,12 @@ public class RepositoryController {
         var entity = repositoryJpaRepository
                 .findByName(name)
                 .orElseThrow(() -> new NotFoundException("Repository not found: " + name));
-        return ResponseEntity.ok(toXO(entity));
+        return ResponseEntity.ok(toXO(entity, repositoryAccess.visibility()));
     }
 
     @PostMapping
     public ResponseEntity<RepositoryXO> create(@Valid @RequestBody CreateRepositoryRequest request) {
+        repositoryAccess.requireMayCreate(request.format(), request.name());
         if (repositoryJpaRepository.findByName(request.name()).isPresent()) {
             throw new ValidationException("Repository already exists: " + request.name());
         }
@@ -92,6 +103,7 @@ public class RepositoryController {
 
         var attributes = UpstreamCredentials.clean(
                 normalizeAndValidateAttributes(request.type(), request.attributes()));
+        requireMayGroup(Map.of(), attributes);
         if (isHosted(request.type())) {
             attributes = requestedWritePolicy(attributes)
                     .orElse(WritePolicy.defaultFor(request.format(), attributes))
@@ -118,7 +130,7 @@ public class RepositoryController {
         }
 
         return ResponseEntity.created(URI.create("/api/v1/repositories/" + saved.getName()))
-                .body(toXO(saved));
+                .body(toXO(saved, repositoryAccess.visibility()));
     }
 
     @PutMapping("/{name}")
@@ -128,6 +140,7 @@ public class RepositoryController {
                 .findByName(name)
                 .orElseThrow(() -> new NotFoundException("Repository not found: " + name));
         var attributes = normalizeAndValidateAttributes(entity.getType(), request.attributes());
+        requireMayGroup(entity.getAttributes(), attributes);
         if (isHosted(entity.getType())) {
             // A client that does not know the setting must not change it by leaving it out.
             attributes = requestedWritePolicy(attributes)
@@ -141,7 +154,7 @@ public class RepositoryController {
         if ("GROUP".equalsIgnoreCase(entity.getType())) {
             wireGroupMembers(entity);
         }
-        return ResponseEntity.ok(toXO(entity));
+        return ResponseEntity.ok(toXO(entity, repositoryAccess.visibility()));
     }
 
     @PutMapping("/{name}/members")
@@ -171,6 +184,7 @@ public class RepositoryController {
         // Update attributes
         var attrs = new java.util.HashMap<>(entity.getAttributes());
         attrs.put("group", Map.of("memberNames", memberNames));
+        requireMayGroup(entity.getAttributes(), attrs);
         entity.setAttributes(attrs);
         entity.setUpdatedAt(Instant.now());
         repositoryJpaRepository.save(entity);
@@ -187,12 +201,7 @@ public class RepositoryController {
                 .findByName(name)
                 .orElseThrow(() -> new NotFoundException("Repository not found: " + name));
 
-        var members = groupMemberJpaRepository.findByGroupRepoIdOrderBySortOrder(entity.getId());
-        var names = members.stream()
-                .map(m -> repositoryJpaRepository.findById(m.getMemberRepoId())
-                        .map(RepositoryEntity::getName).orElse("unknown"))
-                .toList();
-        return ResponseEntity.ok(names);
+        return ResponseEntity.ok(memberNames(entity, repositoryAccess.visibility()));
     }
 
     @DeleteMapping("/{name}")
@@ -202,6 +211,45 @@ public class RepositoryController {
                 .orElseThrow(() -> new NotFoundException("Repository not found: " + name));
         repositoryJpaRepository.delete(entity);
         return ResponseEntity.noContent().build();
+    }
+
+    /** Whether the caller manages this repository, which includes seeing it. */
+    private boolean mayChange(RepositoryEntity repo) {
+        return repositoryAccess.mayManage(RepositoryAction.READ, repo.getFormat(), repo.getName())
+                || repositoryAccess.mayManage(RepositoryAction.EDIT, repo.getFormat(), repo.getName());
+    }
+
+    /**
+     * The members of a group, without those whose names the caller may not know. Whoever may
+     * change the group gets them all: sending the list back must not remove any.
+     */
+    private List<String> memberNames(RepositoryEntity group, RepositoryAccess.Visibility visibility) {
+        boolean all = mayChange(group);
+        return groupMemberJpaRepository.findByGroupRepoIdOrderBySortOrder(group.getId()).stream()
+                .map(m -> repositoryJpaRepository.findById(m.getMemberRepoId()))
+                .filter(member -> all || member.filter(visibility::names).isPresent())
+                .map(member -> member.map(RepositoryEntity::getName).orElse("unknown"))
+                .toList();
+    }
+
+    /** Checks the repositories that a change adds to a group, as members or to upload to. */
+    private void requireMayGroup(Map<String, Object> before, Map<String, Object> after) {
+        var added = new LinkedHashSet<>(groupedRepositories(after));
+        added.removeAll(groupedRepositories(before));
+        added.forEach(repositoryAccess::requireMayGroup);
+    }
+
+    private static Set<String> groupedRepositories(Map<String, Object> attributes) {
+        var names = new LinkedHashSet<String>();
+        if (attributes.get("group") instanceof Map<?, ?> group) {
+            if (group.get("memberNames") instanceof List<?> members) {
+                members.forEach(member -> names.add(String.valueOf(member)));
+            }
+            if (group.get("writableMember") instanceof String writable && !writable.isBlank()) {
+                names.add(writable);
+            }
+        }
+        return names;
     }
 
     private static boolean isHosted(String type) {
@@ -322,19 +370,14 @@ public class RepositoryController {
         }
     }
 
-    private RepositoryXO toXO(RepositoryEntity entity) {
+    private RepositoryXO toXO(RepositoryEntity entity, RepositoryAccess.Visibility visibility) {
         String url = "/repository/" + entity.getName();
 
         // For group repos, include member names in attributes
         var attrs = entity.getAttributes();
         if ("GROUP".equalsIgnoreCase(entity.getType())) {
-            var members = groupMemberJpaRepository.findByGroupRepoIdOrderBySortOrder(entity.getId());
-            var memberNames = members.stream()
-                    .map(m -> repositoryJpaRepository.findById(m.getMemberRepoId())
-                            .map(RepositoryEntity::getName).orElse("unknown"))
-                    .toList();
             attrs = new java.util.HashMap<>(attrs);
-            attrs.put("group", Map.of("memberNames", memberNames));
+            attrs.put("group", Map.of("memberNames", memberNames(entity, visibility)));
         }
 
         long componentCount = componentJpaRepository.countByRepositoryId(entity.getId());
@@ -351,6 +394,18 @@ public class RepositoryController {
                 SecretAttributes.redact(attrs),
                 componentCount,
                 assetCount,
-                totalSize);
+                totalSize,
+                permissions(entity));
+    }
+
+    private RepositoryPermissionsXO permissions(RepositoryEntity repo) {
+        String format = repo.getFormat();
+        String name = repo.getName();
+        return new RepositoryPermissionsXO(
+                repositoryAccess.mayUse(RepositoryAction.ADD, format, name)
+                        || repositoryAccess.mayUse(RepositoryAction.EDIT, format, name),
+                repositoryAccess.mayDeleteArtifacts(format, name),
+                repositoryAccess.mayManage(RepositoryAction.EDIT, format, name),
+                repositoryAccess.mayManage(RepositoryAction.DELETE, format, name));
     }
 }

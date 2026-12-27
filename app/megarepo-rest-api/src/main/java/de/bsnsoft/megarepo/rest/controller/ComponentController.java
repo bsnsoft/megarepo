@@ -14,6 +14,7 @@ import de.bsnsoft.megarepo.repository.ComponentService;
 import de.bsnsoft.megarepo.rest.dto.common.PageResponse;
 import de.bsnsoft.megarepo.rest.dto.component.AssetXO;
 import de.bsnsoft.megarepo.rest.dto.component.ComponentXO;
+import de.bsnsoft.megarepo.security.rbac.RepositoryAccess;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.http.ResponseEntity;
@@ -42,18 +43,21 @@ public class ComponentController {
     private final RepositoryJpaRepository repositoryJpaRepository;
     private final GroupMemberJpaRepository groupMemberJpaRepository;
     private final ComponentService componentService;
+    private final RepositoryAccess repositoryAccess;
 
     public ComponentController(
             ComponentJpaRepository componentJpaRepository,
             AssetJpaRepository assetJpaRepository,
             RepositoryJpaRepository repositoryJpaRepository,
             GroupMemberJpaRepository groupMemberJpaRepository,
-            ComponentService componentService) {
+            ComponentService componentService,
+            RepositoryAccess repositoryAccess) {
         this.componentJpaRepository = componentJpaRepository;
         this.assetJpaRepository = assetJpaRepository;
         this.repositoryJpaRepository = repositoryJpaRepository;
         this.groupMemberJpaRepository = groupMemberJpaRepository;
         this.componentService = componentService;
+        this.repositoryAccess = repositoryAccess;
     }
 
     @GetMapping
@@ -108,10 +112,13 @@ public class ComponentController {
                 : componentJpaRepository.findByRepositoryIdIn(
                         memberRepoIds, PageRequest.of(page, PAGE_SIZE, Sort.by("name")));
 
+        // All of them, whoever may see the group may see what is in it. Members the caller has
+        // no right to are not named; their content appears as that of the group.
+        var visibility = repositoryAccess.visibility();
         var items = pageResult.getContent().stream()
                 .map(c -> {
                     RepositoryEntity memberRepo = repoById.get(c.getRepositoryId());
-                    return toXO(c, memberRepo != null ? memberRepo : groupRepo);
+                    return toXO(c, memberRepo != null && visibility.names(memberRepo) ? memberRepo : groupRepo);
                 })
                 .toList();
 
@@ -127,6 +134,7 @@ public class ComponentController {
 
         RepositoryEntity repo = repositoryJpaRepository
                 .findById(component.getRepositoryId())
+                .flatMap(repositoryAccess.visibility()::shownAs)
                 .orElseThrow(() -> new NotFoundException("Repository not found for component: " + id));
 
         return ResponseEntity.ok(toXO(component, repo));

@@ -133,6 +133,7 @@ class UpgradeFromReleaseTest {
                         .as("the firewall still refuses %s", refused).isEqualTo(403);
             }
             publishingWorks(old);
+            permissionsAreNotEnforced(admin, output);
         }
 
         Map<String, Long> rowsAfter = countRows(jdbcUrl);
@@ -233,6 +234,13 @@ class UpgradeFromReleaseTest {
         String deployer = basic("deployer", old.get("users").get("deployer").asText());
         assertThat(send("PUT", path, deployer, null, "new").statusCode()).isBetween(200, 201);
         assertThat(get(path, deployer, null).body()).isEqualTo("new".getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** Its roles were never tried out, so only an administrator may start to enforce them. */
+    private void permissionsAreNotEnforced(String admin, CapturedOutput output) throws Exception {
+        HttpResponse<byte[]> settings = get("/api/v1/security/repository-permissions", admin, null);
+        assertThat(JSON.readTree(settings.body()).get("enforced").asBoolean()).isFalse();
+        assertThat(output).contains("Repository permissions are not enforced");
     }
 
     private ConfigurableApplicationContext start(String jdbcUrl) {

@@ -3,6 +3,7 @@ package de.bsnsoft.megarepo.rest.controller;
 import de.bsnsoft.megarepo.repository.MetricsService;
 import de.bsnsoft.megarepo.repository.SystemMetrics;
 import de.bsnsoft.megarepo.repository.ThroughputMetrics;
+import de.bsnsoft.megarepo.security.rbac.RepositoryAccess;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -18,14 +19,19 @@ public class MetricsController {
     private static final int DEFAULT_WINDOW_MINUTES = 5;
 
     private final MetricsService metricsService;
+    private final RepositoryAccess repositoryAccess;
 
-    public MetricsController(MetricsService metricsService) {
+    public MetricsController(MetricsService metricsService, RepositoryAccess repositoryAccess) {
         this.metricsService = metricsService;
+        this.repositoryAccess = repositoryAccess;
     }
 
     @GetMapping
     public ResponseEntity<SystemMetrics> systemMetrics() {
-        return ResponseEntity.ok(metricsService.getSystemMetrics());
+        return ResponseEntity.ok(
+                repositoryAccess.seesEverything()
+                        ? metricsService.getSystemMetrics()
+                        : metricsService.getRepositoryMetrics(repositoryAccess.visibility()::names));
     }
 
     @GetMapping("/throughput")
