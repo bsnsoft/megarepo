@@ -6,6 +6,7 @@ import de.bsnsoft.megarepo.core.format.FormatResponse.ErrorResponse;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.core.repository.RepositoryType;
 import de.bsnsoft.megarepo.core.storage.BlobContent;
+import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
 import de.bsnsoft.megarepo.format.nuget.TestNupkgs;
 import de.bsnsoft.megarepo.format.nuget.meta.NupkgReader;
 import de.bsnsoft.megarepo.repository.assets.AssetStore;
@@ -53,7 +54,8 @@ class NugetPushHandlerTest {
 
     @BeforeEach
     void setUp() {
-        handler = new NugetPushHandler(assetStore, new NupkgReader(), new MultipartNupkgExtractor());
+        handler = new NugetPushHandler(
+                assetStore, mock(ComponentJpaRepository.class), new NupkgReader(), new MultipartNupkgExtractor());
         lenient().when(assetStore.receive(eq(REPO), any(), any())).thenAnswer(call -> {
             var received = new ByteArrayOutputStream();
             call.getArgument(2, BlobContent.class).writeTo(received);

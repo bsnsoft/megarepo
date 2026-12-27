@@ -84,7 +84,7 @@ class NugetRequestHandlerTest {
                 new RegistrationGenerator(componentRepository),
                 new NugetSearchService(componentRepository),
                 new NugetPushHandler(
-                        assetStore, new de.bsnsoft.megarepo.format.nuget.meta.NupkgReader(),
+                        assetStore, componentRepository, new de.bsnsoft.megarepo.format.nuget.meta.NupkgReader(),
                         new MultipartNupkgExtractor()),
                 new NugetCoordinateExtractor(),
                 new NugetProxyUrlRewriter(),

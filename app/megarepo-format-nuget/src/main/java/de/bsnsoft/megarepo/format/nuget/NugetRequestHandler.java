@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import de.bsnsoft.megarepo.core.format.CanonicalPaths;
 import de.bsnsoft.megarepo.core.format.FormatRequestHandler;
 import de.bsnsoft.megarepo.core.format.FormatResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.ContentResponse;
@@ -20,6 +21,7 @@ import de.bsnsoft.megarepo.format.nuget.index.FlatContainerGenerator;
 import de.bsnsoft.megarepo.format.nuget.index.RegistrationGenerator;
 import de.bsnsoft.megarepo.format.nuget.index.ServiceIndexGenerator;
 import de.bsnsoft.megarepo.format.nuget.naming.NugetNames;
+import de.bsnsoft.megarepo.format.nuget.naming.NugetPaths;
 import de.bsnsoft.megarepo.format.nuget.proxy.NugetProxyUrlRewriter;
 import de.bsnsoft.megarepo.format.nuget.proxy.UpstreamServiceIndexResolver;
 import de.bsnsoft.megarepo.format.nuget.proxy.UpstreamServiceIndexResolver.UpstreamResources;
@@ -73,7 +75,7 @@ import java.util.zip.GZIPInputStream;
  * are resolved against the upstream feed's service index and cached.
  */
 @Component
-public class NugetRequestHandler implements FormatRequestHandler {
+public class NugetRequestHandler implements FormatRequestHandler, CanonicalPaths {
 
     private static final Logger log = LoggerFactory.getLogger(NugetRequestHandler.class);
 
@@ -128,6 +130,11 @@ public class NugetRequestHandler implements FormatRequestHandler {
         this.coordinateExtractor = coordinateExtractor;
         this.proxyUrlRewriter = proxyUrlRewriter;
         this.v2FeedGenerator = v2FeedGenerator;
+    }
+
+    @Override
+    public String canonicalPath(String path) {
+        return NugetPaths.canonical(path);
     }
 
     // ── Hosted ──────────────────────────────────────────────────────────
@@ -248,7 +255,8 @@ public class NugetRequestHandler implements FormatRequestHandler {
             return value;
         }
         try {
-            return java.net.URLDecoder.decode(value, StandardCharsets.UTF_8);
+            // A plus sign is a space only in a query. In a version it begins the build metadata.
+            return java.net.URLDecoder.decode(value.replace("+", "%2B"), StandardCharsets.UTF_8);
         } catch (IllegalArgumentException e) {
             return value; // malformed encoding — match against the raw form
         }
@@ -309,13 +317,16 @@ public class NugetRequestHandler implements FormatRequestHandler {
     }
 
     private FormatResponse deletePackageVersion(RepositoryConfig repo, String idLower, String versionLower) {
-        Optional<ComponentEntity> componentOpt = componentRepository
-                .findByRepositoryIdAndNamespaceAndNameAndVersion(repo.id(), null, idLower, versionLower);
-        if (componentOpt.isEmpty()) {
+        // A component has the version as its author has written it.
+        List<ComponentEntity> components = componentRepository
+                .findByRepositoryIdAndNamespaceAndName(repo.id(), null, idLower).stream()
+                .filter(component -> versionLower.equals(NugetNames.lowerVersion(component.getVersion())))
+                .toList();
+        if (components.isEmpty()) {
             return new NotFoundResponse("Package not found: " + idLower + " " + versionLower);
         }
 
-        assetStore.deleteComponent(componentOpt.get().getId());
+        components.forEach(component -> assetStore.deleteComponent(component.getId()));
 
         log.info("Deleted NuGet package {} {} from repository {}", idLower, versionLower, repo.name());
         return new ContentResponse(InputStream.nullInputStream(), "application/json", 0, Map.of(), Map.of());

@@ -1,5 +1,6 @@
 package de.bsnsoft.megarepo.repository;
 
+import de.bsnsoft.megarepo.core.format.CanonicalPaths;
 import de.bsnsoft.megarepo.core.format.FormatPlugin;
 import de.bsnsoft.megarepo.core.format.FormatRegistry;
 import de.bsnsoft.megarepo.core.format.FormatRequestHandler;
@@ -111,6 +112,7 @@ public class RepositoryRouter {
                     "Repository '%s' is offline".formatted(repoName));
             return;
         }
+        path = canonicalPath(repo, path);
 
         FormatResponse formatResponse;
         // The repository the firewall has to judge, which is not always the one
@@ -382,6 +384,7 @@ public class RepositoryRouter {
                     "DELETE is only supported for hosted repositories");
             return;
         }
+        path = canonicalPath(repo, path);
 
         FormatPlugin plugin = formatRegistry.getPlugin(repo.format());
         FormatRequestHandler handler = plugin.getRequestHandler();
@@ -423,6 +426,13 @@ public class RepositoryRouter {
         // PATCH is used by Docker Registry V2 API for chunked blob uploads.
         // Route through the same path as PUT — the format handler differentiates.
         handlePut(repoName, request, response);
+    }
+
+    /** Several paths can name the same file; from here on there is only the one it is stored under. */
+    private String canonicalPath(RepositoryConfig repo, String path) {
+        return formatRegistry.getPlugin(repo.format()).getRequestHandler() instanceof CanonicalPaths paths
+                ? paths.canonicalPath(path)
+                : path;
     }
 
     /**

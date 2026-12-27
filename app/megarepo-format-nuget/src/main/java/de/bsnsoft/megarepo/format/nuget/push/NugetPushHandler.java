@@ -9,6 +9,8 @@ import de.bsnsoft.megarepo.core.format.FormatResponse.CreatedResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.ErrorResponse;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.core.storage.BlobContent;
+import de.bsnsoft.megarepo.database.entity.ComponentEntity;
+import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
 import de.bsnsoft.megarepo.format.nuget.meta.NupkgReader;
 import de.bsnsoft.megarepo.format.nuget.meta.NuspecMetadata;
 import de.bsnsoft.megarepo.format.nuget.naming.NugetNames;
@@ -48,13 +50,18 @@ public class NugetPushHandler {
     private static final Logger log = LoggerFactory.getLogger(NugetPushHandler.class);
 
     private final AssetStore assetStore;
+    private final ComponentJpaRepository components;
     private final NupkgReader nupkgReader;
     private final MultipartNupkgExtractor multipartExtractor;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     public NugetPushHandler(
-            AssetStore assetStore, NupkgReader nupkgReader, MultipartNupkgExtractor multipartExtractor) {
+            AssetStore assetStore,
+            ComponentJpaRepository components,
+            NupkgReader nupkgReader,
+            MultipartNupkgExtractor multipartExtractor) {
         this.assetStore = assetStore;
+        this.components = components;
         this.nupkgReader = nupkgReader;
         this.multipartExtractor = multipartExtractor;
     }
@@ -144,8 +151,8 @@ public class NugetPushHandler {
             String clientIp) {
         NuspecMetadata metadata = manifest.metadata();
         String idLower = NugetNames.lowerId(metadata.id());
-        String version = NugetNames.normalizeVersion(metadata.version());
-        String versionLower = version.toLowerCase(Locale.ROOT);
+        String versionLower = NugetNames.lowerVersion(metadata.version());
+        String version = nameOfVersion(repo, idLower, metadata.version());
 
         String basePath = "v3-flatcontainer/" + idLower + "/" + versionLower + "/";
         String nupkgPath = basePath + idLower + "." + versionLower + ".nupkg";
@@ -165,6 +172,19 @@ public class NugetPushHandler {
             log.info("Pushed NuGet package {} {} to repository {}", metadata.id(), version, repo.name());
         }
         return result;
+    }
+
+    /**
+     * What the component of this version is called: as the author has written it, normalized. If
+     * there is a component that only differs in case, it is the same version, and keeps its name.
+     */
+    private String nameOfVersion(RepositoryConfig repo, String idLower, String declared) {
+        String version = NugetNames.normalizeVersion(declared);
+        return components.findByRepositoryIdAndNamespaceAndName(repo.id(), null, idLower).stream()
+                .map(ComponentEntity::getVersion)
+                .filter(version::equalsIgnoreCase)
+                .findFirst()
+                .orElse(version);
     }
 
     private Map<String, Object> withMetadata(Map<String, Object> existing, NuspecMetadata metadata) {

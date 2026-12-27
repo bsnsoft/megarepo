@@ -922,7 +922,7 @@ their personal access token, so it is available without any API scripting on the
 > persistent, individually revocable personal-access-token model is planned; see
 > the changelog.
 
-Pushing an already existing version returns `409 Conflict` — NuGet versions are immutable. A version can be removed with `dotnet nuget delete MyPackage 1.0.0 --source megarepo --api-key "$TOKEN"` (this deletes the package version; MegaRepo does not keep unlisted-but-restorable versions).
+Pushing an already existing version returns `409 Conflict` — NuGet versions are immutable, whatever the write policy of the repository. `1.0`, `1.0.0` and `1.0.0+build.7` are the same version, and so are `1.0.0-Beta` and `1.0.0-beta`. A version can be removed with `dotnet nuget delete MyPackage 1.0.0 --source megarepo --api-key "$TOKEN"` (this deletes the package version; MegaRepo does not keep unlisted-but-restorable versions).
 
 **Restore** works against the same source:
 

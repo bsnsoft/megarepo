@@ -36,6 +36,12 @@ in the upgrade guide.
   and the REST API, and to `npm publish` with several versions.
 - **An index page of PyPI cannot interfere with a download** — refreshing it while one of its
   files was being fetched could take the content away from that file.
+- **A NuGet version is the same one, whatever its spelling** — `1.0.0-Beta` could not be deleted
+  with `dotnet nuget delete`, and `1.0` or `1.0.0+build.7` found nothing where `1.0.0` was
+  stored. Ids and versions are compared the way NuGet does it now: case does not count, `1.0`
+  is `1.0.0`, and neither does anything after a `+`. This applies to publishing, downloading,
+  deleting and the metadata, to hosted, proxy and group repositories, and **to both firewalls**:
+  they did not recognize a package whose URL was not in lower case, and let it through.
 - **A full disk is not the client's fault** — `npm publish` answered every storage failure with
   400 "Invalid publish payload". It is 500 now, as in the other formats.
 
