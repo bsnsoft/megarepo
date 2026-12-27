@@ -6,6 +6,7 @@ import de.bsnsoft.megarepo.core.format.FormatRequestHandler;
 import de.bsnsoft.megarepo.core.format.FormatResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.ContentResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.CreatedResponse;
+import de.bsnsoft.megarepo.core.format.FormatResponse.EmptyResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.ErrorResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.ErrorResponseWithHeaders;
 import de.bsnsoft.megarepo.core.format.FormatResponse.NotFoundResponse;
@@ -439,7 +440,9 @@ public class RepositoryRouter {
         FormatResponse formatResponse = handler.handleHostedDelete(repo, path, request);
         writeResponse(formatResponse, request, response);
 
-        if (!(formatResponse instanceof ErrorResponse) && !(formatResponse instanceof NotFoundResponse)) {
+        if (!(formatResponse instanceof ErrorResponse)
+                && !(formatResponse instanceof ErrorResponseWithHeaders)
+                && !(formatResponse instanceof NotFoundResponse)) {
             String user = currentUser(request);
             auditService.logDelete(user, repoName, path, repo.format(), clientIp(request));
             activityBroadcaster.broadcast(new ActivityEvent(
@@ -550,6 +553,10 @@ public class RepositoryRouter {
             case ErrorResponse error -> sendError(response, error.statusCode(), error.message());
             case ErrorResponseWithHeaders errorWithHeaders -> writeErrorWithHeaders(errorWithHeaders, response);
             case CreatedResponse created -> writeCreatedResponse(created, response);
+            case EmptyResponse empty -> {
+                response.setStatus(empty.statusCode());
+                empty.headers().forEach(response::setHeader);
+            }
             case RedirectResponse redirect -> {
                 String location = redirect.location();
                 // Prevent unsafe redirects: block javascript:, data:, and protocol-relative URLs
@@ -633,6 +640,12 @@ public class RepositoryRouter {
             return;
         }
 
+        Optional<ByteRange> range = requestedRange(content, request);
+        if (range.isPresent()) {
+            writeRange(content, range.get(), response);
+            return;
+        }
+
         // Stream the content
         try (var inputStream = content.content()) {
             if (inputStream != null) {
@@ -640,6 +653,48 @@ public class RepositoryRouter {
                 inputStream.transferTo(out);
                 out.flush();
             }
+        }
+    }
+
+    /**
+     * The part of the content the client wants. A format offers this by setting
+     * {@code Accept-Ranges: bytes} on its response; for all others the header is ignored,
+     * and the client gets the whole file.
+     */
+    private static Optional<ByteRange> requestedRange(ContentResponse content, HttpServletRequest request) {
+        Map<String, String> headers = content.headers();
+        if (headers == null || !"bytes".equals(headers.get("Accept-Ranges")) || content.contentLength() < 0) {
+            return Optional.empty();
+        }
+        // "Only if it is still the same file": a client that continues a download.
+        String condition = request.getHeader("If-Range");
+        if (condition != null && !condition.equals(headers.get("ETag"))) {
+            return Optional.empty();
+        }
+        return ByteRange.parse(request.getHeader("Range"), content.contentLength());
+    }
+
+    private static void writeRange(ContentResponse content, ByteRange range, HttpServletResponse response)
+            throws IOException {
+        try (var inputStream = content.content()) {
+            response.setHeader("Content-Range", range.contentRange(content.contentLength()));
+            if (!range.isSatisfiable()) {
+                response.setStatus(HttpServletResponse.SC_REQUESTED_RANGE_NOT_SATISFIABLE);
+                response.setContentLengthLong(0);
+                return;
+            }
+            response.setStatus(HttpServletResponse.SC_PARTIAL_CONTENT);
+            response.setContentLengthLong(range.length());
+            inputStream.skipNBytes(range.first());
+            OutputStream out = response.getOutputStream();
+            byte[] buffer = new byte[8192];
+            long left = range.length();
+            int count;
+            while (left > 0 && (count = inputStream.read(buffer, 0, (int) Math.min(buffer.length, left))) != -1) {
+                out.write(buffer, 0, count);
+                left -= count;
+            }
+            out.flush();
         }
     }
 
