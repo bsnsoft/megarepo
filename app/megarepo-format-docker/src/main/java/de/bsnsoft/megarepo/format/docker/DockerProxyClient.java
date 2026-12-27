@@ -2,10 +2,13 @@ package de.bsnsoft.megarepo.format.docker;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import de.bsnsoft.megarepo.core.exception.ValidationException;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
-import de.bsnsoft.megarepo.core.validation.UrlSsrfValidator;
 import de.bsnsoft.megarepo.repository.proxy.RemoteHttpClient;
+import de.bsnsoft.megarepo.repository.proxy.UpstreamAvailability;
+import de.bsnsoft.megarepo.repository.proxy.UpstreamPatience;
+import de.bsnsoft.megarepo.repository.proxy.UpstreamRequest;
+import de.bsnsoft.megarepo.repository.proxy.UpstreamTimeoutException;
+import de.bsnsoft.megarepo.repository.proxy.UpstreamTooSlowException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -13,18 +16,10 @@ import org.springframework.stereotype.Component;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.net.Authenticator;
-import java.net.InetAddress;
-import java.net.InetSocketAddress;
-import java.net.PasswordAuthentication;
-import java.net.Proxy;
-import java.net.ProxySelector;
 import java.net.URI;
 import java.net.URLEncoder;
-import java.net.UnknownHostException;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
+import java.net.http.HttpConnectTimeoutException;
+import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
@@ -33,9 +28,11 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -67,6 +64,7 @@ public class DockerProxyClient {
     private static final Pattern CHALLENGE_PARAMETER = Pattern.compile("(\\w+)\\s*=\\s*(?:\"([^\"]*)\"|([^\\s,\"]+))");
 
     private final RemoteHttpClient remoteHttpClient;
+    private final UpstreamAvailability availability;
     private final Duration readTimeout;
     private final String userAgent;
     private final Map<String, String> tokenServers = new HashMap<>();
@@ -74,10 +72,6 @@ public class DockerProxyClient {
 
     /** The {@code Authorization} header that worked last, so that not every request starts with a 401. */
     private final Map<LoginKey, Login> logins = new ConcurrentHashMap<>();
-
-    private final Map<DockerUpstream.HttpProxy, Client> clientsWithOwnProxy = new ConcurrentHashMap<>();
-    private volatile HttpClient sharedClient;
-    private volatile Client defaultClient;
 
     private record LoginKey(UUID repositoryId, DockerUpstream upstream, String image) {}
 
@@ -87,20 +81,14 @@ public class DockerProxyClient {
         }
     }
 
-    /**
-     * @param proxyAuthorization the login for the forward proxy, {@code null} if it needs none.
-     *     An {@link Authenticator} is the usual way, but with one the JDK client silently drops
-     *     every {@code Authorization} header set by the caller, and with it our login at the
-     *     registry. The JDK sends {@code Proxy-*} headers to the proxy only.
-     */
-    private record Client(HttpClient http, String proxyAuthorization) {}
-
     public DockerProxyClient(
             RemoteHttpClient remoteHttpClient,
+            UpstreamAvailability availability,
             @Value("${megarepo.proxy.read-timeout:30s}") Duration readTimeout,
             @Value("${megarepo.proxy.user-agent:MegaRepo/1.0}") String userAgent,
             DockerProperties properties) {
         this.remoteHttpClient = remoteHttpClient;
+        this.availability = availability;
         this.readTimeout = readTimeout;
         this.userAgent = userAgent;
         DockerUpstream.DOCKER_HUB_HOSTS.forEach(host -> this.tokenServers.put(host, "auth.docker.io"));
@@ -115,7 +103,8 @@ public class DockerProxyClient {
     }
 
     /**
-     * Sends a request to the upstream registry of a proxy repository.
+     * Sends a request to the upstream registry of a proxy repository, unless that did not answer
+     * a moment ago. A group in a hurry ({@link UpstreamPatience}) does not wait long either.
      *
      * @param method {@code GET} or {@code HEAD}
      * @param image  the name of the image at the upstream, which is what the login is for
@@ -127,6 +116,17 @@ public class DockerProxyClient {
     public UpstreamResponse send(
             String method, RepositoryConfig repo, String image, String path, Map<String, String> headers)
             throws IOException {
+        var answer = new AtomicReference<UpstreamResponse>();
+        availability.ask(repo, () -> {
+            answer.set(sendNow(method, repo, image, path, headers));
+            return null;
+        });
+        return answer.get();
+    }
+
+    private UpstreamResponse sendNow(
+            String method, RepositoryConfig repo, String image, String path, Map<String, String> headers)
+            throws IOException {
         DockerUpstream upstream = DockerUpstream.of(repo);
         URI registry = upstream.uri();
         URI target = toUri(upstream.url() + path);
@@ -134,25 +134,25 @@ public class DockerProxyClient {
 
         Login login = logins.get(key);
         String authorization = login == null || login.isExpired() ? null : login.authorization();
-        HttpResponse<InputStream> response = exchange(method, target, registry, authorization, headers, upstream);
-        if (response.statusCode() == 401 && sameServer(response.uri(), registry)) {
-            bodyOf(response).close();
+        var response = exchange(method, target, registry, authorization, headers, upstream);
+        if (response.status() == 401 && sameServer(response.uri(), registry)) {
+            response.close();
             logins.remove(key);
-            Login fresh = login(response.headers().allValues("WWW-Authenticate"), upstream, image);
+            Login fresh = login(response.headers("WWW-Authenticate"), upstream, image);
             if (fresh == null) {
                 return new UpstreamResponse(response, InputStream.nullInputStream());
             }
             response = exchange(method, target, registry, fresh.authorization(), headers, upstream);
-            if (response.statusCode() == 401 && fresh.authorization().startsWith("Basic ")) {
-                bodyOf(response).close();
+            if (response.status() == 401 && fresh.authorization().startsWith("Basic ")) {
+                response.close();
                 throw new UpstreamLoginException(registry.getHost());
             }
-            if (response.statusCode() != 401) {
+            if (response.status() != 401) {
                 logins.values().removeIf(Login::isExpired);
                 logins.put(key, fresh);
             }
         }
-        return new UpstreamResponse(response, new TimedInputStream(bodyOf(response), readTimeout, target.getHost()));
+        return new UpstreamResponse(response, new TimedInputStream(response.body(), readTimeout, target.getHost()));
     }
 
     // ---- Login ----
@@ -195,18 +195,17 @@ public class DockerProxyClient {
             }
         }
 
-        HttpResponse<InputStream> response =
-                exchange("GET", tokenServer, tokenServer, authorization, Map.of(), upstream);
-        try (InputStream body = new TimedInputStream(bodyOf(response), readTimeout, tokenServer.getHost())) {
-            if (response.statusCode() == 429) {
+        var response = exchange("GET", tokenServer, tokenServer, authorization, Map.of(), upstream);
+        try (InputStream body = new TimedInputStream(response.body(), readTimeout, tokenServer.getHost())) {
+            if (response.status() == 429) {
                 throw new UpstreamRateLimitException(
-                        tokenServer.getHost(), response.headers().firstValue("Retry-After").orElse(null));
+                        tokenServer.getHost(), response.header("Retry-After").orElse(null));
             }
-            if (authorization != null && (response.statusCode() == 401 || response.statusCode() == 403)) {
+            if (authorization != null && (response.status() == 401 || response.status() == 403)) {
                 throw new UpstreamLoginException(tokenServer.getHost());
             }
-            if (response.statusCode() != 200) {
-                log.warn("Token server {} answered with status {}", tokenServer.getHost(), response.statusCode());
+            if (response.status() != 200) {
+                log.warn("Token server {} answered with status {}", tokenServer.getHost(), response.status());
                 return null;
             }
             JsonNode answer = objectMapper.readTree(body);
@@ -246,7 +245,7 @@ public class DockerProxyClient {
      * @param home          the only server that gets the {@code Authorization} header
      * @param authorization {@code null} for none
      */
-    private HttpResponse<InputStream> exchange(
+    private de.bsnsoft.megarepo.repository.proxy.UpstreamResponse exchange(
             String method,
             URI target,
             URI home,
@@ -254,31 +253,20 @@ public class DockerProxyClient {
             Map<String, String> headers,
             DockerUpstream upstream)
             throws IOException {
-        Client client = clientFor(upstream);
+        Optional<Duration> patience = UpstreamPatience.limit().filter(limit -> limit.compareTo(readTimeout) < 0);
         for (int redirects = 0; redirects <= MAX_REDIRECTS; redirects++) {
-            requireAllowedTarget(target, client.http());
-            var request = HttpRequest.newBuilder(target)
-                    .method(method, HttpRequest.BodyPublishers.noBody())
-                    .header("User-Agent", userAgent)
-                    .timeout(readTimeout);
-            headers.forEach(request::header);
+            var requestHeaders = new HashMap<>(headers);
+            requestHeaders.put("User-Agent", userAgent);
             if (authorization != null && sameServer(target, home)) {
-                request.header("Authorization", authorization);
+                requestHeaders.put("Authorization", authorization);
             }
-            if (client.proxyAuthorization() != null) {
-                request.header("Proxy-Authorization", client.proxyAuthorization());
-            }
-
-            HttpResponse<InputStream> response = send(client.http(), request.build());
-            if (response.statusCode() == 407) {
-                bodyOf(response).close();
-                throw new IOException("The HTTP proxy does not accept its login (status 407)");
-            }
-            String location = response.headers().firstValue("Location").orElse(null);
-            if (!REDIRECTS.contains(response.statusCode()) || location == null) {
+            var response = exchange(new UpstreamRequest(
+                    method, target, requestHeaders, patience.orElse(readTimeout), httpProxyOf(upstream)), patience);
+            String location = response.header("Location").orElse(null);
+            if (!REDIRECTS.contains(response.status()) || location == null) {
                 return response;
             }
-            bodyOf(response).close();
+            response.close();
             URI next = target.resolve(toUri(location));
             if ("https".equalsIgnoreCase(target.getScheme()) && !"https".equalsIgnoreCase(next.getScheme())) {
                 throw new IOException("Refused a redirect from https to " + next.getScheme() + ": " + next.getHost());
@@ -288,94 +276,31 @@ public class DockerProxyClient {
         throw new IOException("More than " + MAX_REDIRECTS + " redirects, starting at " + home.getHost());
     }
 
-    private static HttpResponse<InputStream> send(HttpClient client, HttpRequest request) throws IOException {
+    private de.bsnsoft.megarepo.repository.proxy.UpstreamResponse exchange(
+            UpstreamRequest request, Optional<Duration> patience) throws IOException {
         try {
-            return client.send(request, HttpResponse.BodyHandlers.ofInputStream());
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new IOException("Docker proxy request interrupted: " + request.uri().getHost(), e);
+            return remoteHttpClient.upstreamHttpClient().exchange(request);
+        } catch (HttpConnectTimeoutException e) {
+            throw e;
+        } catch (HttpTimeoutException e) {
+            String message = "%s did not answer within %d ms"
+                    .formatted(request.uri().getHost(), request.timeout().toMillis());
+            throw patience.isPresent()
+                    ? new UpstreamTooSlowException(message, e)
+                    : new UpstreamTimeoutException(message, e);
         }
     }
 
-    /** The body is {@code null} when the forward proxy refuses to open a connection. */
-    private static InputStream bodyOf(HttpResponse<InputStream> response) {
-        return response.body() == null ? InputStream.nullInputStream() : response.body();
-    }
-
-    /**
-     * A copy of the client all proxy repositories use, so that the outbound proxy applies to
-     * Docker as well. It does not follow redirects: that is up to {@link #exchange}, which
-     * knows where the credentials may go.
-     */
-    private Client clientFor(DockerUpstream upstream) {
-        if (upstream.httpProxy() != null) {
-            return clientsWithOwnProxy.computeIfAbsent(upstream.httpProxy(), proxy -> buildClient(
-                    ProxySelector.of(new InetSocketAddress(proxy.host(), proxy.port())),
-                    proxy.username() == null || proxy.password() == null
-                            ? null
-                            : basicAuthorization(proxy.username(), proxy.password())));
-        }
-        // Asked every time, because it is replaced when the proxy settings are changed in the UI.
-        HttpClient shared = remoteHttpClient.upstreamHttpClient();
-        if (shared != sharedClient) {
-            synchronized (this) {
-                defaultClient = buildClient(shared.proxy().orElse(null), proxyLogin(shared));
-                sharedClient = shared;
-            }
-        }
-        return defaultClient;
-    }
-
-    private Client buildClient(ProxySelector proxy, String proxyAuthorization) {
-        HttpClient shared = remoteHttpClient.upstreamHttpClient();
-        var builder = HttpClient.newBuilder()
-                .followRedirects(HttpClient.Redirect.NEVER)
-                .sslContext(shared.sslContext())
-                .version(shared.version());
-        shared.connectTimeout().ifPresent(builder::connectTimeout);
-        if (proxy != null) {
-            builder.proxy(proxy);
-        }
-        return new Client(builder.build(), proxyAuthorization);
-    }
-
-    private static String proxyLogin(HttpClient client) {
-        PasswordAuthentication login = client.authenticator()
-                .map(authenticator -> authenticator.requestPasswordAuthenticationInstance(
-                        null, null, 0, "http", null, "basic", null, Authenticator.RequestorType.PROXY))
-                .orElse(null);
-        return login == null ? null : basicAuthorization(login.getUserName(), new String(login.getPassword()));
+    private static RemoteHttpClient.HttpProxyConfig httpProxyOf(DockerUpstream upstream) {
+        DockerUpstream.HttpProxy own = upstream.httpProxy();
+        return own == null
+                ? null
+                : new RemoteHttpClient.HttpProxyConfig(own.host(), own.port(), own.username(), own.password());
     }
 
     static String basicAuthorization(String username, String password) {
         return "Basic " + Base64.getEncoder()
                 .encodeToString((username + ":" + password).getBytes(StandardCharsets.UTF_8));
-    }
-
-    /**
-     * Refuses internal addresses, for every single hop. Behind a forward proxy it is often the
-     * proxy alone that can resolve public names. An address MegaRepo does not know is one it
-     * does not connect to, so there is nothing to refuse then.
-     */
-    private static void requireAllowedTarget(URI target, HttpClient client) throws IOException {
-        if (target.getHost() != null && goesThroughProxy(target, client)) {
-            try {
-                InetAddress.getAllByName(target.getHost());
-            } catch (UnknownHostException e) {
-                return;
-            }
-        }
-        try {
-            UrlSsrfValidator.validateUrlNotInternal(target.toString());
-        } catch (ValidationException e) {
-            throw new IOException(e.getMessage(), e);
-        }
-    }
-
-    private static boolean goesThroughProxy(URI target, HttpClient client) {
-        ProxySelector selector = client.proxy().orElseGet(ProxySelector::getDefault);
-        return selector != null
-                && selector.select(target).stream().noneMatch(proxy -> proxy.type() == Proxy.Type.DIRECT);
     }
 
     private static URI toUri(String url) throws IOException {
@@ -425,19 +350,20 @@ public class DockerProxyClient {
     }
 
     /** The answer of the upstream. */
-    public record UpstreamResponse(HttpResponse<?> response, InputStream body) implements AutoCloseable {
+    public record UpstreamResponse(
+            de.bsnsoft.megarepo.repository.proxy.UpstreamResponse response, InputStream body) implements AutoCloseable {
 
         int status() {
-            return response.statusCode();
+            return response.status();
         }
 
         /** @return the header, or {@code null} */
         String header(String name) {
-            return response.headers().firstValue(name).orElse(null);
+            return response.header(name).orElse(null);
         }
 
         long contentLength() {
-            return response.headers().firstValueAsLong("Content-Length").orElse(-1);
+            return response.contentLength();
         }
 
         @Override

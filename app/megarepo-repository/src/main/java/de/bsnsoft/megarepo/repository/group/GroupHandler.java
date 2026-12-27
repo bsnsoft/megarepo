@@ -104,14 +104,17 @@ public class GroupHandler {
      * if no other member has the path, it is asked again and gets all the time it needs.
      */
     public GroupResponse handleGet(RepositoryConfig groupRepo, String path, HttpServletRequest request) {
-        List<RepositoryConfig> members = groupMemberResolver.resolveMembers(groupRepo);
-        if (members.isEmpty()) {
-            return GroupResponse.ofGroup(
-                    new NotFoundResponse("Group '%s' has no online members".formatted(groupRepo.name())));
-        }
-
         FormatPlugin plugin = formatRegistry.getPlugin(groupRepo.format());
         FormatRequestHandler handler = plugin.getRequestHandler();
+        if (handler.isAnsweredByGroup(path)) {
+            return GroupResponse.ofGroup(handler.handleGroupGet(groupRepo, path, request));
+        }
+
+        List<RepositoryConfig> members = groupMemberResolver.resolveMembers(groupRepo);
+        if (members.isEmpty()) {
+            return GroupResponse.ofGroup(handler.groupRefusal(
+                    path, new NotFoundResponse("Group '%s' has no online members".formatted(groupRepo.name()))));
+        }
 
         if (handler.isMetadataPath(path)) {
             return GroupResponse.ofGroup(handler.isFirstHitMetadata(path)
@@ -150,8 +153,9 @@ public class GroupHandler {
 
         Optional<RepositoryConfig> writableMember = groupMemberResolver.getWritableMember(groupRepo);
         if (writableMember.isEmpty()) {
-            return GroupResponse.ofGroup(new ErrorResponse(
-                    405, "Group repository '%s' has no writable member".formatted(groupRepo.name())));
+            return GroupResponse.ofGroup(formatRegistry.getPlugin(groupRepo.format()).getRequestHandler().groupRefusal(
+                    path, new ErrorResponse(
+                            405, "Group repository '%s' has no writable member".formatted(groupRepo.name()))));
         }
 
         RepositoryConfig member = writableMember.get();
@@ -182,7 +186,7 @@ public class GroupHandler {
         Optional<GroupResponse> answer = search(path, request, members, handler, failedMembers);
         answer.ifPresent(found -> log.debug(
                 "Group '{}': artifact '{}' found in member '{}'", groupRepo.name(), path, found.servedBy().name()));
-        return answer.orElseGet(() -> GroupResponse.ofGroup(nobodyHasIt(groupRepo, path, failedMembers)));
+        return answer.orElseGet(() -> GroupResponse.ofGroup(nobodyHasIt(handler, groupRepo, path, failedMembers)));
     }
 
     /**
@@ -230,7 +234,7 @@ public class GroupHandler {
         List<String> failedMembers = new ArrayList<>();
         return search(path, request, members, handler, failedMembers)
                 .map(found -> markIncomplete(groupRepo, path, found.response(), failedMembers))
-                .orElseGet(() -> nobodyHasIt(groupRepo, path, failedMembers));
+                .orElseGet(() -> nobodyHasIt(handler, groupRepo, path, failedMembers));
     }
 
     private FormatResponse handleMetadataGet(
@@ -279,7 +283,7 @@ public class GroupHandler {
             // Not every path can be merged; then the first answer stands.
             result = handler.mergeMetadata(groupRepo, path, memberResponses).orElse(firstAnswer);
             return result == null
-                    ? nobodyHasIt(groupRepo, path, failedMembers)
+                    ? nobodyHasIt(handler, groupRepo, path, failedMembers)
                     : markIncomplete(groupRepo, path, result, failedMembers);
         } finally {
             for (FormatResponse memberResponse : memberResponses) {
@@ -307,16 +311,17 @@ public class GroupHandler {
         return !response.isNotFound();
     }
 
-    private static FormatResponse nobodyHasIt(RepositoryConfig groupRepo, String path, List<String> failedMembers) {
+    private static FormatResponse nobodyHasIt(
+            FormatRequestHandler handler, RepositoryConfig groupRepo, String path, List<String> failedMembers) {
         if (failedMembers.isEmpty()) {
-            return new NotFoundResponse(
-                    "'%s' not found in any member of group '%s'".formatted(path, groupRepo.name()));
+            return handler.groupRefusal(path, new NotFoundResponse(
+                    "'%s' not found in any member of group '%s'".formatted(path, groupRepo.name())));
         }
         log.warn("Group '{}': '{}' not found, but these members could not be asked: {}",
                 groupRepo.name(), path, failedMembers);
-        return ErrorResponseWithHeaders.readable(502,
+        return handler.groupRefusal(path, ErrorResponseWithHeaders.readable(502,
                 "'%s' not found in group '%s', but these members could not be asked: %s"
-                        .formatted(path, groupRepo.name(), String.join(", ", failedMembers)));
+                        .formatted(path, groupRepo.name(), String.join(", ", failedMembers))));
     }
 
     /**

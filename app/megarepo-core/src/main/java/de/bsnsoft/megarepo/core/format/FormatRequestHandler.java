@@ -34,4 +34,22 @@ public interface FormatRequestHandler {
     }
 
     Optional<FormatResponse> mergeMetadata(RepositoryConfig groupRepo, String path, List<FormatResponse> memberResponses);
+
+    /**
+     * Whether a group answers this path by itself, with {@link #handleGroupGet}, because it is
+     * about the client and the group and not about anything a member could have.
+     */
+    default boolean isAnsweredByGroup(String path) {
+        return false;
+    }
+
+    /**
+     * The words for a refusal that comes from a group and not from a member: nobody has the path,
+     * members could not be asked, or there is nowhere to store an upload.
+     *
+     * @param general the refusal in the general form, which is also the default
+     */
+    default FormatResponse groupRefusal(String path, FormatResponse general) {
+        return general;
+    }
 }

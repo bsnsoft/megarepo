@@ -1,0 +1,376 @@
+package de.bsnsoft.megarepo.format.docker;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.sun.net.httpserver.HttpServer;
+import de.bsnsoft.megarepo.core.format.FormatRegistry;
+import de.bsnsoft.megarepo.core.format.FormatResponse;
+import de.bsnsoft.megarepo.core.format.FormatResponse.ContentResponse;
+import de.bsnsoft.megarepo.core.format.FormatResponse.ErrorResponseWithHeaders;
+import de.bsnsoft.megarepo.core.network.OutboundNetwork;
+import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
+import de.bsnsoft.megarepo.core.repository.RepositoryType;
+import de.bsnsoft.megarepo.repository.group.GroupHandler;
+import de.bsnsoft.megarepo.repository.group.GroupHandler.GroupResponse;
+import de.bsnsoft.megarepo.repository.group.GroupMemberResolver;
+import de.bsnsoft.megarepo.repository.proxy.OutboundProxyProperties;
+import de.bsnsoft.megarepo.repository.proxy.RemoteHttpClient;
+import de.bsnsoft.megarepo.repository.proxy.UpstreamAvailability;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.time.Duration;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.stream.StreamSupport;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.when;
+
+/**
+ * A group of two hosted repositories and a proxy, in front of a registry on the internet that
+ * is reached through a forward proxy.
+ */
+class DockerGroupTest extends DockerRegistryTest {
+
+    private static final ObjectMapper JSON = new ObjectMapper();
+
+    /** What the internet has, by host and path. The status alone is an answer as well. */
+    private final Map<String, Object> internet = new HashMap<>();
+    private final List<String> asked = new CopyOnWriteArrayList<>();
+    private HttpServer forwardProxy;
+
+    private RepositoryConfig second;
+    private RepositoryConfig hub;
+    private RepositoryConfig group;
+    private GroupHandler groups;
+
+    @BeforeEach
+    void createGroup() {
+        second = repository("docker-second", RepositoryType.HOSTED, Map.of());
+        hub = repository("docker-hub", RepositoryType.PROXY, Map.of("proxy", Map.of("remoteUrl", "http://hub.example")));
+        group = group(Map.of("group", Map.of("writableMember", "docker-second")), hosted, second, hub);
+        var formats = new FormatRegistry();
+        formats.register(new DockerFormatPlugin(registry, new DockerCoordinateExtractor()));
+        groups = new GroupHandler(new GroupMemberResolver(repositories), formats, Duration.ofMillis(300));
+    }
+
+    private RepositoryConfig group(Map<String, Object> attributes, RepositoryConfig... members) {
+        jdbc.update("DELETE FROM repositories WHERE name = 'docker-all'");
+        RepositoryConfig created = repository("docker-all", RepositoryType.GROUP, attributes);
+        when(repositories.getRepository(any())).thenAnswer(call -> List.of(hosted, second, hub, created).stream()
+                .filter(repository -> repository.name().equals(call.getArgument(0)))
+                .findFirst());
+        when(repositories.getGroupMembers(created.id())).thenReturn(List.of(members));
+        return created;
+    }
+
+    @AfterEach
+    void stop() {
+        RequestContextHolder.resetRequestAttributes();
+        forwardProxy.stop(0);
+    }
+
+    @Override
+    DockerProxyClient proxyClient() {
+        try {
+            forwardProxy = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        forwardProxy.setExecutor(task -> Thread.ofVirtual().start(task));
+        forwardProxy.createContext("/", exchange -> {
+            try (exchange) {
+                String key = exchange.getRequestURI().getHost() + exchange.getRequestURI().getPath();
+                asked.add(key);
+                Object answer = internet.getOrDefault(key, 404);
+                if (answer instanceof Duration pause) {
+                    Thread.sleep(pause);
+                    answer = 404;
+                }
+                if (answer instanceof Integer status) {
+                    exchange.sendResponseHeaders(status, -1);
+                    return;
+                }
+                byte[] body = (byte[]) answer;
+                if (key.contains("/manifests/")) {
+                    exchange.getResponseHeaders().set("Content-Type", MANIFEST);
+                    exchange.getResponseHeaders().set("Docker-Content-Digest", digest(body));
+                }
+                boolean head = "HEAD".equals(exchange.getRequestMethod());
+                exchange.sendResponseHeaders(200, head ? -1 : body.length);
+                if (!head) {
+                    exchange.getResponseBody().write(body);
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        forwardProxy.start();
+        var outbound = new OutboundProxyProperties(
+                true, "127.0.0.1", forwardProxy.getAddress().getPort(), null, null, List.of());
+        return new DockerProxyClient(
+                new RemoteHttpClient(Duration.ofSeconds(2), Duration.ofSeconds(2), "MegaRepo", 0, outbound,
+                        new OutboundNetwork()),
+                new UpstreamAvailability(Duration.ofSeconds(30), new SimpleMeterRegistry()),
+                Duration.ofSeconds(2), "MegaRepo", properties);
+    }
+
+    // ---- Pull ----
+
+    @Test
+    @DisplayName("an image is found in whichever member has it, and the answer names that member")
+    void pull() {
+        pushTo(second, "team/app", "1.0", "config of the team", "layer of the team");
+        byte[] alpine = onTheInternet("library/alpine", "3", "alpine config", "alpine layer");
+
+        assertThat(pullThroughGroup("team/app", "1.0")).isEqualTo("docker-second");
+        assertThat(pullThroughGroup("library/alpine", "3")).isEqualTo("docker-hub");
+        assertThat(get("v2/library/alpine/manifests/3").response())
+                .isInstanceOfSatisfying(ContentResponse.class, found ->
+                        assertThat(found.headers()).containsEntry("Docker-Content-Digest", digest(alpine)));
+    }
+
+    @Test
+    @DisplayName("the hosted image wins, and the internet does not learn its name")
+    void hostedFirst() {
+        Map<String, Object> ours = pushTo(hosted, "team/app", "1.0", "ours", "our layer");
+        onTheInternet("team/app", "1.0", "somebody else's", "malware");
+
+        assertThat(content(get("v2/team/app/manifests/1.0").response())).isEqualTo(json(ours));
+        assertThat(asked).isEmpty();
+    }
+
+    @Test
+    @DisplayName("a registry that fails, limits or stalls is passed over")
+    void failingMember() {
+        group = group(Map.of(), hub, hosted, second);
+        pushTo(hosted, "team/app", "1.0", "config", "layer");
+
+        internet.put("hub.example/v2/team/app/manifests/1.0", 500);
+        assertThat(get("v2/team/app/manifests/1.0").servedBy()).isEqualTo(hosted);
+        internet.put("hub.example/v2/team/app/manifests/1.0", 429);
+        assertThat(get("v2/team/app/manifests/1.0").servedBy()).isEqualTo(hosted);
+
+        internet.put("hub.example/v2/team/app/manifests/1.0", Duration.ofSeconds(1));
+        long start = System.nanoTime();
+        assertThat(get("v2/team/app/manifests/1.0").servedBy()).isEqualTo(hosted);
+        assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofMillis(900));
+        // From now on, nobody waits for it at all.
+        int before = asked.size();
+        assertThat(get("v2/team/app/manifests/1.0").servedBy()).isEqualTo(hosted);
+        assertThat(asked).hasSize(before);
+    }
+
+    @Test
+    @DisplayName("nobody has it: 404 in the format of the protocol, 502 if a member could not be asked")
+    void notFound() {
+        FormatResponse missing = get("v2/team/app/manifests/9").response();
+        assertThat(status(missing)).isEqualTo(404);
+        assertThat(errorCode(missing)).isEqualTo("MANIFEST_UNKNOWN");
+        assertThat(errorCode(get("v2/team/app/blobs/" + digest(bytes("x"))).response())).isEqualTo("BLOB_UNKNOWN");
+        assertThat(errorCode(get("v2/team/app/tags/list").response())).isEqualTo("NAME_UNKNOWN");
+
+        internet.put("hub.example/v2/team/app/manifests/9", 503);
+        FormatResponse unknown = get("v2/team/app/manifests/9").response();
+        assertThat(status(unknown)).isEqualTo(502);
+        assertThat(((ErrorResponseWithHeaders) unknown).body()).contains("UNAVAILABLE", "docker-hub");
+    }
+
+    // ---- Lists ----
+
+    @Test
+    @DisplayName("the tags of all members are listed together, page by page")
+    void tags() throws IOException {
+        for (String tag : List.of("1", "4", "7")) {
+            pushTo(hosted, "team/app", tag, "config " + tag, "layer");
+        }
+        pushTo(second, "team/app", "2", "config 2", "layer");
+        pushTo(second, "team/app", "4", "other config 4", "layer");
+        internet.put("hub.example/v2/team/app/tags/list", bytes("{\"name\":\"team/app\",\"tags\":[\"3\",\"9\"]}"));
+
+        assertThat(names(get("v2/team/app/tags/list").response(), "tags")).containsExactly("1", "2", "3", "4", "7", "9");
+        assertThat(names(get("v2/_catalog").response(), "repositories")).containsExactly("team/app");
+
+        ContentResponse first = (ContentResponse) get("v2/team/app/tags/list?n=2").response();
+        assertThat(first.headers()).containsEntry(
+                "Link", "</repository/docker-all/v2/team/app/tags/list?n=2&last=2>; rel=\"next\"");
+        assertThat(names(first, "tags")).containsExactly("1", "2");
+    }
+
+    @Test
+    @DisplayName("a page of one member hides what the others have behind its end")
+    void pagesOfMembers() throws IOException {
+        var group = new DockerGroup(null, null, null, null, null, null);
+        FormatResponse all = list("a", "z");
+        FormatResponse page = new ContentResponse(
+                ((ContentResponse) list("b", "c")).content(), "application/json", -1, Map.of("Link", "<more>"), Map.of());
+
+        ContentResponse merged = (ContentResponse) group.merge(List.of(all, page), "tags", null, "/self").orElseThrow();
+
+        // "d" of the second member may follow, so "z" has to wait.
+        assertThat(names(merged, "tags")).containsExactly("a", "b", "c");
+        assertThat(merged.headers()).containsEntry("Link", "</self?n=3&last=c>; rel=\"next\"");
+    }
+
+    // ---- Login ----
+
+    @Test
+    @DisplayName("the group sends clients to its own token endpoint")
+    void login() {
+        FormatResponse answer = get("v2/").response();
+
+        assertThat(status(answer)).isEqualTo(401);
+        assertThat(((ErrorResponseWithHeaders) answer).headers().get("WWW-Authenticate"))
+                .contains("/repository/docker-all/v2/token");
+    }
+
+    // ---- Push ----
+
+    @Test
+    @DisplayName("a push goes to the writable member, by way of the group")
+    void push() {
+        byte[] layer = bytes("layer");
+        byte[] config = bytes("config");
+        for (byte[] blob : List.of(layer, config)) {
+            var started = (FormatResponse.EmptyResponse) put("POST", "v2/team/app/blobs/uploads", new byte[0]);
+            assertThat(started.statusCode()).isEqualTo(202);
+            assertThat(started.headers().get("Location")).startsWith("/repository/docker-all/v2/team/app/blobs/uploads/");
+            String upload = started.headers().get("Location").substring("/repository/docker-all/".length());
+            assertThat(status(put("PATCH", upload, blob))).isEqualTo(202);
+            assertThat(status(put("PUT", upload + "?digest=" + digest(blob), new byte[0]))).isEqualTo(201);
+        }
+        assertThat(status(put("PUT", "v2/team/app/manifests/1.0", json(image(config, layer))))).isEqualTo(201);
+
+        assertThat(pullThroughGroup("team/app", "1.0")).isEqualTo("docker-second");
+    }
+
+    @Test
+    @DisplayName("layers of a base image that only the proxy has come along")
+    void pushOnTopOfAProxiedImage() {
+        onTheInternet("library/alpine", "3", "alpine config", "alpine layer");
+        pullThroughGroup("library/alpine", "3");
+        byte[] base = bytes("alpine layer");
+        byte[] config = bytes("our config");
+
+        // The client asks, is told that the layer is there, and does not upload it.
+        assertThat(status(request("HEAD", "v2/team/app/blobs/" + digest(base), group).response())).isEqualTo(200);
+        assertThat(status(put("POST", "v2/team/app/blobs/uploads?digest=" + digest(config), config))).isEqualTo(201);
+        assertThat(status(put("PUT", "v2/team/app/manifests/1.0", json(image(config, base))))).isEqualTo(201);
+
+        jdbc.update("DELETE FROM assets WHERE repository_id = ?", hub.id());
+        internet.clear();
+        assertThat(pullThroughGroup("team/app", "1.0")).isEqualTo("docker-second");
+    }
+
+    @Test
+    @DisplayName("a layer nobody has is still an error")
+    void pushWithMissingLayer() {
+        FormatResponse refused = put("PUT", "v2/team/app/manifests/1.0", json(image(bytes("nowhere"))));
+        assertThat(status(refused)).isEqualTo(400);
+        assertThat(errorCode(refused)).isEqualTo("MANIFEST_BLOB_UNKNOWN");
+    }
+
+    @Test
+    @DisplayName("without a writable member a push is refused")
+    void pushWithoutWritableMember() {
+        group = group(Map.of(), hosted, second, hub);
+
+        FormatResponse refused = put("POST", "v2/team/app/blobs/uploads", new byte[0]);
+
+        assertThat(status(refused)).isEqualTo(405);
+        assertThat(errorCode(refused)).isEqualTo("UNSUPPORTED");
+    }
+
+    // ---- Helpers ----
+
+    private GroupResponse get(String path) {
+        return request("GET", path, group);
+    }
+
+    private GroupResponse request(String method, String path, RepositoryConfig repository) {
+        MockHttpServletRequest request = servletRequest(method, path, new byte[0], repository);
+        return groups.handleGet(repository, path.split("\\?")[0], request);
+    }
+
+    private FormatResponse put(String method, String path, byte[] body) {
+        return groups.handlePut(group, path.split("\\?")[0], servletRequest(method, path, body, group));
+    }
+
+    private static MockHttpServletRequest servletRequest(
+            String method, String path, byte[] body, RepositoryConfig repository) {
+        String[] parts = path.split("\\?", 2);
+        var request = new MockHttpServletRequest(method, "/repository/" + repository.name() + "/" + parts[0]);
+        request.setQueryString(parts.length == 2 ? parts[1] : null);
+        request.setContent(body);
+        if (path.contains("/manifests/")) {
+            request.setContentType(MANIFEST);
+        }
+        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
+        return request;
+    }
+
+    /** @return the member the manifest came from */
+    private String pullThroughGroup(String image, String tag) {
+        GroupResponse head = request("HEAD", "v2/" + image + "/manifests/" + tag, group);
+        String digest = ((ContentResponse) head.response()).headers().get("Docker-Content-Digest");
+        GroupResponse found = get("v2/" + image + "/manifests/" + digest);
+        try {
+            JsonNode manifest = JSON.readTree(content(found.response()));
+            assertComplete(image, manifest.path("config").path("digest").asText());
+            manifest.path("layers").forEach(layer -> assertComplete(image, layer.path("digest").asText()));
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        return found.servedBy().name();
+    }
+
+    private void assertComplete(String image, String digest) {
+        assertThat(digest(content(get("v2/" + image + "/blobs/" + digest).response()))).isEqualTo(digest);
+    }
+
+    private Map<String, Object> pushTo(
+            RepositoryConfig repository, String image, String tag, String config, String layer) {
+        RepositoryConfig usual = hosted;
+        hosted = repository;
+        try {
+            return pushImage(image, tag, config, layer);
+        } finally {
+            hosted = usual;
+        }
+    }
+
+    private byte[] onTheInternet(String image, String tag, String config, String layer) {
+        byte[] manifest = json(image(bytes(config), bytes(layer)));
+        String base = "hub.example/v2/" + image;
+        internet.put(base + "/manifests/" + tag, manifest);
+        internet.put(base + "/manifests/" + digest(manifest), manifest);
+        internet.put(base + "/blobs/" + digest(bytes(config)), bytes(config));
+        internet.put(base + "/blobs/" + digest(bytes(layer)), bytes(layer));
+        return manifest;
+    }
+
+    private static FormatResponse list(String... tags) {
+        byte[] body = json(Map.of("name", "team/app", "tags", List.of(tags)));
+        return new ContentResponse(new java.io.ByteArrayInputStream(body), "application/json", body.length, Map.of(), Map.of());
+    }
+
+    private static List<String> names(FormatResponse response, String field) throws IOException {
+        JsonNode names = JSON.readTree(content(response)).path(field);
+        return StreamSupport.stream(names.spliterator(), false).map(JsonNode::asText).toList();
+    }
+}
