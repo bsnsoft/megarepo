@@ -3,6 +3,11 @@
 ## Unreleased
 
 ### Fixed
+- **Concurrent first downloads of one version** — pip or NuGet fetching several files of
+  a new version at once could create the component more than once, after which every
+  further file of that version failed with a 500; Maven got a 409. There is one row per
+  coordinate now. Migration V22 merges existing duplicates and keeps all their files.
+  Concurrent first requests for a PyPI index page no longer get empty responses.
 - **Docker health check** — the image checked port 8081, but MegaRepo listens on
   8080, so Docker reported every container as `unhealthy`. The check now asks
   `/actuator/health` on port 8080, which also turns the container unhealthy when

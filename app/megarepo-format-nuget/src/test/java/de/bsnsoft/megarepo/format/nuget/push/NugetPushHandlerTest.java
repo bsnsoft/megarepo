@@ -147,13 +147,13 @@ class NugetPushHandlerTest {
         });
         when(assetRepository.findByRepositoryIdAndPath(eq(REPO_ID), any())).thenReturn(Optional.empty());
         when(assetRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
-        when(componentRepository.findByRepositoryIdAndNamespaceAndNameAndVersion(eq(REPO_ID), eq(null), any(), any()))
-                .thenReturn(Optional.empty());
-        when(componentRepository.save(any(ComponentEntity.class))).thenAnswer(inv -> {
-            ComponentEntity component = inv.getArgument(0);
-            if (component.getId() == null) {
-                component.setId(UUID.randomUUID());
-            }
+        when(componentRepository.findOrCreate(eq(REPO_ID), eq("nuget"), eq(null), any(), any())).thenAnswer(inv -> {
+            var component = new ComponentEntity();
+            component.setId(UUID.randomUUID());
+            component.setRepositoryId(REPO_ID);
+            component.setFormat("nuget");
+            component.setName(inv.getArgument(3));
+            component.setVersion(inv.getArgument(4));
             return component;
         });
     }

@@ -13,7 +13,6 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -46,18 +45,14 @@ public class ComponentService {
             return existing.get();
         }
 
-        var component = new ComponentEntity();
-        component.setRepositoryId(repoId);
-        component.setFormat(format);
-        component.setNamespace(coords.namespace());
-        component.setName(coords.name());
-        component.setVersion(coords.version());
-        component.setCreatedAt(Instant.now());
-        component.setUpdatedAt(Instant.now());
-
-        ComponentEntity saved = componentJpaRepository.save(component);
-        eventPublisher.publishEvent(new ComponentCreatedEvent(this, saved.getId(), repoId));
-        return saved;
+        boolean created = componentJpaRepository.insertIfAbsent(
+                repoId, format, coords.namespace(), coords.name(), coords.version()) == 1;
+        ComponentEntity component = componentJpaRepository.findOrCreate(
+                repoId, format, coords.namespace(), coords.name(), coords.version());
+        if (created) {
+            eventPublisher.publishEvent(new ComponentCreatedEvent(this, component.getId(), repoId));
+        }
+        return component;
     }
 
     public Page<ComponentEntity> findByRepository(UUID repoId, Pageable pageable) {

@@ -183,20 +183,6 @@ public class PypiUploadHandler {
     }
 
     private ComponentEntity findOrCreateComponent(RepositoryConfig repo, String name, String version) {
-        return componentRepository
-                .findByRepositoryIdAndNamespaceAndNameAndVersion(repo.id(), null, name, version)
-                .orElseGet(() -> {
-                    var component = new ComponentEntity();
-                    component.setRepositoryId(repo.id());
-                    component.setFormat(FORMAT);
-                    component.setNamespace(null);
-                    component.setName(name);
-                    component.setVersion(version);
-
-                    Instant now = Instant.now();
-                    component.setCreatedAt(now);
-                    component.setUpdatedAt(now);
-                    return componentRepository.save(component);
-                });
+        return componentRepository.findOrCreate(repo.id(), FORMAT, null, name, version);
     }
 }

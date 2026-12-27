@@ -124,9 +124,8 @@ class ProxyFetchServiceTest {
         when(extractor.extractFromPath(path)).thenReturn(Optional.of(coords));
 
         var component = createComponent();
-        when(componentRepository.findByRepositoryIdAndNamespaceAndNameAndVersion(
-                        REPO_ID, "com.example", "artifact", "1.0"))
-                .thenReturn(Optional.of(component));
+        when(componentRepository.findOrCreate(REPO_ID, "maven2", "com.example", "artifact", "1.0"))
+                .thenReturn(component);
 
         when(assetRepository.findByRepositoryIdAndPath(REPO_ID, path)).thenReturn(Optional.empty());
         when(assetRepository.save(any(AssetEntity.class))).thenAnswer(inv -> inv.getArgument(0));

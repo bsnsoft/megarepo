@@ -110,9 +110,13 @@ undefined behavior. Always restore the backup first.
 | V4 | Audit log table with indexes on timestamp, repository, user, action | 0.1 |
 | V5 | LDAP server configuration table | 0.2 |
 | V6 | SSL/TLS certificate store | 0.2 |
+| V22 | Unique component coordinates also without a namespace; merges duplicate components created by concurrent downloads (assets are kept) | 0.11 |
 
 All migrations are additive (new tables, new columns, data fixes). No migration
 drops tables or removes columns.
+
+V22 rebuilds the unique index of the `components` table. That takes about ten seconds
+per million components, during which MegaRepo is still starting up.
 
 ## Version Compatibility
 

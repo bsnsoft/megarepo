@@ -508,22 +508,8 @@ public class ProxyFetchService {
     }
 
     private ComponentEntity findOrCreateComponent(RepositoryConfig repo, ComponentCoordinates coords) {
-        return componentRepository
-                .findByRepositoryIdAndNamespaceAndNameAndVersion(
-                        repo.id(), coords.namespace(), coords.name(), coords.version())
-                .orElseGet(() -> {
-                    var component = new ComponentEntity();
-                    component.setRepositoryId(repo.id());
-                    component.setFormat(repo.format());
-                    component.setNamespace(coords.namespace());
-                    component.setName(coords.name());
-                    component.setVersion(coords.version());
-
-                    Instant now = Instant.now();
-                    component.setCreatedAt(now);
-                    component.setUpdatedAt(now);
-                    return componentRepository.save(component);
-                });
+        return componentRepository.findOrCreate(
+                repo.id(), repo.format(), coords.namespace(), coords.name(), coords.version());
     }
 
     /**

@@ -109,10 +109,7 @@ class NpmPublishHandlerTest {
         component.setId(UUID.randomUUID());
         component.setCreatedAt(Instant.now());
         component.setUpdatedAt(Instant.now());
-        when(componentRepository.findByRepositoryIdAndNamespaceAndNameAndVersion(
-                        eq(REPO_ID), eq(null), eq("my-package"), eq("1.0.0")))
-                .thenReturn(Optional.empty());
-        when(componentRepository.save(any(ComponentEntity.class))).thenReturn(component);
+        when(componentRepository.findOrCreate(REPO_ID, "npm", null, "my-package", "1.0.0")).thenReturn(component);
 
         when(assetRepository.findByRepositoryIdAndPath(eq(REPO_ID), eq("-/my-package-1.0.0.tgz")))
                 .thenReturn(Optional.empty());
@@ -163,10 +160,7 @@ class NpmPublishHandlerTest {
         component.setId(UUID.randomUUID());
         component.setCreatedAt(Instant.now());
         component.setUpdatedAt(Instant.now());
-        when(componentRepository.findByRepositoryIdAndNamespaceAndNameAndVersion(
-                        eq(REPO_ID), eq("@myorg"), eq("utils"), eq("2.0.0")))
-                .thenReturn(Optional.empty());
-        when(componentRepository.save(any(ComponentEntity.class))).thenReturn(component);
+        when(componentRepository.findOrCreate(REPO_ID, "npm", "@myorg", "utils", "2.0.0")).thenReturn(component);
 
         when(assetRepository.findByRepositoryIdAndPath(eq(REPO_ID), eq("@myorg/utils/-/utils-2.0.0.tgz")))
                 .thenReturn(Optional.empty());
