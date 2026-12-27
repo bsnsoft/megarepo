@@ -103,9 +103,23 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
-  # The whole application against a real PostgreSQL in a container.
+  # The whole application against the oldest PostgreSQL the documentation supports.
   integration:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: megarepo
+          POSTGRES_USER: megarepo
+          POSTGRES_PASSWORD: megarepo
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U megarepo"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v6
