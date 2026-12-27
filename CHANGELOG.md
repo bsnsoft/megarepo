@@ -3,6 +3,17 @@
 ## Unreleased
 
 ### Fixed
+- **Uploads with `curl --data-binary` are no longer stored empty** — curl labels
+  such a body `application/x-www-form-urlencoded`, and for PUT and PATCH a Spring
+  filter parsed it as a form before the repository saw it. The request was answered
+  with 201, but the stored file had 0 bytes (or the upload failed with 500 for
+  binary content). A body sent as `multipart/form-data` to a raw or Maven
+  repository was lost the same way, and so was a Docker blob sent with a single
+  POST. Uploads under `/repository/**` and `/v2/**` are now stored byte for byte
+  whatever `Content-Type` the client sends. **Files uploaded this way before the
+  update are empty and have to be uploaded again**; `curl -T` / `--upload-file`,
+  Maven, npm, twine, NuGet and Docker clients were not affected. A PyPI upload
+  beyond the multipart size limit is now answered with 413 instead of 500.
 - **Docker health check** — the image checked port 8081, but MegaRepo listens on
   8080, so Docker reported every container as `unhealthy`. The check now asks
   `/actuator/health` on port 8080, which also turns the container unhealthy when
@@ -49,6 +60,42 @@
   `CHANGE_PASSWORD` cannot use the web UI before it has a new password; until now the
   status was only displayed. The API and Basic Auth stay open for it. The server
   refuses the current password and `admin123` as a new password.
+- **Upstream passwords are no longer readable** — `GET /api/v1/repositories` returned
+  the passwords of proxy upstreams and per-repository HTTP proxies in plain text to
+  every signed-in account. They are write-only now, like the password of the outbound
+  proxy: responses contain `passwordSet: true` instead. On update, a missing or empty
+  `password` keeps the stored one and an empty `username` removes the credentials (see
+  *Upstream credentials* in the admin guide). The edit page of the web UI works the
+  same way. **If other people have accounts on your instance, change the upstream
+  passwords after the update**, they may have been read.
+- **A stored upstream password stays with its server** — every signed-in account can
+  update a repository, and could have pointed it at a server of its own to receive the
+  password. If the scheme, host or port of the upstream URL changes, or another HTTP
+  proxy is set, the password has to be entered again; otherwise the update is answered
+  with 400. The password of a per-repository HTTP proxy is now sent to that proxy only,
+  no longer to an upstream that asks for a login.
+- **Credentials kept out of other places** — `GET /api/v1/blobstores` no longer returns
+  the S3 `secretAccessKey`; credentials written into an upstream URL are left out of
+  responses, the YAML export, audit entries and logs; and a rejected request no longer
+  writes the rejected value, which could be a password, to the log. The YAML export never
+  contained the credential fields; it now names the repositories that need them again
+  after an import.
+- **LDAP: an empty password is never accepted** — a login with an empty password
+  (possible over HTTP Basic and the Docker token endpoint) was passed on to the
+  directory as a bind. Directories such as Active Directory answer a bind with a DN
+  and no password with success, so every LDAP user could be impersonated. MegaRepo
+  now rejects an empty password before it contacts a server.
+- **LDAP: a directory entry can no longer take over a local account** — when the
+  local password did not match, MegaRepo asked the directory as well. An LDAP entry
+  named `admin` could sign in as the local administrator, keep its roles and turn
+  the account into an LDAP account, which also locked the local password out. Local
+  accounts are now checked against their local password only; LDAP is used for
+  accounts that came from LDAP and for names MegaRepo does not know yet. Existing
+  LDAP accounts keep working. If you created a local account for someone who was
+  meant to sign in through LDAP, delete it; the next LDAP login creates it again.
+  Check **Security → Users** for accounts with source `ldap` that should be local:
+  they were converted by the old behaviour, and the update does not change them
+  back.
 - **Anonymous access only reads** — while it was on, which is the default, requests
   without credentials could also upload, overwrite and delete artifacts in every
   format, Docker included; while it was off, `/repository/**` still served downloads.

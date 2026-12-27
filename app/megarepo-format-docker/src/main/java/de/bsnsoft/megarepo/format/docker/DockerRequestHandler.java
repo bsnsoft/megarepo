@@ -11,6 +11,7 @@ import de.bsnsoft.megarepo.core.format.FormatResponse.ErrorResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.ErrorResponseWithHeaders;
 import de.bsnsoft.megarepo.core.format.FormatResponse.NotFoundResponse;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
+import de.bsnsoft.megarepo.core.security.SecretAttributes;
 import de.bsnsoft.megarepo.core.storage.Blob;
 import de.bsnsoft.megarepo.core.storage.BlobRef;
 import de.bsnsoft.megarepo.core.storage.BlobStore;
@@ -37,6 +38,7 @@ import org.springframework.security.core.AuthenticationException;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
+import org.springframework.web.util.UriComponentsBuilder;
 
 import java.util.Base64;
 import java.io.BufferedInputStream;
@@ -46,6 +48,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -205,7 +208,7 @@ public class DockerRequestHandler implements FormatRequestHandler {
         if (uploadMatcher.matches()) {
             String imageName = uploadMatcher.group(1);
             String uploadUuid = uploadMatcher.group(2);
-            String digest = request.getParameter("digest");
+            String digest = queryParameter(request, "digest");
             if (digest != null) {
                 return completeBlobUpload(repo, imageName, uploadUuid, digest, request);
             }
@@ -637,18 +640,35 @@ public class DockerRequestHandler implements FormatRequestHandler {
         }
     }
 
+    /**
+     * Reads a parameter from the query string only.
+     *
+     * <p>Not {@code request.getParameter}: for a POST labelled
+     * {@code application/x-www-form-urlencoded} (the default of
+     * {@code curl --data-binary}) the container answers that by parsing the body as a
+     * form, and the blob is gone before it can be stored.
+     */
+    private static String queryParameter(HttpServletRequest request, String name) {
+        String value = UriComponentsBuilder.newInstance()
+                .query(request.getQueryString())
+                .build()
+                .getQueryParams()
+                .getFirst(name);
+        return value == null ? null : URLDecoder.decode(value, StandardCharsets.UTF_8);
+    }
+
     private FormatResponse initiateBlobUpload(RepositoryConfig repo, String imageName, HttpServletRequest request) {
         String uploadUuid = UUID.randomUUID().toString();
 
         // Check for monolithic upload (POST with digest parameter)
-        String digest = request.getParameter("digest");
+        String digest = queryParameter(request, "digest");
         if (digest != null) {
             return monolithicBlobUpload(repo, imageName, digest, request);
         }
 
         // Check for cross-repo mount
-        String mount = request.getParameter("mount");
-        String from = request.getParameter("from");
+        String mount = queryParameter(request, "mount");
+        String from = queryParameter(request, "from");
         if (mount != null && from != null) {
             return mountBlob(repo, imageName, mount, from, uploadUuid, request);
         }
@@ -991,7 +1011,8 @@ public class DockerRequestHandler implements FormatRequestHandler {
         Object proxyObj = repo.attributes().get("proxy");
         if (proxyObj instanceof Map<?, ?> proxyMap) {
             Object url = proxyMap.get("remoteUrl");
-            if (url instanceof String s) {
+            if (url instanceof String configured) {
+                String s = SecretAttributes.withoutUserInfo(configured);
                 return s.endsWith("/") ? s.substring(0, s.length() - 1) : s;
             }
         }

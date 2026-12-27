@@ -346,6 +346,15 @@ class ProxyFetchServiceTest {
     }
 
     @Test
+    void getRemoteUrl_dropsCredentialsFromTheUrl() {
+        var repo = new RepositoryConfig(
+                UUID.randomUUID(), "maven-proxy", "maven2", RepositoryType.PROXY, true, "default",
+                Map.of("proxy", Map.of("remoteUrl", "https://bob:s3cret@repo.example.com/maven2/")));
+
+        assertEquals("https://repo.example.com/maven2", service.getRemoteUrl(repo));
+    }
+
+    @Test
     void getRemoteUrl_stripsTrailingSlash() {
         RepositoryConfig repo = new RepositoryConfig(
                 REPO_ID,
