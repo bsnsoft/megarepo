@@ -535,7 +535,7 @@ class AnonymousAccessAuthorizationTest {
         AccessData accessData() {
             var accessData = mock(AccessData.class);
             for (String userId : List.of("ci", "anonymous", "anonymousUser")) {
-                var account = Optional.of(new Account(userId, Set.of("nx-anonymous"), null));
+                var account = Optional.of(new Account(userId, Set.of("nx-anonymous"), null, null, false));
                 when(accessData.account(userId)).thenReturn(account);
                 when(accessData.currentAccount(userId)).thenReturn(account);
             }

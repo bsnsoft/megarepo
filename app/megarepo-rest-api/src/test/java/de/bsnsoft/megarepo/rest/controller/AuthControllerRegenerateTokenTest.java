@@ -45,7 +45,7 @@ class AuthControllerRegenerateTokenTest {
 
     @BeforeEach
     void setUp() {
-        var account = new Account("alice", Set.of("nx-admin", "nx-deploy"), "stamp");
+        var account = new Account("alice", Set.of("nx-admin", "nx-deploy"), "stamp", "hash", false);
         when(accessData.currentAccount("alice")).thenReturn(Optional.of(account));
         when(accessData.account("alice")).thenReturn(Optional.of(account));
         accessTokens = new AccessTokens(

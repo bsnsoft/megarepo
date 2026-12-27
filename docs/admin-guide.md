@@ -211,6 +211,8 @@ megarepo:
       secret: ""                        # Empty: generate one and keep it in the database
       access-token-expiry: 12h          # UI session token lifetime (work-day friendly)
       max-session: 30d                  # How long tokens can be renewed after a login
+    ldap:
+      password-check-interval: 60s      # How long a password is not checked again; 0: every time
 ```
 
 **Signing secret**: whoever knows it can issue an administrator token, so there is
@@ -703,6 +705,19 @@ are enough.
 
 Behind a reverse proxy that is not [trusted](#behind-a-reverse-proxy), all clients have one
 address. The counts are kept in memory, for each instance.
+
+### Passwords of Build Tools
+
+Maven, pip and NuGet send name and password with every request. MegaRepo checks a password once and
+then takes it as right for a while, so a build is not slower with a password than with a token.
+What it remembers is no password and of no use outside the running process.
+
+- **Changes count as they do for tokens.** A new password, a locked account and a role that is taken
+  away have an effect at once on the instance where they are made, and within half a minute on others.
+- **Passwords of LDAP accounts** are checked with the directory once a minute. A password that was
+  changed there works for that long afterwards. Set
+  `megarepo.security.ldap.password-check-interval` to change the time, or to `0` to ask the
+  directory with every request.
 
 ### Roles From LDAP Groups
 

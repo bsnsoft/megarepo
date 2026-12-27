@@ -325,6 +325,28 @@ class RepositoryPermissionsEndToEndTest extends HostedRepositoryTestBase {
     }
 
     @Test
+    @DisplayName("a password that is remembered is worth nothing once the account has changed")
+    void rememberedPassword() {
+        createHosted("rm-files", "raw", Map.of());
+        createRole("rm-role", "nx-repository-view-raw-rm-files-*");
+        createUser("remy", "rm-role");
+        assertThat(as("remy", "PUT", "/repository/rm-files/1", "x").status()).isEqualTo(201);
+
+        updateUser("remy", "ACTIVE");
+        assertThat(as("remy", "PUT", "/repository/rm-files/2", "x").status()).as("role withdrawn").isEqualTo(403);
+        updateUser("remy", "LOCKED", "rm-role");
+        assertThat(as("remy", "PUT", "/repository/rm-files/2", "x").status()).as("locked").isEqualTo(401);
+        updateUser("remy", "ACTIVE", "rm-role");
+        assertThat(as("remy", "PUT", "/repository/rm-files/2", "x").status()).isEqualTo(201);
+
+        assertThat(putJson("/api/v1/security/users/remy/change-password", Map.of("password", "another-password")).status())
+                .isEqualTo(204);
+        assertThat(as("remy", "PUT", "/repository/rm-files/3", "x").status()).as("old password").isEqualTo(401);
+        assertThat(delete("/api/v1/security/users/remy").status()).isEqualTo(204);
+        assertThat(as("remy", "PUT", "/repository/rm-files/3", "x").status()).as("deleted").isEqualTo(401);
+    }
+
+    @Test
     @DisplayName("a routing rule is assigned with the permission for the settings of the repository, and with no other")
     void routingRule() {
         assertThat(postJson("/api/v1/routing-rules", Map.of(

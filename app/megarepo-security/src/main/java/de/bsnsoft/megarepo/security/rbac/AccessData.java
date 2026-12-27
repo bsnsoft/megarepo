@@ -8,7 +8,6 @@ import de.bsnsoft.megarepo.core.security.UserStatus;
 import de.bsnsoft.megarepo.database.entity.PrivilegeEntity;
 import de.bsnsoft.megarepo.database.entity.RepositoryEntity;
 import de.bsnsoft.megarepo.database.entity.RepositoryPermissionSettingsEntity;
-import de.bsnsoft.megarepo.database.entity.UserEntity;
 import de.bsnsoft.megarepo.database.repository.PrivilegeJpaRepository;
 import de.bsnsoft.megarepo.database.repository.RepositoryJpaRepository;
 import de.bsnsoft.megarepo.database.repository.RepositoryPermissionSettingsJpaRepository;
@@ -59,10 +58,24 @@ public class AccessData {
     private final UserJpaRepository userRepository;
     private final RepositoryJpaRepository repositoryRepository;
 
-    private final Cache<String, Boolean> enforced;
-    private final Cache<String, Map<String, Set<Grant>>> grants;
-    private final Cache<String, Optional<Account>> accounts;
-    private final Cache<String, String> formats;
+    /**
+     * What is known until the next change on this instance, which starts with a new one. Emptying
+     * the old one would not do: a query that ran while something was changed puts its result, the
+     * state from before, into the cache it was started for.
+     */
+    private record Known(
+            Cache<String, Boolean> enforced,
+            Cache<String, Map<String, Set<Grant>>> grants,
+            Cache<String, Optional<Account>> accounts,
+            Cache<String, String> formats) {
+
+        private Known(Ticker ticker) {
+            this(cache(ticker), cache(ticker), cache(ticker), cache(ticker));
+        }
+    }
+
+    private final Ticker ticker;
+    private volatile Known known;
 
     @Autowired
     public AccessData(
@@ -87,10 +100,8 @@ public class AccessData {
         this.privilegeRepository = privilegeRepository;
         this.userRepository = userRepository;
         this.repositoryRepository = repositoryRepository;
-        this.enforced = cache(ticker);
-        this.grants = cache(ticker);
-        this.accounts = cache(ticker);
-        this.formats = cache(ticker);
+        this.ticker = ticker;
+        this.known = new Known(ticker);
     }
 
     /**
@@ -98,7 +109,7 @@ public class AccessData {
      * something is wrong with the database, and then they do.
      */
     public boolean permissionsEnforced() {
-        return get(enforced, "", () -> settingsRepository
+        return get(known.enforced(), "", () -> settingsRepository
                 .findById(RepositoryPermissionSettingsEntity.ID)
                 .map(RepositoryPermissionSettingsEntity::isEnforced)
                 .orElse(true));
@@ -106,28 +117,29 @@ public class AccessData {
 
     /** What each role allows, nested roles included. */
     Map<String, Set<Grant>> grantsByRole() {
-        return get(grants, "", this::loadGrants);
+        return get(known.grants(), "", this::loadGrants);
     }
 
     /** Empty if there is no such account, or if it is locked or disabled. */
     public Optional<Account> account(String userId) {
-        return get(accounts, userId, () -> userRepository
+        return get(known.accounts(), userId, () -> userRepository
                 .findById(userId)
                 .filter(user -> USABLE.contains(user.getStatus()))
-                .map(AccessData::toAccount));
+                .map(Account::of));
     }
 
     /** The same, read from the database now. For a login, which may follow a change by seconds. */
     public Optional<Account> currentAccount(String userId) {
-        accounts.invalidate(userId);
+        known.accounts().invalidate(userId);
         return account(userId);
     }
 
     /** Empty if there is no such repository. That is not remembered, it may be created next. */
     Optional<String> formatOf(String repositoryName) {
-        String known = formats.getIfPresent(repositoryName);
-        if (known != null) {
-            return Optional.of(known);
+        Cache<String, String> formats = known.formats();
+        String remembered = formats.getIfPresent(repositoryName);
+        if (remembered != null) {
+            return Optional.of(remembered);
         }
         Optional<String> format = repositoryRepository.findByName(repositoryName).map(RepositoryEntity::getFormat);
         format.ifPresent(value -> formats.put(repositoryName, value));
@@ -136,10 +148,7 @@ public class AccessData {
 
     @TransactionalEventListener(fallbackExecution = true)
     public void forget(AccessChangedEvent event) {
-        enforced.invalidateAll();
-        grants.invalidateAll();
-        accounts.invalidateAll();
-        formats.invalidateAll();
+        known = new Known(ticker);
     }
 
     private Map<String, Set<Grant>> loadGrants() {
@@ -182,10 +191,6 @@ public class AccessData {
             }
         }
         return found;
-    }
-
-    private static Account toAccount(UserEntity user) {
-        return new Account(user.getUserId(), Set.copyOf(user.getRoles()), user.getTokenStamp());
     }
 
     private static <T> Cache<String, T> cache(Ticker ticker) {

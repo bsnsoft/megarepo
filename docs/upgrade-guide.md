@@ -822,6 +822,14 @@ them, once per account:
 Look for these lines during the first days, or go through the LDAP accounts under *Security →
 Users* and take away what is not marked with *(LDAP)* and not wanted. Start with `nx-admin`.
 
+### Passwords Are Not Checked With Every Request
+
+*Since 0.12.0.* Build tools send their password with every request, and MegaRepo checked it every
+time. Now it does so every few minutes, and asks an LDAP directory once a minute. The one difference
+you can notice: a password that is changed **in the directory** keeps working for up to a minute. Set
+`megarepo.security.ldap.password-check-interval` to `0` to have it as before. See
+[Passwords of Build Tools](admin-guide.md#passwords-of-build-tools).
+
 ## Tips
 
 - **Always test upgrades in staging first.** Deploy the new image against a copy

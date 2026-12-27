@@ -202,7 +202,7 @@ public class LdapAuthenticationService {
                 ? extractGroups(ctx, server, username, userDn, attrs)
                 : null;
 
-        return new LdapUserInfo(username, displayName, email, groups);
+        return new LdapUserInfo(username, displayName, email, groups, server.getId());
     }
 
     private Set<String> extractGroups(

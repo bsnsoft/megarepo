@@ -34,6 +34,12 @@
   groups, where the next member is asked instead. **Existing rules do not change anything until
   they are assigned** to a proxy repository, see the
   [upgrade guide](docs/upgrade-guide.md#routing-rules-take-effect-where-they-are-assigned).
+- **Builds with a password are as fast as with a token** — Maven, pip and NuGet send it with every
+  request, and every time it was checked anew, which is slow on purpose. It is now remembered for a
+  short time, in a form that is of no use to anybody. A new password, a locked account or a lost
+  role counts as quickly as before. An LDAP directory is asked once a minute instead of for every
+  file, see `megarepo.security.ldap.password-check-interval` in the
+  [admin guide](docs/admin-guide.md#passwords-of-build-tools).
 
 ### Security
 - **Tokens end with their account** — a token stayed valid after its account had been

@@ -22,14 +22,18 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.UUID;
+import org.springframework.test.context.TestPropertySource;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.when;
 
 /** Logins of directory accounts against a real database, with roles from their groups and by hand. */
+@TestPropertySource(properties = "megarepo.security.ldap.password-check-interval=0")
 class LdapRolesEndToEndTest extends HostedRepositoryTestBase {
 
     private static final String PASSWORD = "directory-password";
+    private static final UUID SERVER = UUID.randomUUID();
 
     @MockitoBean
     private LdapAuthenticationService directory;
@@ -50,7 +54,7 @@ class LdapRolesEndToEndTest extends HostedRepositoryTestBase {
     /** @param groups {@code null} if groups are not mapped to roles */
     private void inDirectory(String user, Set<String> groups) {
         when(directory.authenticate(user, PASSWORD)).thenReturn(Optional.of(
-                new LdapUserInfo(user, "Jane Doe", user + "@example.com", groups)));
+                new LdapUserInfo(user, "Jane Doe", user + "@example.com", groups, SERVER)));
     }
 
     private String login(String user, Set<String> groups) {
