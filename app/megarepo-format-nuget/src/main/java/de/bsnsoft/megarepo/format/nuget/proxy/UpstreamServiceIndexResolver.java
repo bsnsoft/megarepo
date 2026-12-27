@@ -5,6 +5,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.core.security.SecretAttributes;
 import de.bsnsoft.megarepo.repository.proxy.RemoteHttpClient;
+import de.bsnsoft.megarepo.repository.proxy.UpstreamAccess;
+import de.bsnsoft.megarepo.repository.proxy.UpstreamAvailability;
+import de.bsnsoft.megarepo.repository.proxy.UpstreamPatience;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -94,19 +97,23 @@ public class UpstreamServiceIndexResolver {
     }
 
     private final RemoteHttpClient remoteHttpClient;
+    private final UpstreamAvailability upstreamAvailability;
     private final Clock clock;
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final ConcurrentHashMap<UUID, CacheEntry> cache = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<UUID, FailureEntry> failures = new ConcurrentHashMap<>();
 
     @Autowired
-    public UpstreamServiceIndexResolver(RemoteHttpClient remoteHttpClient) {
-        this(remoteHttpClient, Clock.systemUTC());
+    public UpstreamServiceIndexResolver(
+            RemoteHttpClient remoteHttpClient, UpstreamAvailability upstreamAvailability) {
+        this(remoteHttpClient, upstreamAvailability, Clock.systemUTC());
     }
 
     /** Test seam: lets tests step over the cache TTL and the failure backoff without sleeping. */
-    UpstreamServiceIndexResolver(RemoteHttpClient remoteHttpClient, Clock clock) {
+    UpstreamServiceIndexResolver(
+            RemoteHttpClient remoteHttpClient, UpstreamAvailability upstreamAvailability, Clock clock) {
         this.remoteHttpClient = remoteHttpClient;
+        this.upstreamAvailability = upstreamAvailability;
         this.clock = clock;
     }
 
@@ -145,9 +152,15 @@ public class UpstreamServiceIndexResolver {
             // resources we need) — treat it like a failed fetch.
             recordFailure(repo);
         } catch (IOException e) {
-            log.warn("Failed to fetch upstream service index {} for repo={}: {}",
-                    indexUrl, repo.name(), e.getMessage());
-            recordFailure(repo);
+            if (UpstreamPatience.hasRunOut() || upstreamAvailability.outageOf(repo.name()).isPresent()) {
+                // Unreachable or too slow is what UpstreamAvailability keeps track of. A second
+                // memory here would only delay the return to an upstream that is back.
+                log.debug("No upstream service index for repo={}: {}", repo.name(), e.getMessage());
+            } else {
+                log.warn("Failed to fetch upstream service index {} for repo={}: {}",
+                        indexUrl, repo.name(), e.getMessage());
+                recordFailure(repo);
+            }
         }
         // Upstream hiccup: keep serving the stale resource map, if we have one.
         return cached != null ? Optional.of(cached.resources()) : Optional.empty();
@@ -263,16 +276,16 @@ public class UpstreamServiceIndexResolver {
         return types;
     }
 
-    /** Fetches a URL applying the repository's upstream credentials, if configured. */
+    /** Why there is no resource map right now, for the response to the client. */
+    public String describeFailure(RepositoryConfig repo) {
+        return "Failed to resolve upstream NuGet service index" + upstreamAvailability.outageOf(repo.name())
+                .map(": the upstream is unavailable, %s"::formatted)
+                .orElse("");
+    }
+
+    /** Fetches a URL with the login and the HTTP proxy of the repository, if it has them. */
     public RemoteHttpClient.RemoteResponse fetchWithRepoAuth(RepositoryConfig repo, String url) throws IOException {
-        Object proxyObj = repo.attributes().get("proxy");
-        if (proxyObj instanceof Map<?, ?> proxyMap
-                && proxyMap.get("username") instanceof String username
-                && !username.isBlank()
-                && proxyMap.get("password") instanceof String password) {
-            return remoteHttpClient.fetchWithAuth(url, username, password);
-        }
-        return remoteHttpClient.fetch(url, Map.of());
+        return upstreamAvailability.ask(repo, () -> UpstreamAccess.of(repo).fetch(remoteHttpClient, url, Map.of()));
     }
 
     private boolean isExpired(CacheEntry entry, RepositoryConfig repo) {

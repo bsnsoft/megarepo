@@ -18,6 +18,7 @@ import de.bsnsoft.megarepo.repository.ActivityBroadcaster;
 import de.bsnsoft.megarepo.repository.AssetService;
 import de.bsnsoft.megarepo.repository.AuditService;
 import de.bsnsoft.megarepo.repository.ComponentService;
+import de.bsnsoft.megarepo.repository.proxy.UpstreamAvailability;
 import de.bsnsoft.megarepo.security.SecurityConfig;
 import de.bsnsoft.megarepo.security.auth.AnonymousAccessFilter;
 import de.bsnsoft.megarepo.security.auth.JwtAuthenticationFilter;
@@ -386,7 +387,8 @@ class ArtifactDeletionAuthorizationTest {
                 AssetJpaRepository assetRepo,
                 FormatRegistry formatRegistry) {
             return new RepositoryController(
-                    repositoryRepo, blobStoreRepo, groupMemberRepo, componentRepo, assetRepo, formatRegistry);
+                    repositoryRepo, blobStoreRepo, groupMemberRepo, componentRepo, assetRepo, formatRegistry,
+                    mock(UpstreamAvailability.class));
         }
 
         @Bean

@@ -100,6 +100,65 @@
   update are empty and have to be uploaded again**; `curl -T` / `--upload-file`,
   Maven, npm, twine, NuGet and Docker clients were not affected. A PyPI upload
   beyond the multipart size limit is now answered with 413 instead of 500.
+- **Groups find an artifact behind a proxy that does not have it or cannot answer** —
+  the first request for an internal artifact got a 404 if a proxy stood before the
+  hosted repository in the group, and a 502 (or no answer at all) as long as that
+  proxy's upstream was down. The search now goes on to the next member. If nobody has
+  the artifact, the answer is 404 only when every member could be asked and 502
+  otherwise, so that build tools do not remember a "not found" that nobody verified. A
+  403 from the repository firewall or a proxy blacklist still ends the search.
+- **Changing the members of a group keeps its writable member** — saving a new member
+  list, in the web UI or with `PUT /api/v1/repositories/{name}/members`, removed
+  `writableMember`, after which uploads through the group were refused.
+- **Metadata from a group says when it is incomplete** — if a proxy could not be asked,
+  `maven-metadata.xml` and the npm, PyPI and NuGet documents carry
+  `X-MegaRepo-Incomplete` and `Cache-Control: no-store`, and a warning is logged. npm,
+  PyPI and NuGet documents that are not merged come from the first member that has
+  them, without asking the members behind it.
+- **Groups inside groups** are resolved; they used to answer 404. Groups that contain
+  each other are safe.
+- **Concurrent first downloads of one version** — pip or NuGet fetching several files of
+  a new version at once could create the component more than once, after which every
+  further file of that version failed with a 500; Maven got a 409. There is one row per
+  coordinate now. Migration V22 merges existing duplicates and keeps all their files.
+  Concurrent first requests for a PyPI index page no longer get empty responses.
+- **Large artifacts through proxy repositories** — artifacts are streamed into the blob
+  store instead of being held in memory twice (three times with S3), so a download no
+  longer needs heap for its size. S3 uploads go through a temporary file.
+- **Upstreams that stop sending** — `megarepo.proxy.read-timeout` now also applies while
+  the body is transferred; a stalled download used to block forever. Requests waiting
+  for a download that is already running wait up to
+  `megarepo.proxy.coalesced-wait-timeout` (5 minutes) and then get a 503 with
+  `Retry-After`; they used to get a 404 after 60 seconds.
+- **An unreachable upstream no longer slows down every request** — after a failed
+  connection or a timeout, the upstream of a proxy repository is skipped for 30 seconds
+  (`megarepo.proxy.unreachable-pause`), then one request tries it again. Meanwhile cached
+  artifacts are served even if they have expired, groups go straight to the next member,
+  and other requests get a 502 that says why. The state is in the log, in the metrics
+  `megarepo_proxy_upstream_*` and on the repository's page in the web UI. Docker proxies
+  are not covered.
+- **Groups answer within the time limits of build tools** — a group waits 10 seconds for
+  the upstream of a proxy to start answering (`megarepo.proxy.group-wait-timeout`), not a
+  minute, before it asks its other members. If none of them has the artifact, it goes back
+  and gives the upstream the full time. The connect timeout of proxy repositories is
+  5 seconds instead of 10, and a connection attempt that timed out is not repeated.
+- **Upstream logins work behind a forward proxy with a login** — with a user name for the
+  outbound proxy, or for the HTTP proxy of a repository, the login of the repository at its
+  upstream was dropped and the upstream answered 401. The same happened to the GitHub token
+  of the advisory sync. Both logins work together now, for `http` and `https` upstreams.
+- **The HTTP proxy of a NuGet repository** (`proxy.httpProxy`) is used for the service index,
+  registrations and search as well, not only for packages. A changed password of a
+  repository's HTTP proxy applies at once instead of after a restart.
+- **The default PyPI proxy works** — `pypi-proxy` is set up with
+  `https://pypi.org/simple/`, but only `https://pypi.org/` was understood, so every
+  package was "not found". Both forms work now. Packages that were asked for before the
+  update are found once their negative cache entry has expired (24 hours by default) or
+  the repository's cache is invalidated.
+- **Cached artifacts whose blob is gone** are fetched again from the upstream instead of
+  being reported as not found, and expired PyPI files are served while the upstream is
+  down, as in the other formats.
+- **Open files** — HEAD requests and merged group metadata left the files (with S3, the
+  connections) of the artifacts open. Broken uploads no longer leave `.bytes.tmp` files.
 - **Downloads could undo uploads** — every download saved the whole asset to note its date,
   and with it the content as it was when the download started. An upload of the same file at
   that moment was lost: a new `maven-metadata.xml` or SNAPSHOT pointed to the old content
@@ -182,6 +241,20 @@
   `megarepo.firewall.quarantine.retention`, because decided quarantine entries are kept.
 
 ### Security
+- **Upstream passwords stay with the upstream** — when the PyPI or NuGet metadata of an
+  upstream linked to another server, that server received the login of the proxy repository.
+  It is now sent only to the server in the remote URL, also when the upstream redirects,
+  whatever Java version MegaRepo runs on. See the
+  [upgrade guide](docs/upgrade-guide.md#upstream-logins-stay-with-the-upstream) if your
+  upstream uses more than one address.
+- **New installations ask hosted repositories before proxies** — in the default groups the
+  proxy came first, so a package published to a public registry under the name of an
+  internal one was delivered instead of it (dependency confusion). The groups of a new
+  installation and the presets have the hosted repositories first now. **Existing groups
+  are not changed**: every start logs a warning for each group with a proxy before a hosted
+  repository, the web UI points it out while you edit the members and can reorder them, and
+  the [upgrade guide](docs/upgrade-guide.md#hosted-repositories-first-in-groups) explains
+  how to switch and what changes for packages that exist on both sides.
 - **An uploaded page cannot take over a session** — artifacts are served from the same
   origin as the web UI. A script in an uploaded HTML file could therefore read the
   session token of whoever opened the file, including an administrator. Everything

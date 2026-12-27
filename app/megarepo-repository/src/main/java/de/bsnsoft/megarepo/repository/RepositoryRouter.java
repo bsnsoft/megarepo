@@ -141,6 +141,34 @@ public class RepositoryRouter {
                     };
         }
 
+        // The handler has already opened the content. Whatever happens from here on —
+        // a HEAD request, a firewall block, a client that hangs up — it is closed again.
+        try {
+            serve(formatResponse, repo, resolvedRepo, viaGroup, path, startTime, request, response);
+        } finally {
+            closeContent(formatResponse);
+        }
+    }
+
+    /**
+     * Lets the firewalls judge what a GET or HEAD resolved to, writes the response,
+     * and records the download.
+     *
+     * @param repo         the repository in the URL
+     * @param resolvedRepo the repository the artifact comes from: {@code repo} itself, or
+     *                     the member that answered for a group
+     * @param viaGroup     the name of that group, or {@code null}
+     */
+    private void serve(
+            FormatResponse formatResponse,
+            RepositoryConfig repo,
+            RepositoryConfig resolvedRepo,
+            String viaGroup,
+            String path,
+            long startTime,
+            HttpServletRequest request,
+            HttpServletResponse response)
+            throws IOException {
         // Both firewalls run here, before the response is written, because this
         // is the last point at which a refusal is still possible: once
         // writeResponse has streamed the content, there is nothing left to
@@ -154,7 +182,6 @@ public class RepositoryRouter {
             var nvdResult = nvdFirewallService.checkDownload(
                     resolvedRepo.id(), path, resolvedRepo.name(), currentUser);
             if (nvdResult.blocked()) {
-                try (var ignored = content.content()) {} catch (Exception e) { /* close unused stream */ }
                 writeNvdBlockResponse(response, nvdResult);
                 return;
             }
@@ -198,7 +225,6 @@ public class RepositoryRouter {
             if (verdict != null) {
                 firewallAlreadyEvaluated = verdict.enforcementEvaluated();
                 if (verdict.blocked()) {
-                    try (var ignored = content.content()) {} catch (Exception e) { /* close unused stream */ }
                     writeFirewallBlockResponse(request, response, verdict, new FirewallBlockResponse.Context(
                             viaGroup, externalBaseUrl(request), firewallBlockProperties));
                     return;
@@ -215,9 +241,9 @@ public class RepositoryRouter {
             long durationMs = System.currentTimeMillis() - startTime;
             String user = currentUser(request);
             String ip = clientIp(request);
-            auditService.logDownload(user, repoName, path, repo.format(), content.contentLength(), ip, durationMs);
+            auditService.logDownload(user, repo.name(), path, repo.format(), content.contentLength(), ip, durationMs);
             activityBroadcaster.broadcast(new ActivityEvent(
-                    Instant.now(), user, "DOWNLOAD", repoName, path, repo.format(), content.contentLength(), durationMs, null));
+                    Instant.now(), user, "DOWNLOAD", repo.name(), path, repo.format(), content.contentLength(), durationMs, null));
 
             // Repository firewall observation — AUDIT (osTicket #155155).
             //
@@ -617,6 +643,16 @@ public class RepositoryRouter {
                 left -= count;
             }
             out.flush();
+        }
+    }
+
+    private static void closeContent(FormatResponse formatResponse) {
+        if (formatResponse instanceof ContentResponse content && content.content() != null) {
+            try {
+                content.content().close();
+            } catch (IOException e) {
+                log.debug("Failed to close served content: {}", e.getMessage());
+            }
         }
     }
 

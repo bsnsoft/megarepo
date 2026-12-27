@@ -135,7 +135,7 @@ class RemoteHttpClientOutboundProxyTest {
 
     @Test
     void proxyAuthenticator_answersOnlyProxyChallenges() {
-        var authenticator = new RemoteHttpClient.ProxyAuthenticator("user", "secret");
+        var authenticator = new UpstreamHttpClient.ProxyLogin("user", "secret");
 
         PasswordAuthentication proxyAuth = authenticator.authFor(Authenticator.RequestorType.PROXY);
         assertNotNull(proxyAuth);

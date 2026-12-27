@@ -368,6 +368,9 @@ Client          RepositoryRouter    FormatRequestHandler    ProxyFetchService   
   |<----------------|    |               |                       |                    |                |
 ```
 
+The upstream body is streamed into the blob store, which computes the checksums on the way.
+The client, and every request that waited for the same fetch, then reads the stored blob.
+
 ### 7.3 Hosted Upload (PUT)
 
 ```
@@ -418,6 +421,10 @@ Client           RepositoryRouter     GroupHandler       GroupMemberResolver    
   | 200 OK + stream   |<-----------------|                     |                       |
   |<------------------|                   |                     |                       |
 ```
+
+`resolveMembers()` replaces nested groups by their members. The search also passes over
+proxies that cannot answer (`FormatResponse.isServerError()`); if nobody has the artifact
+then, the group answers 502 instead of 404. A 403 ends the search.
 
 ### 7.5 Search
 

@@ -117,3 +117,49 @@ describe('RepositoryEditPage upstream credentials', () => {
     expect(screen.queryByText(/password is stored/i)).not.toBeInTheDocument();
   });
 });
+
+describe('RepositoryEditPage group order', () => {
+  function repository(name: string, type: string, attributes: Record<string, unknown> = {}) {
+    return { name, format: 'npm', type, url: '', online: true, attributes, componentCount: 0, assetCount: 0, totalSize: 0 };
+  }
+
+  function setupGroup(memberNames: string[]): MockFetch {
+    const group = repository('npm-public', 'GROUP', { group: { memberNames, writableMember: 'npm-hosted' } });
+    const mock = mockFetch([
+      {
+        match: /\/repositories$/,
+        body: [group, repository('npm-proxy', 'PROXY'), repository('npm-hosted', 'HOSTED'), repository('npm-internal', 'HOSTED')],
+      },
+      { match: '/repositories/npm-public', body: group },
+    ]);
+    renderPage(<RepositoryEditPage />, {
+      path: '/admin/repositories/npm-public/edit',
+      route: '/admin/repositories/:name/edit',
+    });
+    return mock;
+  }
+
+  it('warns when a proxy comes before a hosted repository, and puts it right on request', async () => {
+    const mock = setupGroup(['npm-hosted', 'npm-proxy', 'npm-internal']);
+
+    expect(await screen.findByRole('status')).toHaveTextContent('npm-proxy is asked before a hosted repository.');
+    await userEvent.click(screen.getByRole('button', { name: 'Move hosted repositories to the top' }));
+
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    await save();
+    await waitFor(() => expect(puts(mock)).toHaveLength(1));
+    expect(puts(mock)[0].body).toMatchObject({
+      attributes: {
+        group: { memberNames: ['npm-hosted', 'npm-internal', 'npm-proxy'], writableMember: 'npm-hosted' },
+      },
+    });
+  });
+
+  it('says nothing when the hosted repositories come first', async () => {
+    setupGroup(['npm-hosted', 'npm-internal', 'npm-proxy']);
+
+    expect(await screen.findByText('Members (3)')).toBeInTheDocument();
+    expect(await screen.findByText('All added')).toBeInTheDocument();
+    expect(screen.queryByText(/is asked before/)).not.toBeInTheDocument();
+  });
+});

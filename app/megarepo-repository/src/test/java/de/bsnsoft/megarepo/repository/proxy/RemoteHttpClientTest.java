@@ -29,7 +29,7 @@ class RemoteHttpClientTest {
         var cacheField = RemoteHttpClient.class.getDeclaredField("proxyClientCache");
         cacheField.setAccessible(true);
         @SuppressWarnings("unchecked")
-        var cache = (ConcurrentHashMap<String, HttpClient>) cacheField.get(client);
+        var cache = (ConcurrentHashMap<RemoteHttpClient.HttpProxyConfig, HttpClient>) cacheField.get(client);
 
         // Before: cache should be empty
         assertEquals(0, cache.size());
@@ -44,7 +44,7 @@ class RemoteHttpClientTest {
 
         // After: cache should have one entry
         assertEquals(1, cache.size());
-        assertNotNull(cache.get("proxy.example.com:8080"));
+        assertNotNull(cache.get(config));
     }
 
     @Test
@@ -54,7 +54,7 @@ class RemoteHttpClientTest {
         var cacheField = RemoteHttpClient.class.getDeclaredField("proxyClientCache");
         cacheField.setAccessible(true);
         @SuppressWarnings("unchecked")
-        var cache = (ConcurrentHashMap<String, HttpClient>) cacheField.get(client);
+        var cache = (ConcurrentHashMap<RemoteHttpClient.HttpProxyConfig, HttpClient>) cacheField.get(client);
 
         // Make two calls with the same proxy config
         try {
@@ -62,14 +62,14 @@ class RemoteHttpClientTest {
         } catch (Exception e) {
             // Expected
         }
-        HttpClient first = cache.get("proxy.example.com:3128");
+        HttpClient first = cache.get(config);
 
         try {
             client.fetchViaProxy("http://example.com/b", java.util.Map.of(), config);
         } catch (Exception e) {
             // Expected
         }
-        HttpClient second = cache.get("proxy.example.com:3128");
+        HttpClient second = cache.get(config);
 
         // Same HttpClient instance should be reused
         assertSame(first, second);
@@ -84,7 +84,7 @@ class RemoteHttpClientTest {
         var cacheField = RemoteHttpClient.class.getDeclaredField("proxyClientCache");
         cacheField.setAccessible(true);
         @SuppressWarnings("unchecked")
-        var cache = (ConcurrentHashMap<String, HttpClient>) cacheField.get(client);
+        var cache = (ConcurrentHashMap<RemoteHttpClient.HttpProxyConfig, HttpClient>) cacheField.get(client);
 
         try {
             client.fetchViaProxy("http://example.com/a", java.util.Map.of(), config1);
@@ -98,21 +98,21 @@ class RemoteHttpClientTest {
         }
 
         assertEquals(2, cache.size());
-        HttpClient client1 = cache.get("proxy1.example.com:8080");
-        HttpClient client2 = cache.get("proxy2.example.com:3128");
+        HttpClient client1 = cache.get(config1);
+        HttpClient client2 = cache.get(config2);
         assertNotNull(client1);
         assertNotNull(client2);
         assertNotSame(client1, client2);
     }
 
     @Test
-    void httpProxyConfig_withAuth_includesUsernameInCacheKey() throws Exception {
+    void httpProxyConfig_withAuth_isTheCacheKey() throws Exception {
         var config = new RemoteHttpClient.HttpProxyConfig("proxy.example.com", 8080, "user", "pass");
 
         var cacheField = RemoteHttpClient.class.getDeclaredField("proxyClientCache");
         cacheField.setAccessible(true);
         @SuppressWarnings("unchecked")
-        var cache = (ConcurrentHashMap<String, HttpClient>) cacheField.get(client);
+        var cache = (ConcurrentHashMap<RemoteHttpClient.HttpProxyConfig, HttpClient>) cacheField.get(client);
 
         try {
             client.fetchViaProxy("http://example.com/test", java.util.Map.of(), config);
@@ -120,8 +120,8 @@ class RemoteHttpClientTest {
             // Expected
         }
 
-        // Cache key includes username
-        assertNotNull(cache.get("proxy.example.com:8080:user"));
+        // The settings, password included, are the key
+        assertNotNull(cache.get(config));
         assertEquals(1, cache.size());
     }
 

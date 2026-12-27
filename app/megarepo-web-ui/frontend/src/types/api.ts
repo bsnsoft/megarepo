@@ -10,6 +10,8 @@ export interface Repository {
   componentCount: number;
   assetCount: number;
   totalSize: number;
+  /** Why the server currently skips the upstream of a proxy repository, null if it does not. */
+  upstreamOutage?: string | null;
 }
 
 export interface CreateRepositoryRequest {

@@ -3,7 +3,6 @@ package de.bsnsoft.megarepo.format.pypi;
 import de.bsnsoft.megarepo.core.format.FormatRequestHandler;
 import de.bsnsoft.megarepo.core.format.FormatResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.ContentResponse;
-import de.bsnsoft.megarepo.core.format.FormatResponse.ErrorResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.NotFoundResponse;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.core.storage.Blob;
@@ -19,14 +18,16 @@ import de.bsnsoft.megarepo.repository.DownloadTracker;
 import de.bsnsoft.megarepo.repository.RepositoryMetrics;
 import de.bsnsoft.megarepo.repository.proxy.ProxyCacheChecker;
 import de.bsnsoft.megarepo.repository.proxy.ProxyFetchService;
+import de.bsnsoft.megarepo.repository.proxy.ProxyFetchService.FetchOptions;
+import de.bsnsoft.megarepo.repository.proxy.ProxyFetchService.RewrittenDocument;
 import de.bsnsoft.megarepo.storage.BlobStoreManager;
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Component;
 
-import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
@@ -129,47 +130,63 @@ public class PypiRequestHandler implements FormatRequestHandler {
                 expired = proxyCacheChecker != null && proxyCacheChecker.isExpired(asset, repo);
             }
             if (!expired) {
-                log.debug("PyPI proxy cache hit for repo={} path={}", repo.name(), path);
-                RepositoryMetrics.countCacheHit();
-                if (isMetadataPath(path)) {
-                    return serveCachedMetadata(repo, asset);
+                FormatResponse cached = serveCachedAsset(repo, asset);
+                if (!cached.isNotFound()) {
+                    log.debug("PyPI proxy cache hit for repo={} path={}", repo.name(), path);
+                    RepositoryMetrics.countCacheHit();
+                    return cached;
                 }
-                return serveCachedAsset(repo, asset);
+                // The row outlived its blob. The upstream still has the document.
             }
-            log.debug("PyPI proxy cache expired for repo={} path={}", repo.name(), path);
+            log.debug("PyPI proxy cache expired or unreadable for repo={} path={}", repo.name(), path);
         }
 
         // Delegate to ProxyFetchService for remote fetch
         if (proxyFetchService != null) {
-            Optional<FormatResponse> fetched = proxyFetchService.fetchAndCache(repo, path, coordinateExtractor);
-            if (fetched.isPresent()) {
-                FormatResponse response = fetched.get();
-                // Stale-while-revalidate: if upstream returned an error but we have stale cache, serve stale
-                if (response instanceof ErrorResponse err
-                        && err.statusCode() >= 500
-                        && cachedAsset.isPresent()
-                        && cachedAsset.get().getBlobRef() != null) {
-                    log.info(
-                            "Upstream error ({}), serving stale cache for repo={} path={}",
-                            err.statusCode(),
-                            repo.name(),
-                            path);
-                    if (isMetadataPath(path)) {
-                        return serveCachedMetadata(repo, cachedAsset.get());
-                    }
-                    return serveCachedAsset(repo, cachedAsset.get());
-                }
-                // Rewrite URLs in simple index pages so downloads go through MegaRepo
-                if (isMetadataPath(path) && response instanceof ContentResponse content) {
-                    return rewriteProxyMetadataResponse(repo, path, content);
-                }
-                return response;
-            }
-            return new NotFoundResponse("Asset not found on remote: " + path);
+            // Links in simple index pages are rewritten before the page is cached, so that
+            // downloads go through MegaRepo
+            FetchOptions options = isMetadataPath(path)
+                    ? FetchOptions.rewriting(page -> rewriteSimplePage(repo, page))
+                    : FetchOptions.defaults();
+            return staleOr(repo, cachedAsset, proxyFetchService.fetchFromUrl(
+                    repo, path, upstreamUrl(repo, path), coordinateExtractor, options));
         }
 
         // Fallback: local lookup
         return lookupAsset(repo, path);
+    }
+
+    /**
+     * Where the upstream has this path. The remote URL may name the site
+     * ({@code https://pypi.org/}) or, the way pip is configured, the index itself
+     * ({@code https://pypi.org/simple/}). The paths clients ask for start with
+     * {@code simple/} already, so it must not appear twice.
+     */
+    private String upstreamUrl(RepositoryConfig repo, String path) {
+        String remoteUrl = proxyFetchService.getRemoteUrl(repo);
+        String site = remoteUrl.endsWith("/simple")
+                ? remoteUrl.substring(0, remoteUrl.length() - "/simple".length())
+                : remoteUrl;
+        return site + "/" + path;
+    }
+
+    /**
+     * Stale-while-revalidate: if the upstream could not answer but an expired copy is
+     * cached, that copy is served.
+     */
+    private FormatResponse staleOr(
+            RepositoryConfig repo, Optional<AssetEntity> cachedAsset, FormatResponse response) {
+        if (response.isServerError()
+                && cachedAsset.isPresent()
+                && cachedAsset.get().getBlobRef() != null) {
+            FormatResponse stale = serveCachedAsset(repo, cachedAsset.get());
+            if (!stale.isNotFound()) {
+                log.info("Upstream unavailable, serving stale cache for repo={} path={}",
+                        repo.name(), cachedAsset.get().getPath());
+                return stale;
+            }
+        }
+        return response;
     }
 
     @Override
@@ -190,6 +207,12 @@ public class PypiRequestHandler implements FormatRequestHandler {
                 || normalized.startsWith("simple/");
     }
 
+    /** Simple index pages are not merged: the first member that has the page answers. */
+    @Override
+    public boolean isFirstHitMetadata(String path) {
+        return true;
+    }
+
     @Override
     public Optional<FormatResponse> mergeMetadata(
             RepositoryConfig groupRepo, String path, List<FormatResponse> memberResponses) {
@@ -199,75 +222,17 @@ public class PypiRequestHandler implements FormatRequestHandler {
     }
 
     /**
-     * Rewrites a freshly-fetched simple index response: replaces upstream download URLs
-     * with relative paths through MegaRepo and stores the URL mappings as asset attributes.
+     * Replaces the upstream download URLs in a simple index page with relative paths
+     * through MegaRepo, and remembers where each file really is: package files live on
+     * another host than the index (files.pythonhosted.org), which cannot be derived
+     * from the download path later.
      */
-    private FormatResponse rewriteProxyMetadataResponse(
-            RepositoryConfig repo, String path, ContentResponse content) {
-        try {
-            byte[] originalBytes = content.content().readAllBytes();
-            String html = new String(originalBytes, StandardCharsets.UTF_8);
-
-            PypiProxyUrlRewriter.RewriteResult result = proxyUrlRewriter.rewrite(html);
-
-            // Store URL mappings as attributes on placeholder assets so we can
-            // resolve the original URL when a package download is requested
-            storeUpstreamUrlMappings(repo, result.urlMappings());
-
-            // Re-cache the rewritten HTML over the original cached asset
-            updateCachedMetadata(repo, path, result.rewrittenHtml());
-
-            byte[] rewrittenBytes = result.rewrittenHtml().getBytes(StandardCharsets.UTF_8);
-            return new ContentResponse(
-                    new ByteArrayInputStream(rewrittenBytes),
-                    "text/html;charset=utf-8",
-                    rewrittenBytes.length,
-                    Map.of(),
-                    Map.of());
-        } catch (Exception e) {
-            log.warn("Failed to rewrite proxy metadata for repo={} path={}: {}", repo.name(), path, e.getMessage());
-            // Fall back to serving the original un-rewritten response
-            return content;
-        }
-    }
-
-    /**
-     * Serves cached metadata (simple index pages) with URL rewriting applied.
-     * The cached blob already contains rewritten HTML from the initial fetch.
-     */
-    private FormatResponse serveCachedMetadata(RepositoryConfig repo, AssetEntity asset) {
-        return serveCachedAsset(repo, asset);
-    }
-
-    /**
-     * Updates the cached blob for a metadata asset with rewritten HTML content.
-     */
-    private void updateCachedMetadata(RepositoryConfig repo, String path, String rewrittenHtml) {
-        try {
-            Optional<AssetEntity> assetOpt = assetRepository.findByRepositoryIdAndPath(repo.id(), path);
-            if (assetOpt.isPresent()) {
-                AssetEntity asset = assetOpt.get();
-                byte[] bytes = rewrittenHtml.getBytes(StandardCharsets.UTF_8);
-
-                BlobStore blobStore = blobStoreManager.get(repo.blobStoreName());
-
-                // Delete old blob if it exists
-                if (asset.getBlobRef() != null) {
-                    blobStore.delete(BlobRef.parse(asset.getBlobRef()));
-                }
-
-                // Store rewritten content
-                BlobRef newRef = blobStore.store(
-                        new ByteArrayInputStream(bytes), bytes.length, Map.of("Content-Type", "text/html"));
-                asset.setBlobRef(newRef.toExternalForm());
-                asset.setSize((long) bytes.length);
-                asset.setContentType("text/html;charset=utf-8");
-                asset.setUpdatedAt(Instant.now());
-                assetRepository.save(asset);
-            }
-        } catch (Exception e) {
-            log.warn("Failed to update cached metadata for repo={} path={}: {}", repo.name(), path, e.getMessage());
-        }
+    private RewrittenDocument rewriteSimplePage(RepositoryConfig repo, byte[] upstreamPage) {
+        PypiProxyUrlRewriter.RewriteResult result =
+                proxyUrlRewriter.rewrite(new String(upstreamPage, StandardCharsets.UTF_8));
+        storeUpstreamUrlMappings(repo, result.urlMappings());
+        return new RewrittenDocument(
+                result.rewrittenHtml().getBytes(StandardCharsets.UTF_8), "text/html;charset=utf-8");
     }
 
     /**
@@ -276,38 +241,44 @@ public class PypiRequestHandler implements FormatRequestHandler {
      * the actual package is downloaded.
      */
     private void storeUpstreamUrlMappings(RepositoryConfig repo, Map<String, String> urlMappings) {
-        Instant now = Instant.now();
         for (Map.Entry<String, String> entry : urlMappings.entrySet()) {
-            String filename = entry.getKey();
-            String upstreamUrl = entry.getValue();
-            String assetPath = "packages/" + filename;
-
-            Optional<AssetEntity> existing = assetRepository.findByRepositoryIdAndPath(repo.id(), assetPath);
-            if (existing.isPresent()) {
-                // Update the upstream URL attribute in case it changed
-                AssetEntity asset = existing.get();
-                Map<String, Object> attrs = new HashMap<>(asset.getAttributes());
-                attrs.put(ATTR_UPSTREAM_URL, upstreamUrl);
-                asset.setAttributes(attrs);
-                asset.setUpdatedAt(now);
-                assetRepository.save(asset);
-            } else {
-                // Create a placeholder asset with the upstream URL stored
-                var asset = new AssetEntity();
-                asset.setRepositoryId(repo.id());
-                asset.setPath(assetPath);
-                asset.setFormat(repo.format());
-                asset.setCreatedAt(now);
-                asset.setLastModified(now);
-                asset.setUpdatedAt(now);
-                asset.setCreatedBy("proxy");
-                Map<String, Object> attrs = new HashMap<>();
-                attrs.put(ATTR_UPSTREAM_URL, upstreamUrl);
-                asset.setAttributes(attrs);
-                assetRepository.save(asset);
+            String assetPath = "packages/" + entry.getKey();
+            try {
+                storeUpstreamUrl(repo, assetPath, entry.getValue());
+            } catch (DataIntegrityViolationException e) {
+                // The page is also reachable under other spellings of the project name, and
+                // such a request created the row in the meantime. Now it can be updated.
+                storeUpstreamUrl(repo, assetPath, entry.getValue());
             }
         }
         log.debug("Stored {} upstream URL mappings for repo={}", urlMappings.size(), repo.name());
+    }
+
+    private void storeUpstreamUrl(RepositoryConfig repo, String assetPath, String upstreamUrl) {
+        Instant now = Instant.now();
+        AssetEntity asset = assetRepository
+                .findByRepositoryIdAndPath(repo.id(), assetPath)
+                .orElseGet(() -> {
+                    // Placeholder without content until the file is downloaded
+                    var placeholder = new AssetEntity();
+                    placeholder.setRepositoryId(repo.id());
+                    placeholder.setPath(assetPath);
+                    placeholder.setFormat(repo.format());
+                    placeholder.setCreatedAt(now);
+                    placeholder.setLastModified(now);
+                    placeholder.setCreatedBy("proxy");
+                    return placeholder;
+                });
+        if (upstreamUrl.equals(getUpstreamUrl(asset))) {
+            // The usual case when a page is refreshed. Writing the row back anyway would
+            // race with a download of the file, which fills in the same row.
+            return;
+        }
+        Map<String, Object> attributes = new HashMap<>(asset.getAttributes());
+        attributes.put(ATTR_UPSTREAM_URL, upstreamUrl);
+        asset.setAttributes(attributes);
+        asset.setUpdatedAt(now);
+        assetRepository.save(asset);
     }
 
     /**
@@ -326,9 +297,13 @@ public class PypiRequestHandler implements FormatRequestHandler {
             if (asset.getBlobRef() != null) {
                 boolean expired = proxyCacheChecker != null && proxyCacheChecker.isExpired(asset, repo);
                 if (!expired) {
-                    log.debug("PyPI proxy package cache hit for repo={} path={}", repo.name(), path);
-                    RepositoryMetrics.countCacheHit();
-                    return serveCachedAsset(repo, asset);
+                    FormatResponse cached = serveCachedAsset(repo, asset);
+                    if (!cached.isNotFound()) {
+                        log.debug("PyPI proxy package cache hit for repo={} path={}", repo.name(), path);
+                        RepositoryMetrics.countCacheHit();
+                        return cached;
+                    }
+                    // The row outlived its blob. The upstream still has the file.
                 }
             }
 
@@ -336,16 +311,14 @@ public class PypiRequestHandler implements FormatRequestHandler {
             String upstreamUrl = getUpstreamUrl(asset);
             if (upstreamUrl != null && proxyFetchService != null) {
                 log.debug("Fetching PyPI package from upstream: {}", upstreamUrl);
-                return fetchPackageFromUpstream(repo, path, upstreamUrl);
+                return staleOr(repo, cachedAsset, fetchPackageFromUpstream(repo, path, upstreamUrl));
             }
         }
 
         // No cached asset with upstream URL - try standard proxy fetch as fallback
         if (proxyFetchService != null) {
-            Optional<FormatResponse> fetched = proxyFetchService.fetchAndCache(repo, path, coordinateExtractor);
-            if (fetched.isPresent()) {
-                return fetched.get();
-            }
+            return staleOr(repo, cachedAsset, proxyFetchService.fetchFromUrl(
+                    repo, path, upstreamUrl(repo, path), coordinateExtractor));
         }
 
         return new NotFoundResponse("Package not found: " + path);

@@ -13,8 +13,10 @@ dependencies {
     api(libs.packageurl.java)
     implementation(libs.spring.boot.starter.webmvc)
     implementation(libs.spring.boot.starter.security)
-    // RepositoryMetrics
-    implementation(libs.micrometer.core)
+    // RepositoryMetrics, and meters for the state of proxy upstreams; the registry comes from
+    // the actuator in megarepo-app. MeterRegistry is a constructor parameter of
+    // UpstreamAvailability.
+    api(libs.micrometer.core)
     // ComparableVersion for the firewall's Maven version scheme. The class is
     // self-contained, so the plexus-utils transitive is excluded to keep the
     // dependency surface of a security component minimal.
