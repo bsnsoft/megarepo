@@ -20,7 +20,7 @@ const TABS: { to: string; label: string; end?: boolean }[] = [
 export default function FirewallNav() {
   return (
     <nav aria-label="Repository Firewall" className="border-b border-gray-200">
-      <ul className="flex gap-1 -mb-px">
+      <ul className="flex gap-1 -mb-px flex-wrap">
         {TABS.map((tab) => (
           <li key={tab.to}>
             <NavLink
