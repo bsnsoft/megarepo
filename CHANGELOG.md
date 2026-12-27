@@ -75,6 +75,9 @@ in the upgrade guide.
   stay; a login used to delete them. Roles from before the upgrade are kept if in doubt,
   and the log names them, see the
   [upgrade guide](docs/upgrade-guide.md#ldap-groups-also-take-roles-away).
+- **A blocked package cannot be had by writing its address differently** — a proxy answered
+  `com/ac%6de/lib` with the package `com/acme/lib`, but both firewalls and the blacklist took it
+  for another one. This concerned proxies of all formats but Docker.
 - **The NVD API key is no longer readable** — the API returned it to administrators.
 
 ### Fixed

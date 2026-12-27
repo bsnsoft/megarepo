@@ -448,7 +448,7 @@ public class ProxyFetchService {
             String blobRef = assetStore.record(new AssetUpload(repo, "proxy", null)
                     .component(fetch.extractor() == null
                             ? null
-                            : fetch.extractor().extractFromPath(fetch.cachePath()).orElse(null))
+                            : fetch.extractor().extractFromPath(DecodedPath.of(fetch.cachePath())).orElse(null))
                     .file(fetch.cachePath(), content));
 
             log.debug("Cached remote asset for repo={} path={} size={}",

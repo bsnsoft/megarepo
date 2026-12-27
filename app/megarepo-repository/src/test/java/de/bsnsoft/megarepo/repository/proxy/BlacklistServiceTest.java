@@ -38,6 +38,14 @@ class BlacklistServiceTest {
     }
 
     @Test
+    void encodedPath_isTheSamePath() {
+        RepositoryConfig repo = createRepo(Map.of("proxy", Map.of("blacklist", List.of("com/acme/.*"))));
+
+        assertTrue(service.isBlacklisted(repo, "com/ac%6de/lib/1.0/lib-1.0.jar"));
+        assertFalse(service.isBlacklisted(repo, "com/other/100%/lib-1.0.jar"));
+    }
+
+    @Test
     void matchingPattern_isBlacklisted() {
         RepositoryConfig repo = createRepo(
                 Map.of("proxy", Map.of("remoteUrl", "https://repo.example.com", "blacklist", List.of(".*SNAPSHOT.*"))));
