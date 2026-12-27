@@ -33,10 +33,10 @@ class AuthChallengeIntegrationTest extends BaseIntegrationTest {
     private Boolean originalAnonymousEnabled;
 
     /**
-     * Anonymous access is enabled by default and authenticates unauthenticated
-     * repository requests as the anonymous user — they never reach the 401
-     * entry point. Disable it so the challenge behavior can be observed, and
-     * restore the original setting afterwards.
+     * Anonymous access is enabled by default and serves downloads without
+     * credentials — they never reach the 401 entry point. Disable it so the
+     * challenge behavior can be observed, and restore the original setting
+     * afterwards.
      *
      * <p>This is the only global setting the suite touches; the base class puts it
      * back to "enabled" before every test, so a run killed in the middle of this
@@ -122,6 +122,17 @@ class AuthChallengeIntegrationTest extends BaseIntegrationTest {
         assertEquals(HttpStatus.UNAUTHORIZED, response.getStatusCode());
         String challenge = response.getHeaders().getFirst(HttpHeaders.WWW_AUTHENTICATE);
         assertNotNull(challenge, "Maven/npm clients need the Basic challenge to send credentials");
+        assertTrue(challenge.startsWith("Basic"), "Expected Basic challenge but got: " + challenge);
+    }
+
+    @Test
+    void repositoryDownloadWithoutAuth_returns401WithBasicChallenge() {
+        ResponseEntity<String> response = restTemplate.getForEntity(
+                repositoryUrl("maven-hosted", "com/example/app/1.0/app-1.0.jar"), String.class);
+
+        assertEquals(HttpStatus.UNAUTHORIZED, response.getStatusCode());
+        String challenge = response.getHeaders().getFirst(HttpHeaders.WWW_AUTHENTICATE);
+        assertNotNull(challenge, "Maven clients send their credentials only after a challenge");
         assertTrue(challenge.startsWith("Basic"), "Expected Basic challenge but got: " + challenge);
     }
 

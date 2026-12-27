@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import de.bsnsoft.megarepo.core.format.FormatRegistry;
 import de.bsnsoft.megarepo.core.repository.WritePolicy;
+import de.bsnsoft.megarepo.core.security.SecretAttributes;
 import de.bsnsoft.megarepo.database.entity.RepositoryEntity;
 import de.bsnsoft.megarepo.database.repository.BlobStoreJpaRepository;
 import de.bsnsoft.megarepo.database.repository.GroupMemberJpaRepository;
@@ -149,7 +150,7 @@ public class NexusMigrationService {
             List<String> groupMembers = null;
 
             if ("PROXY".equals(mappedType)) {
-                remoteUrl = extractRemoteUrl(repo);
+                remoteUrl = SecretAttributes.withoutUserInfo(extractRemoteUrl(repo));
             }
 
             if ("GROUP".equals(mappedType)) {

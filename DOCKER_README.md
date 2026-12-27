@@ -17,7 +17,8 @@ services:
       SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/megarepo?stringtype=unspecified
       SPRING_DATASOURCE_USERNAME: megarepo
       SPRING_DATASOURCE_PASSWORD: changeme
-      MEGAREPO_SECURITY_JWT_SECRET: changeme-jwt-secret
+    volumes:
+      - megarepo-data:/opt/megarepo/data
     depends_on:
       db:
         condition: service_healthy
@@ -35,13 +36,24 @@ services:
       timeout: 5s
       retries: 5
 volumes:
+  megarepo-data:
   pgdata:
 ```
 
 ```bash
 docker compose up -d
-# Open http://localhost:8080 — login: admin / admin123
+# Initial password of "admin", generated on the first start:
+docker compose exec megarepo cat /opt/megarepo/data/admin.password
+# Open http://localhost:8080, log in and choose your own password. The file is deleted then.
 ```
+
+To set the initial password yourself, add
+`MEGAREPO_SECURITY_DEFAULT_ADMIN_PASSWORD` to the environment. The key that signs
+login tokens is generated too; it is kept in the database.
+
+**Updating from a version with the password `admin123`?** Your login keeps
+working, but the web UI asks for a new password. See the
+[upgrade guide](https://github.com/bsnsoft/megarepo/blob/main/docs/upgrade-guide.md#default-credentials-removed).
 
 ## Features
 

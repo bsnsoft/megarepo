@@ -75,6 +75,13 @@ final class EndpointAuthorizationInventory {
         PUBLIC,
 
         /**
+         * Any logged-in account, and callers without one while anonymous access is
+         * switched on. For reads from a repository and nothing else: whoever can
+         * reach the instance gets what is listed here.
+         */
+        ACCOUNT_OR_GUEST,
+
+        /**
          * Any logged-in account, and a matcher in the chain says so in as many
          * words. The endpoint has been looked at.
          */
@@ -198,6 +205,10 @@ final class EndpointAuthorizationInventory {
         return exact(pattern, Set.of(method), Decision.PUBLIC, rationale);
     }
 
+    private static Entry accountOrGuest(String pattern, String rationale) {
+        return exact(pattern, Set.of(HttpMethod.GET, HttpMethod.HEAD), Decision.ACCOUNT_OR_GUEST, rationale);
+    }
+
     private static Entry authenticated(HttpMethod method, String pattern, String rationale) {
         return exact(pattern, Set.of(method), Decision.AUTHENTICATED, rationale);
     }
@@ -238,7 +249,7 @@ final class EndpointAuthorizationInventory {
             // ── PUBLIC ──────────────────────────────────────────────────
             //
             // Reachable with no credentials at all, from the internet if the
-            // instance is exposed. Six of them, and each is public because a
+            // instance is exposed. Three of them, and each is public because a
             // client that has no credentials yet has to be able to call it.
 
             publicEndpoint(
@@ -254,27 +265,34 @@ final class EndpointAuthorizationInventory {
                             + "call authenticates itself; requiring a live access token as well would defeat "
                             + "the point of refresh, which is to be called once the access token has expired."),
             publicEndpoint(
-                    HttpMethod.POST,
-                    "/api/v1/security/auth/regenerate-token",
-                    "Same shape as refresh: the presented token is the credential, and the handler rejects "
-                            + "the call if it does not validate."),
-            publicEndpoint(
                     HttpMethod.GET,
                     "/api/v1/status",
                     "The liveness probe. Named by an exact matcher rather than a prefix, so it hands out "
                             + "nothing but the fact that the instance answers."),
-            publicEndpoint(
-                    HttpMethod.GET,
+
+            // ── ACCOUNT_OR_GUEST ────────────────────────────────────────
+            //
+            // Downloads. The chain decides for these per request, because the
+            // administrator decides per instance: AnonymousAccessFilter puts a
+            // guest into the security context while anonymous access is on, and
+            // the read rules are the only ones that accept it. Nothing behind the
+            // chain checks again, so a permitAll() here would serve every artifact
+            // with anonymous access switched off, which is what it did.
+
+            accountOrGuest(
                     "/repository/{repoName}/**",
-                    "Artifact download. Public reads are the product: a Maven, npm or pip client resolves "
-                            + "from here, and whether an unauthenticated one may is decided per instance by "
-                            + "the anonymous-access setting that AnonymousAccessFilter reads, not by the "
-                            + "chain. Gating it here would take that setting away from the administrator."),
-            publicEndpoint(
-                    HttpMethod.HEAD,
-                    "/repository/{repoName}/**",
-                    "The existence check that every one of those clients makes before a download. Needs "
-                            + "its own rule because a matcher bound to GET does not answer for HEAD."),
+                    "Artifact download, and the existence check most clients make before it. A Maven, npm or "
+                            + "pip client without credentials may resolve from here if the administrator "
+                            + "allows it."),
+            accountOrGuest(
+                    "/v2/**",
+                    "Pulling from the Docker registry: manifests, blobs, tag lists. The two paths a client "
+                            + "calls before it has a token, /v2/ and /v2/token, are public, carved out ahead "
+                            + "of this rule and asserted separately."),
+            accountOrGuest(
+                    "/v2",
+                    "The registry root without its trailing slash. No Docker client asks for it; it is listed "
+                            + "because DockerV2Controller maps it, and it falls under the /v2/** rule."),
 
             // ── AUTHENTICATED ───────────────────────────────────────────
             //
@@ -282,6 +300,12 @@ final class EndpointAuthorizationInventory {
             // these are carve-outs written ahead of a stricter rule; the rest
             // are the write side of the format-native and Docker surfaces.
 
+            authenticated(
+                    HttpMethod.POST,
+                    "/api/v1/security/auth/regenerate-token",
+                    "Issues a new token for the caller. Takes the caller from the security context rather than "
+                            + "from a credential it checks itself, so unlike login and refresh next to it, it "
+                            + "cannot be public: it was, and handed a working token to anybody who asked."),
             authenticated(
                     HttpMethod.POST,
                     "/api/v1/firewall/exemptions",
@@ -324,45 +348,26 @@ final class EndpointAuthorizationInventory {
             authenticated(
                     Set.of(HttpMethod.POST, HttpMethod.PUT, HttpMethod.PATCH),
                     "/repository/{repoName}",
-                    "Format-native publish against a repository root. Writes need credentials — the "
-                            + "/repository/** rule that follows the two public read rules — but not the admin "
-                            + "role: the documented CI identity in admin-guide.md is a plain user, and "
-                            + "publishing is what it exists to do."),
+                    "Format-native publish against a repository root. Writes need an account — the "
+                            + "/repository/** rule that follows the two read rules, which the guest does not "
+                            + "satisfy — but not the admin role: the documented CI identity in admin-guide.md "
+                            + "is a plain user, and publishing is what it exists to do."),
             authenticated(
                     Set.of(HttpMethod.POST, HttpMethod.PUT, HttpMethod.PATCH, HttpMethod.DELETE),
                     "/repository/{repoName}/**",
                     "The same publish path one or more segments deep, which is where a Maven or npm client "
                             + "actually PUTs. Same rule, same reasoning."),
             authenticated(
-                    Set.of(
-                            HttpMethod.GET,
-                            HttpMethod.HEAD,
-                            HttpMethod.PUT,
-                            HttpMethod.POST,
-                            HttpMethod.PATCH,
-                            HttpMethod.DELETE),
+                    Set.of(HttpMethod.PUT, HttpMethod.POST, HttpMethod.PATCH, HttpMethod.DELETE),
                     "/v2",
-                    "The Docker registry root. DockerV2Controller maps the whole /v2 surface as one "
-                            + "catch-all per verb and dispatches inside, so the chain decides for the surface "
-                            + "rather than per Docker operation: everything under /v2 needs credentials "
-                            + "except the version check and the token endpoint. Note that the chain's public "
-                            + "carve-out is written as /v2/ with a trailing separator while this mapping is "
-                            + "/v2 without one, so this bare path is authenticated — see "
-                            + "EndpointAuthorizationInventoryTest#dockerAndRepositoryCarveOuts, which pins "
-                            + "the carve-outs that live inside this mapping."),
+                    "The write verbs on the registry root. DockerV2Controller maps the whole /v2 surface as "
+                            + "one catch-all per verb and dispatches inside, so the chain decides for the "
+                            + "surface rather than per Docker operation."),
             authenticated(
-                    Set.of(
-                            HttpMethod.GET,
-                            HttpMethod.HEAD,
-                            HttpMethod.PUT,
-                            HttpMethod.POST,
-                            HttpMethod.PATCH,
-                            HttpMethod.DELETE),
+                    Set.of(HttpMethod.PUT, HttpMethod.POST, HttpMethod.PATCH, HttpMethod.DELETE),
                     "/v2/**",
-                    "The rest of the Docker registry API: manifests, blobs, uploads, tag lists. Pulling a "
-                            + "private image is a credentialled operation for every Docker client, and the "
-                            + "two paths a client may reach before it has a token — /v2/ and /v2/token — are "
-                            + "carved out ahead of this rule and asserted separately."),
+                    "Pushing to the Docker registry and deleting from it: blob uploads and manifests. Needs an "
+                            + "account like every other publish; a guest token from /v2/token is not one."),
 
             // ── ADMIN_ONLY ──────────────────────────────────────────────
             //
@@ -385,9 +390,8 @@ final class EndpointAuthorizationInventory {
                             + "same escalation as user administration by a different route."),
             adminSubtree(
                     "/api/v1/security/anonymous/**",
-                    "Whether unauthenticated repository access is on at all, and which account it borrows. "
-                            + "Pointing it at a privileged account hands that account's rights to everyone "
-                            + "who can reach the instance."),
+                    "Whether the repositories can be read without an account. Switching it on opens every one "
+                            + "of them to whoever can reach the instance."),
             adminSubtree(
                     "/api/v1/security/ldap/**",
                     "The authentication source itself. A writer can point the instance at an LDAP server "

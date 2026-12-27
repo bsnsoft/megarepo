@@ -160,6 +160,17 @@ class AuditControllerTest {
     }
 
     @Test
+    void proxyFetchEntry_hidesCredentialsInTheSourceUrl() throws Exception {
+        var entry = createAuditEntry("PROXY_FETCH", "maven-proxy", "anonymous", "org/example/lib.jar");
+        entry.setSourceUrl("https://bob:s3cret@repo.example.com/org/example/lib.jar");
+        when(auditService.findAll(any(Pageable.class))).thenReturn(new PageImpl<>(List.of(entry)));
+
+        mockMvc.perform(get("/api/v1/audit"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].sourceUrl").value("https://repo.example.com/org/example/lib.jar"));
+    }
+
+    @Test
     void pagination_returnsContinuationToken() throws Exception {
         var entries = new PageImpl<>(
                 List.of(createAuditEntry("DOWNLOAD", "maven-releases", "admin", "lib.jar")),

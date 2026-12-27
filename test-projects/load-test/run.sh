@@ -1,7 +1,7 @@
 #!/bin/bash
 # MegaRepo k6 Load Test Runner
 #
-# Usage:
+# Usage (with PASSWORD set, see below):
 #   ./run.sh                              # full load test against localhost:8080
 #   ./run.sh http://megarepo.example.com  # full load test against remote
 #   ./run.sh http://localhost:8080 smoke  # smoke test only
@@ -9,12 +9,13 @@
 # Environment variables:
 #   BASE_URL  - MegaRepo base URL (overridden by first positional arg)
 #   USERNAME  - Login username (default: admin)
-#   PASSWORD  - Login password (default: admin123)
+#   PASSWORD  - Login password (required)
 
 set -euo pipefail
 
 BASE_URL="${1:-${BASE_URL:-http://localhost:8080}}"
 SCRIPT="${2:-full-load}"
+export PASSWORD="${PASSWORD:?Set PASSWORD to the password of the MegaRepo user}"
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)/scripts"
 

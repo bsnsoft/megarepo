@@ -1,5 +1,6 @@
 package de.bsnsoft.megarepo.rest.controller;
 
+import de.bsnsoft.megarepo.core.security.SecretAttributes;
 import de.bsnsoft.megarepo.database.entity.AuditLogEntity;
 import de.bsnsoft.megarepo.repository.ActivityBroadcaster;
 import de.bsnsoft.megarepo.repository.AuditService;
@@ -52,7 +53,7 @@ public class ActivityController {
                 entity.getAction(),
                 entity.getRepository(),
                 entity.getPath(),
-                entity.getSourceUrl(),
+                SecretAttributes.withoutUserInfo(entity.getSourceUrl()),
                 entity.getSize(),
                 entity.getIpAddress(),
                 entity.getFormat(),

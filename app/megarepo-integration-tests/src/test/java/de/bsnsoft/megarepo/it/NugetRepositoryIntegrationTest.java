@@ -183,7 +183,7 @@ class NugetRepositoryIntegrationTest extends BaseIntegrationTest {
     }
 
     private ResponseEntity<String> push(byte[] nupkg) {
-        HttpHeaders headers = new HttpHeaders();
+        HttpHeaders headers = accountHeaders();
         headers.setContentType(MediaType.MULTIPART_FORM_DATA);
 
         MultiValueMap<String, Object> body = new LinkedMultiValueMap<>();

@@ -150,7 +150,7 @@ class FirewallEnforcementBudgetTest {
     private static final String DB_PASSWORD = "megarepo";
 
     private static final String ADMIN = "admin";
-    private static final String ADMIN_PASSWORD = "admin123";
+    private static final String ADMIN_PASSWORD = "end-to-end-admin-password";
 
     /** Where artifacts are published, and the repository the budget is measured on. */
     private static final String HOSTED = "maven-budget-e2e";
@@ -229,6 +229,7 @@ class FirewallEnforcementBudgetTest {
         registry.add("spring.jpa.hibernate.ddl-auto", () -> "validate");
         registry.add("spring.jpa.open-in-view", () -> "false");
         registry.add("megarepo.security.jwt.secret", () -> "firewall-budget-end-to-end-test-secret");
+        registry.add("megarepo.security.default-admin-password", () -> ADMIN_PASSWORD);
         registry.add("megarepo.data-directory", () -> directory(WORK_DIR.resolve("data")));
         registry.add("megarepo.blob-stores.default-path", () -> directory(WORK_DIR.resolve("blobs")));
         registry.add("megarepo.firewall.enforcement.settings-refresh-interval", () -> "10m");

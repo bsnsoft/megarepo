@@ -41,7 +41,10 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             throws ServletException, IOException {
         String token = resolveToken(request);
 
-        if (token != null && jwtTokenProvider.validateToken(token)) {
+        // A guest token identifies nobody. Whether its bearer may read is up to
+        // AnonymousAccessFilter, so switching anonymous access off also ends the
+        // tokens that are already out there.
+        if (token != null && jwtTokenProvider.validateToken(token) && !jwtTokenProvider.isGuestToken(token)) {
             String userId = jwtTokenProvider.getUserIdFromToken(token);
             Set<String> roles = jwtTokenProvider.getRolesFromToken(token);
 

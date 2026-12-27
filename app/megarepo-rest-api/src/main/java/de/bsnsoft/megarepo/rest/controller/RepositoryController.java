@@ -4,6 +4,7 @@ import de.bsnsoft.megarepo.core.exception.NotFoundException;
 import de.bsnsoft.megarepo.core.exception.ValidationException;
 import de.bsnsoft.megarepo.core.format.FormatRegistry;
 import de.bsnsoft.megarepo.core.repository.WritePolicy;
+import de.bsnsoft.megarepo.core.security.SecretAttributes;
 import de.bsnsoft.megarepo.core.validation.UrlSsrfValidator;
 import de.bsnsoft.megarepo.database.entity.GroupMemberEntity;
 import de.bsnsoft.megarepo.database.entity.RepositoryEntity;
@@ -89,7 +90,8 @@ public class RepositoryController {
             throw new ValidationException("Blob store not found: " + request.blobStoreName());
         }
 
-        var attributes = normalizeAndValidateAttributes(request.type(), request.attributes());
+        var attributes = UpstreamCredentials.clean(
+                normalizeAndValidateAttributes(request.type(), request.attributes()));
         if (isHosted(request.type())) {
             attributes = requestedWritePolicy(attributes)
                     .orElse(WritePolicy.defaultFor(request.format(), attributes))
@@ -133,7 +135,7 @@ public class RepositoryController {
                     .storeIn(attributes);
         }
         entity.setOnline(request.online());
-        entity.setAttributes(attributes);
+        entity.setAttributes(UpstreamCredentials.merge(entity.getAttributes(), attributes));
         entity.setUpdatedAt(Instant.now());
         repositoryJpaRepository.save(entity);
         if ("GROUP".equalsIgnoreCase(entity.getType())) {
@@ -346,7 +348,7 @@ public class RepositoryController {
                 entity.getType(),
                 url,
                 entity.isOnline(),
-                attrs,
+                SecretAttributes.redact(attrs),
                 componentCount,
                 assetCount,
                 totalSize);

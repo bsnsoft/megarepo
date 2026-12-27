@@ -2,6 +2,7 @@ package de.bsnsoft.megarepo.rest.controller;
 
 import de.bsnsoft.megarepo.core.exception.NotFoundException;
 import de.bsnsoft.megarepo.core.exception.ValidationException;
+import de.bsnsoft.megarepo.core.security.SecretAttributes;
 import de.bsnsoft.megarepo.core.storage.BlobStoreType;
 import de.bsnsoft.megarepo.database.entity.BlobStoreEntity;
 import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
@@ -145,6 +146,6 @@ public class BlobStoreController {
         }
 
         return new BlobStoreXO(entity.getName(), entity.getType(), blobCount, totalSize, availableSpace,
-                entity.getConfig());
+                SecretAttributes.redact(entity.getConfig()));
     }
 }

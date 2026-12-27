@@ -110,6 +110,8 @@ undefined behavior. Always restore the backup first.
 | V4 | Audit log table with indexes on timestamp, repository, user, action | 0.1 |
 | V5 | LDAP server configuration table | 0.2 |
 | V6 | SSL/TLS certificate store | 0.2 |
+| V20 | Table for generated secrets (JWT signing secret) | 0.11.0 |
+| V21 | Retire the published password hashes of V2/V3: `anonymous` can no longer log in with a password; `admin` is unchanged on existing installations | 0.11.0 |
 | V23 | npm dist-tags; write policy of existing hosted repositories set to what they do today | 0.11.0 |
 
 All migrations are additive (new tables, new columns, data fixes). No migration
@@ -134,10 +136,183 @@ safely (e.g., upgrade directly from 0.1 to 0.2 without intermediate stops).
 
 ## Breaking Changes
 
-No breaking changes have been introduced so far. All migrations are additive.
+Breaking changes are listed here and flagged in the release notes.
 
-If a future release introduces breaking changes, they will be documented here
-and flagged in the release notes.
+### Default Credentials Removed
+
+*Since 0.11.0.* Earlier versions started with the password `admin123` and signed login
+tokens with a key printed in the documentation. Both are public, so anyone who could
+reach the server could become administrator. They are gone. The upgrade itself needs no
+preparation and locks nobody out:
+
+| Your installation | After the upgrade |
+|---|---|
+| You have changed the admin password | Nothing changes. The password is never touched. |
+| `admin` still has `admin123` | It keeps working for the API and Basic Auth. The web UI asks for a new password before anything else, and every start logs a warning. |
+| `admin` still has `admin123`, and `MEGAREPO_ADMIN_PASSWORD` (`megarepo.security.default-admin-password`) is set to something else | **The configured password now applies**, `admin123` stops working. Earlier versions ignored this setting. |
+| The setting is `admin123`, as old Compose files pass it | It is ignored, with a warning. Remove it. |
+| `MEGAREPO_JWT_SECRET` is not set or one of the documented placeholders | A random secret is generated and kept in the database. **Everyone logs in again once**, and API keys (NuGet, npm, Maven tokens) have to be copied again. |
+| You have set your own JWT secret | Nothing changes. If it is shorter than 32 bytes, a warning asks for a longer one. |
+| Somebody logs in as `anonymous` with `admin123` | No longer possible. For access without credentials see [Anonymous Access Only Reads](#anonymous-access-only-reads). |
+
+What to do after the upgrade:
+
+1. Log in to the web UI and choose a new admin password, if it asks for one.
+2. Update everything that logs in as `admin`: build jobs, `settings.xml`, `.npmrc`,
+   `pip.conf`, monitoring. If your `.env` sets `MEGAREPO_ADMIN_PASSWORD`, do this
+   *before* the upgrade.
+3. Compare your Compose file with the current `docker-compose.prod.yml`. Both settings
+   can be left out now.
+
+A new password must differ from the current one, and `admin123` is refused. This also
+applies to `PUT /api/v1/security/users/{userId}/change-password`: a script that sets the
+same password on every run now gets `400` when there is nothing to change.
+
+### Anonymous Access Only Reads
+
+*Since 0.11.0.* While anonymous access was on, which is the default, a request without
+credentials could not only download artifacts but also upload, overwrite and delete
+them. While it was off, downloads were served without credentials all the same. Now:
+
+| Anonymous access | Download without an account | Upload or delete without an account |
+|---|---|---|
+| on (default) | yes | no |
+| off | no | no |
+
+Accounts are not affected. After the upgrade you may notice:
+
+- **A build that publishes without credentials fails with 401.** Give it an account
+  ([Creating Users via API](admin-guide.md#creating-users-via-api)).
+- **With anonymous access off, a client without credentials fails with 401 on
+  downloads.** Give it an account, or switch anonymous access on if everybody who can
+  reach the instance may read.
+- **`docker push` needs `docker login`**, and `docker login` reports a wrong password.
+  With anonymous access on it used to accept any, and pushes were recorded as
+  `anonymous`.
+- **`anonymous` cannot log in** to the web UI or the API any more, and cannot publish
+  with its password. Remove the name from clients that are configured with it: while
+  anonymous access was on, any password was accepted for it, now a wrong one is a 401.
+- If you have pointed anonymous access at an account other than `anonymous` and have set
+  a JWT secret of your own, tokens issued to guests before the upgrade still count as
+  tokens of that account. Change the secret to end them.
+
+Until now, everybody who could reach the instance could change artifacts, so check what
+was uploaded and deleted without an account:
+
+```sql
+SELECT timestamp, action, repository, path, ip_address FROM audit_log
+WHERE action IN ('UPLOAD', 'DELETE') AND user_id IN ('anonymous', 'anonymousUser')
+ORDER BY timestamp;
+```
+
+### Helm: Artifacts Were Not Stored on the Volume
+
+*Since 0.11.0.* The chart mounted its volume at `/data`, but MegaRepo writes to
+`/opt/megarepo/data`, which is inside the container. The artifacts were deleted with
+every restart of the pod, while the database, which lists them, stayed. The chart now
+mounts the volume at `/opt/megarepo/data`.
+
+**The upgrade replaces the pod, and with it whatever is stored there now. Save it
+first, and until you have, avoid everything else that restarts the pod.**
+
+The commands assume a release named `megarepo`; for any other name the deployment is
+called `<release>-megarepo`.
+
+**1. Find out what applies to you.** Where is the volume mounted, and where are the blob
+stores?
+
+```bash
+kubectl get deploy megarepo \
+  -o jsonpath='{range .spec.template.spec.containers[0].volumeMounts[*]}{.name}: {.mountPath}{"\n"}{end}'
+
+curl -s http://localhost:8080/api/v1/blobstores -H "Authorization: Bearer $TOKEN" \
+  | jq -r '.[] | "\(.name): \(.config.path)"'
+```
+
+A blob store path without a leading `/` is relative to `/opt/megarepo`. The stores
+MegaRepo creates itself are all below `data/blobs/`, whatever
+`MEGAREPO_DATA_DIRECTORY` and `MEGAREPO_BLOB_STORES_DEFAULT_PATH` say.
+
+| Volume mounted at | Blob stores | What to do |
+|---|---|---|
+| `/data`, the old default | below `data/` | Steps 2 to 4 |
+| another path you have set | below `data/` | Steps 2 to 4, with `--set persistence.mountPath=/opt/megarepo/data` in step 3. Remove the two variables above if you have set them; the health check looks at the path they name |
+| `/opt/megarepo/data`, set by you | below `data/` | Nothing, they are on the volume |
+| `/data` or another path | some below that path, created by you | Those are on the volume. Follow steps 2 to 4 for the others, then see "Blob stores of your own" |
+
+**2. Save the artifacts.** Stop publishing first; what arrives after this copy is lost.
+The two numbers must be the same.
+
+```bash
+kubectl exec deploy/megarepo -- tar cf - -C /opt/megarepo/data blobs > megarepo-blobs.tar
+
+tar tf megarepo-blobs.tar | grep -vc '/$'
+kubectl exec deploy/megarepo -- find /opt/megarepo/data/blobs -type f | wc -l
+```
+
+**3. Upgrade.** Not with `--reuse-values`, which would keep the old mount path.
+
+```bash
+helm upgrade megarepo ./helm/megarepo --reset-then-reuse-values   # Helm 3.14 or newer
+kubectl rollout status deploy/megarepo
+```
+
+With an older Helm, pass your values with `-f values.yaml` instead. Then repeat the
+first command of step 1: it must say `data: /opt/megarepo/data`.
+
+**4. Copy the artifacts back** and restart, so that MegaRepo reads the counters of its
+blob stores again:
+
+```bash
+kubectl exec -i deploy/megarepo -- tar xf - -C /opt/megarepo/data < megarepo-blobs.tar
+kubectl rollout restart deploy/megarepo
+```
+
+Download an artifact you have published yourself, and keep the tar file until you have
+checked.
+
+**What an earlier restart has deleted** is not in the pod any more. It is still listed
+but answers 404. Publish your own artifacts again. For a proxy repository, empty the
+cache, and the artifacts are fetched again on the next request:
+
+```bash
+curl -X POST http://localhost:8080/api/v1/repositories/maven-central/cache/invalidate \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+**Blob stores of your own** on the volume, say `/data/releases`, are at
+`/opt/megarepo/data/releases` once the mount path has changed. Tell the database, then
+restart the pod:
+
+```sql
+UPDATE blob_stores SET config = jsonb_set(config, '{path}', '"data/releases"') WHERE name = 'releases';
+```
+
+If all your repositories use such stores, you can also keep `persistence.mountPath` as
+it is. The chart prints a warning then, which you can ignore.
+
+Two more changes to the chart:
+
+- **`springConfig` takes effect.** It was mounted where MegaRepo does not look, so check
+  that what you have written there is still what you want.
+- **Upgrades stop the old pod first** (`strategy: Recreate`) and therefore interrupt the
+  service for about a minute.
+
+### Compose File From nginx-docker-proxy.md
+
+*Since 0.11.0.* The example in [nginx-docker-proxy.md](nginx-docker-proxy.md) had the
+same mistake: it mounted the volume at `/app/data`. If your file does, copy the artifacts
+out of the running container, correct the path, and copy them back:
+
+```bash
+export COMPOSE_FILE=docker-compose.prod.yml
+docker compose cp megarepo:/opt/megarepo/data/blobs ./megarepo-blobs
+# now change the volume in the file to megarepo-data:/opt/megarepo/data
+docker compose up -d megarepo
+docker compose cp ./megarepo-blobs/. megarepo:/opt/megarepo/data/blobs
+docker compose exec -u root megarepo chown -R megarepo:megarepo /opt/megarepo/data
+docker compose restart megarepo
+```
 
 ### Write Policy Is Applied
 

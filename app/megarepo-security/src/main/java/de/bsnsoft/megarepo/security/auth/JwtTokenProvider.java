@@ -4,6 +4,7 @@ import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
@@ -17,14 +18,21 @@ import java.util.Set;
 @Component
 public class JwtTokenProvider {
 
+    private static final String GUEST_TYPE = "guest";
+
     private final SecretKey signingKey;
     private final Duration accessTokenExpiry;
     private final Duration refreshTokenExpiry;
 
+    @Autowired
     public JwtTokenProvider(
-            @Value("${megarepo.security.jwt.secret}") String secret,
+            JwtSigningSecret signingSecret,
             @Value("${megarepo.security.jwt.access-token-expiry}") Duration accessTokenExpiry,
             @Value("${megarepo.security.jwt.refresh-token-expiry}") Duration refreshTokenExpiry) {
+        this(signingSecret.value(), accessTokenExpiry, refreshTokenExpiry);
+    }
+
+    public JwtTokenProvider(String secret, Duration accessTokenExpiry, Duration refreshTokenExpiry) {
         this.signingKey = Keys.hmacShaKeyFor(padSecret(secret));
         this.accessTokenExpiry = accessTokenExpiry;
         this.refreshTokenExpiry = refreshTokenExpiry;
@@ -36,6 +44,22 @@ public class JwtTokenProvider {
                 .subject(userId)
                 .claim("roles", String.join(",", roles))
                 .claim("type", "access")
+                .issuedAt(Date.from(now))
+                .expiration(Date.from(now.plus(accessTokenExpiry)))
+                .signWith(signingKey)
+                .compact();
+    }
+
+    /**
+     * A token for a Docker client without credentials. The client insists on having
+     * one before it pulls; it grants nothing beyond what a request without any token
+     * may do, see {@link #isGuestToken}.
+     */
+    public String generateGuestToken(String guestUserId) {
+        Instant now = Instant.now();
+        return Jwts.builder()
+                .subject(guestUserId)
+                .claim("type", GUEST_TYPE)
                 .issuedAt(Date.from(now))
                 .expiration(Date.from(now.plus(accessTokenExpiry)))
                 .signWith(signingKey)
@@ -60,6 +84,16 @@ public class JwtTokenProvider {
         } catch (JwtException | IllegalArgumentException e) {
             return false;
         }
+    }
+
+    /**
+     * Whether a token stands for the guest instead of an account. The name counts as
+     * well as the type: earlier versions issued ordinary access tokens to guests.
+     */
+    public boolean isGuestToken(String token) {
+        Claims claims = parseClaims(token);
+        return GUEST_TYPE.equals(claims.get("type", String.class))
+                || GuestAuthenticationToken.isGuestName(claims.getSubject());
     }
 
     public String getUserIdFromToken(String token) {

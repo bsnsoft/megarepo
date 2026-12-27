@@ -86,6 +86,8 @@ function handlers(token: string): RouteHandler[] {
     { match: '/status/check', body: { status: 'UP', version: '1.4.0', edition: 'community' } },
     { match: '/security/auth/refresh', method: 'POST', body: { token } },
     { match: '/security/users', body: [] },
+    // Asked on every load, before the router gets a say; see PasswordChangeGate.
+    { match: '/security/users/me', body: { userId: 'somebody', status: 'ACTIVE' } },
     { match: '/security/roles', body: [] },
     { match: '/metrics', body: {} },
     // Operational surfaces, all nx-admin since osTicket #155155.
@@ -131,7 +133,7 @@ describe('administration routes reached by URL', () => {
     expect(await screen.findByText('Administrators only')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Back to dashboard' })).toBeInTheDocument();
     // No page, so no requests it is not allowed to make, so no wall of 403s.
-    expect(requested(mock, '/security/users')).toBe(false);
+    expect(requestedPaths(mock).some((url) => url.endsWith('/security/users'))).toBe(false);
     expect(screen.queryByRole('heading', { name: 'Users' })).not.toBeInTheDocument();
     expect(screen.queryByText(/don't have permission to perform this action/i)).not.toBeInTheDocument();
   });
@@ -147,7 +149,9 @@ describe('administration routes reached by URL', () => {
     const mock = renderAt('/admin/users', adminToken());
 
     expect(await screen.findByRole('heading', { name: 'Users' })).toBeInTheDocument();
-    await waitFor(() => expect(requested(mock, '/security/users')).toBe(true));
+    await waitFor(() =>
+      expect(requestedPaths(mock).some((url) => url.endsWith('/security/users'))).toBe(true),
+    );
     expect(screen.queryByText('Administrators only')).not.toBeInTheDocument();
   });
 

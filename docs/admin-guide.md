@@ -16,7 +16,6 @@ services:
       SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/megarepo?stringtype=unspecified
       SPRING_DATASOURCE_USERNAME: megarepo
       SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-megarepo}
-      MEGAREPO_SECURITY_JWT_SECRET: ${MEGAREPO_JWT_SECRET:-change-me-in-production}
       MEGAREPO_DATA_DIRECTORY: /opt/megarepo/data
       MEGAREPO_BLOB_STORES_DEFAULT_PATH: /opt/megarepo/data/blobs/default
     volumes:
@@ -52,7 +51,6 @@ Create a `.env` file alongside it:
 
 ```bash
 POSTGRES_PASSWORD=<strong-random-password>
-MEGAREPO_JWT_SECRET=<random-string-at-least-32-chars>
 ```
 
 Start with:
@@ -61,7 +59,15 @@ Start with:
 docker compose up -d
 ```
 
-MegaRepo is available at `http://localhost:8080`. Log in with `admin` / `admin123`.
+MegaRepo is available at `http://localhost:8080`. Log in as `admin` with the
+password the first start has generated:
+
+```bash
+docker compose exec megarepo cat /opt/megarepo/data/admin.password
+```
+
+The web UI then asks for a password of your own, and the file is deleted. See
+[Initial Admin Password](#initial-admin-password) for setting it yourself.
 
 ### Helm / Kubernetes
 
@@ -69,9 +75,13 @@ MegaRepo ships a Helm chart with a bundled PostgreSQL subchart (Bitnami).
 
 ```bash
 helm install megarepo ./helm/megarepo \
-  --set postgresql.auth.password=<db-password> \
-  --set env.MEGAREPO_SECURITY_JWT_SECRET=<jwt-secret>
+  --set postgresql.auth.password=<db-password>
 ```
+
+`helm status megarepo` shows how to read the generated password of `admin`. The
+file is in the pod, not on the persistent volume, so read it before the pod is
+replaced. To set the password yourself, add
+`--set env.MEGAREPO_SECURITY_DEFAULT_ADMIN_PASSWORD=<password>`.
 
 Key values in `values.yaml`:
 
@@ -82,7 +92,8 @@ Key values in `values.yaml`:
 | `image.pullPolicy` | `Always` | Keep `Always` when using the mutable `latest` tag |
 | `persistence.enabled` | `true` | Enable PVC for blob storage |
 | `persistence.size` | `20Gi` | Blob store PVC size |
-| `persistence.mountPath` | `/data` | Mount path inside container |
+| `persistence.mountPath` | `/opt/megarepo/data` | Mount path inside the container. With any other path the artifacts are not on the volume |
+| `podSecurityContext.fsGroup` | `101` | Group that gets write access to the volume; `null` where the platform assigns it (OpenShift) |
 | `postgresql.enabled` | `true` | Deploy bundled PostgreSQL |
 | `postgresql.auth.password` | `megarepo` | DB password (change this!) |
 | `externalDatabase.host` | `""` | External DB when subchart disabled |
@@ -111,6 +122,10 @@ ingress:
 
 Health probes are pre-configured against `/actuator/health`.
 
+`springConfig` takes any property from the configuration reference below and mounts it as a Spring profile; an environment variable under `env` wins over it.
+
+An upgrade stops the old pod before it starts the new one (`strategy: Recreate`), because the volume can be attached to one node only and two running instances would both execute the scheduled tasks. Expect a downtime of about a minute.
+
 ### Bare Metal
 
 Requirements: Java 21+, PostgreSQL 16+.
@@ -133,10 +148,12 @@ Requirements: Java 21+, PostgreSQL 16+.
      --spring.datasource.url=jdbc:postgresql://localhost:5432/megarepo?stringtype=unspecified \
      --spring.datasource.username=megarepo \
      --spring.datasource.password=<password> \
-     --megarepo.security.jwt.secret=<jwt-secret> \
      --megarepo.data-directory=/var/lib/megarepo/data \
      --megarepo.blob-stores.default-path=/var/lib/megarepo/data/blobs/default
    ```
+
+4. Read the initial password of `admin` from
+   `/var/lib/megarepo/data/admin.password` and log in.
 
 ---
 
@@ -154,17 +171,66 @@ spring:
     password: megarepo
 ```
 
+### Initial Admin Password
+
+```yaml
+megarepo:
+  security:
+    default-admin-password: ""          # Empty: generate a random one
+```
+
+There is no default password. On a new installation:
+
+- **Property set** (`MEGAREPO_SECURITY_DEFAULT_ADMIN_PASSWORD`): `admin` gets this
+  password and can use it right away. At most 72 bytes.
+- **Property empty**: a random password is written to
+  `<data-directory>/admin.password`, readable only by the user MegaRepo runs as.
+  The log names the file, never the password. The web UI insists on a new password
+  at the first login; the API and Basic Auth accept the generated one until then.
+  The file is deleted once the password has been changed.
+
+The property is only used while nobody has chosen a password. It never replaces
+one, so it can stay in the configuration.
+
+**The file is gone, and nobody has changed the password yet?** That happens when a
+container without a volume for the data directory is replaced. Set the property and
+restart; it replaces a generated password that has not been changed.
+
+**Several instances** on one database agree on one password. Only the instance that
+generated it has the file, unless they share the data directory.
+
+`admin123`, the default of earlier versions, is refused as a new password and
+ignored as a value of the property. For installations that still use it see the
+[upgrade guide](upgrade-guide.md#default-credentials-removed).
+
 ### JWT Authentication
 
 ```yaml
 megarepo:
   security:
     jwt:
-      secret: change-me-in-production   # REQUIRED: random string, min 32 chars
+      secret: ""                        # Empty: generate one and keep it in the database
       access-token-expiry: 12h          # UI session token lifetime (work-day friendly)
       refresh-token-expiry: 7d          # Refresh token lifetime
-    default-admin-password: admin123    # Initial admin password (first run only)
 ```
+
+**Signing secret**: whoever knows it can issue an administrator token, so there is
+no default. If the property is empty, MegaRepo generates a random secret on the
+first start and keeps it in the database (table `instance_secrets`). Restarts do not
+log anybody out, and all instances on the same database accept each other's tokens.
+
+- Set `megarepo.security.jwt.secret` if you want to keep the secret out of the
+  database and its backups: at least 32 random bytes, e.g. from
+  `openssl rand -base64 48`, the same for all instances. A shorter one works, with a
+  warning in the log.
+- The placeholders from earlier versions of this documentation, such as
+  `change-me-in-production`, count as empty.
+- To replace a generated secret, run
+  `DELETE FROM instance_secrets WHERE name = 'jwt-signing-secret';` and restart all
+  instances. Do the same in a copy of the database that you use for another
+  installation, e.g. staging: otherwise tokens of one are valid on the other.
+- A new secret, however it comes about, ends all sessions and invalidates all API
+  keys. Users log in again.
 
 **UI sessions**: the web UI renews its token automatically every 15 minutes
 while it is open (sliding session), so an active session never expires
@@ -364,8 +430,8 @@ On first run (empty database), MegaRepo automatically creates:
 
 | User | Role | Initial Password |
 |---|---|---|
-| `admin` | `nx-admin` (full access) | `admin123` (status: CHANGE_PASSWORD) |
-| `anonymous` | `nx-anonymous` (read/browse) | -- |
+| `admin` | `nx-admin` (full access) | generated or configured, see [Initial Admin Password](#initial-admin-password) |
+| `anonymous` | `nx-anonymous` (read/browse) | none, cannot log in; used for requests without credentials |
 
 **Scheduled tasks:**
 - Cleanup repositories: daily at 01:00
@@ -397,7 +463,7 @@ Built-in (read-only) roles:
 # Authenticate first
 TOKEN=$(curl -s -X POST http://localhost:8080/api/v1/security/auth/login \
   -H 'Content-Type: application/json' \
-  -d '{"username":"admin","password":"admin123"}' | jq -r '.token')
+  -d '{"username":"admin","password":"<password>"}' | jq -r '.token')
 
 # Create a user
 curl -X POST http://localhost:8080/api/v1/security/users \
@@ -434,7 +500,22 @@ curl -X POST http://localhost:8080/api/v1/security/roles \
 
 ### Anonymous Access
 
-Anonymous access is enabled by default. The `anonymous` user has browse/read access to all repositories. To disable, update the anonymous access settings via the admin UI or API.
+Anonymous access is enabled by default. It lets everybody who can reach the instance download from every repository without an account. Uploading, overwriting and deleting always need an account, and so does the management API under `/api/v1`. Switched off, downloads need an account as well: a request without credentials gets a 401 with a challenge, which makes Maven, npm, pip, NuGet and Docker send the credentials they are configured with.
+
+To switch it off:
+
+```bash
+curl -X PUT http://localhost:8080/api/v1/security/anonymous \
+  -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"enabled": false, "userId": "anonymous", "realmName": "NexusAuthorizingRealm"}'
+```
+
+The change takes effect immediately.
+
+The account `anonymous` stands for these requests and is nobody's login: the web UI and the API reject it, and a client that sends its password can do no more than one that sends nothing.
+
+Docker clients can pull without `docker login` while anonymous access is on. `docker push` always needs a login.
 
 ---
 
@@ -581,6 +662,45 @@ curl -X POST http://localhost:8080/api/v1/repositories \
   }'
 ```
 
+#### Upstream credentials
+
+If the upstream needs a login, add `username` and `password` to `attributes.proxy`
+(or fill in **Upstream Authentication** when you edit the repository in the web UI).
+The same two fields in `attributes.proxy.httpProxy` are for the HTTP proxy of a single
+repository.
+
+Passwords are **write-only**. No response contains them; `passwordSet: true` in their
+place says that one is stored. When you update a repository with
+`PUT /api/v1/repositories/{name}`:
+
+| You send | Result |
+|---|---|
+| `password` missing, empty or `********` | the stored password is kept |
+| a `password` | it replaces the stored one |
+| `username` missing | the stored user name is kept as well |
+| `username` empty (`""`) | user name and password are removed |
+
+Leaving out the whole `httpProxy` block removes that proxy together with its password.
+
+A stored password is only kept for the server it was entered for. If the scheme, host or
+port of `remoteUrl` changes, or a different `httpProxy` is set, the request is answered
+with 400 unless it contains the password again or removes the credentials.
+
+Do not put credentials into the URL (`https://user:password@host/`): MegaRepo does not
+use them for the login, and leaves them out of responses, logs and audit entries.
+
+#### Exporting and importing repositories
+
+**Export YAML** on the repository list (`GET /api/v1/admin/export-repos`, administrators
+only) writes name, format, type, upstream URL and group members of every repository. The
+file can be imported again with **Import** (`POST /api/v1/admin/import-repos`), which
+creates the repositories that do not exist yet and leaves existing ones alone.
+
+The export contains no credentials, because such a file is easily mailed or checked in. A
+comment at the top names the repositories that have some, so you know where to enter them
+again after an import into another instance. To move an installation including its
+credentials, use a [database backup](backup-restore.md).
+
 ### NuGet
 
 MegaRepo implements the **NuGet V3 protocol** (service index, flat container, registrations, search). The legacy V2/OData API is not provided — only the push endpoint uses the traditional `api/v2/package` path, as all NuGet clients do.
@@ -623,8 +743,8 @@ their personal access token, so it is available without any API scripting on the
 > **Note on revocation.** API keys are stateless JWTs, so a reset does **not**
 > immediately invalidate the previous key — the old token keeps working until it
 > expires (`megarepo.security.jwt.access-token-expiry`, default 12h). For
-> true immediate revocation, lock or disable the user account, or rotate
-> `megarepo.security.jwt.secret` (which invalidates *all* issued tokens). A
+> true immediate revocation, lock or disable the user account, or replace the
+> [signing secret](#jwt-authentication) (which invalidates *all* issued tokens). A
 > persistent, individually revocable personal-access-token model is planned; see
 > the changelog.
 
@@ -779,7 +899,8 @@ database — no advisory feed is contacted on the download path.
 
 Two things to back up:
 
-1. **PostgreSQL database** (metadata, users, roles, repository config):
+1. **PostgreSQL database** (metadata, users, roles, repository config, and the
+   generated JWT signing secret; keep the dump as private as a password):
    ```bash
    pg_dump -h localhost -U megarepo megarepo > megarepo-backup-$(date +%F).sql
    ```
@@ -866,8 +987,12 @@ Recommended — pin the new release tag explicitly (tags are listed on
 [Docker Hub](https://hub.docker.com/r/bsnsoft/megarepo/tags)):
 
 ```bash
-helm upgrade megarepo ./helm/megarepo --set image.tag=<new-version> --reuse-values
+helm upgrade megarepo ./helm/megarepo --set image.tag=<new-version> --reset-then-reuse-values
 ```
+
+`--reset-then-reuse-values` (Helm 3.14 or newer) keeps the values you have set and takes everything else from the new chart. Do not use `--reuse-values`: it keeps the defaults of the old chart too, and corrections to them never reach your installation. With an older Helm, pass your values with `-f values.yaml`.
+
+**Upgrading to 0.11.0:** earlier versions of the chart did not store the artifacts on the volume, and the upgrade deletes them with the old pod. Save them first, see [upgrade-guide.md](upgrade-guide.md#helm-artifacts-were-not-stored-on-the-volume).
 
 When staying on the default `latest` tag, simply run `helm upgrade` again with
 your existing values: the chart stamps a per-release rollout annotation into
@@ -927,6 +1052,17 @@ Migration checksum mismatch
 ```
 
 This means a migration file was modified after being applied. Never edit applied migrations. Contact support if this occurs after an upgrade.
+
+### Cannot Write the Initial Administrator Password
+
+```
+Cannot write the initial administrator password to /opt/megarepo/data/admin.password
+```
+
+Only on a new installation: the start stops here, because nobody would know the
+password otherwise. Make `megarepo.data-directory` writable for the user MegaRepo runs
+as, or set `megarepo.security.default-admin-password`. The next start continues where
+this one stopped.
 
 ### Proxy Timeout to Remote Repository
 

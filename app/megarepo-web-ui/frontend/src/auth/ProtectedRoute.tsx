@@ -1,5 +1,6 @@
 import { Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from './AuthContext';
+import PasswordChangeGate from './PasswordChangeGate';
 import type { ReactNode } from 'react';
 
 interface Props {
@@ -14,5 +15,5 @@ export default function ProtectedRoute({ children }: Props) {
     return <Navigate to="/login" state={{ from: location.pathname }} replace />;
   }
 
-  return <>{children}</>;
+  return <PasswordChangeGate>{children}</PasswordChangeGate>;
 }

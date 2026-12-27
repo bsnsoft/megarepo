@@ -2,10 +2,11 @@
 # MegaRepo — Production Docker Compose
 # =============================================================================
 # Quick start:
-#   1. Copy .env.example to .env and change POSTGRES_PASSWORD + MEGAREPO_JWT_SECRET
+#   1. Copy .env.example to .env and change POSTGRES_PASSWORD
 #   2. docker compose -f docker-compose.prod.yml up -d
-#   3. Open http://localhost:8080 — login with admin / admin123
-#   4. Change the admin password immediately!
+#   3. Read the generated password of "admin" (skip if you set MEGAREPO_ADMIN_PASSWORD):
+#      docker compose -f docker-compose.prod.yml exec megarepo cat /opt/megarepo/data/admin.password
+#   4. Open http://localhost:8080, log in and choose your own password
 #
 # For TLS (HTTPS), uncomment the nginx service below and see nginx.conf.template.
 # =============================================================================
@@ -26,10 +27,11 @@ services:
       SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
 
       # --- Security ---
-      # JWT signing secret — MUST be changed to a random string (>= 32 chars)
-      MEGAREPO_SECURITY_JWT_SECRET: ${MEGAREPO_JWT_SECRET:?Set MEGAREPO_JWT_SECRET in .env}
-      # Default admin password on first startup (change via UI immediately)
-      MEGAREPO_SECURITY_DEFAULT_ADMIN_PASSWORD: ${MEGAREPO_ADMIN_PASSWORD:-admin123}
+      # JWT signing secret. Empty: a random one is generated and kept in the database.
+      MEGAREPO_SECURITY_JWT_SECRET: ${MEGAREPO_JWT_SECRET:-}
+      # Initial password of "admin". Empty: a random one is written to
+      # /opt/megarepo/data/admin.password. Never overwrites a password you have chosen.
+      MEGAREPO_SECURITY_DEFAULT_ADMIN_PASSWORD: ${MEGAREPO_ADMIN_PASSWORD:-}
 
       # --- Storage paths (inside the container) ---
       MEGAREPO_DATA_DIRECTORY: /opt/megarepo/data
