@@ -17,6 +17,9 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.regex.Pattern;
@@ -93,8 +96,7 @@ public class MavenUploadHandler implements ComponentUploadHandler {
 
         String basePath = groupId.replace('.', '/') + "/" + artifactId + "/" + version;
         String mainPath = null;
-
-        // Store all uploaded assets through the regular deploy pipeline
+        Map<String, UploadFile> targets = new LinkedHashMap<>();
         for (UploadFile file : upload.files()) {
             String extension = resolveExtension(upload, file);
             if (extension == null) {
@@ -103,30 +105,49 @@ public class MavenUploadHandler implements ComponentUploadHandler {
             }
             String classifier = upload.fileField(file, "classifier");
             String path = assetPath(basePath, artifactId, version, classifier, extension);
-
-            FormatResponse stored = storeFile(repo, path, file, upload);
-            if (stored instanceof ErrorResponse) {
-                return stored;
-            }
+            targets.put(path, file);
             // Prefer a non-POM asset as the "main" created path
             if (mainPath == null || (!"pom".equals(extension) && mainPath.endsWith(".pom"))) {
                 mainPath = path;
             }
         }
-
         // Generate a minimal POM if requested and none was uploaded
-        if (pomFile == null && Boolean.parseBoolean(upload.field("generatePom"))) {
-            String pomPath = assetPath(basePath, artifactId, version, null, "pom");
+        String generatedPomPath = pomFile == null && Boolean.parseBoolean(upload.field("generatePom"))
+                ? assetPath(basePath, artifactId, version, null, "pom")
+                : null;
+
+        // Refuse the upload as a whole rather than halfway through
+        List<String> paths = new ArrayList<>(targets.keySet());
+        if (generatedPomPath != null) {
+            paths.add(generatedPomPath);
+        }
+        for (String path : paths) {
+            Optional<FormatResponse> refusal = requestHandler.refuseStore(repo, path);
+            if (refusal.isPresent()) {
+                return refusal.get();
+            }
+        }
+        paths.forEach(path -> requestHandler.askFirewall(repo, path));
+
+        // Store all uploaded assets through the regular deploy pipeline
+        for (Map.Entry<String, UploadFile> target : targets.entrySet()) {
+            FormatResponse stored = storeFile(repo, target.getKey(), target.getValue(), upload);
+            if (!(stored instanceof CreatedResponse)) {
+                return stored;
+            }
+        }
+
+        if (generatedPomPath != null) {
             byte[] pom = generateMinimalPom(groupId, artifactId, version);
             FormatResponse stored = requestHandler.putContent(
                     repo,
-                    pomPath,
+                    generatedPomPath,
                     new ByteArrayInputStream(pom),
                     pom.length,
                     "application/xml",
                     upload.username(),
                     upload.clientIp());
-            if (stored instanceof ErrorResponse) {
+            if (!(stored instanceof CreatedResponse)) {
                 return stored;
             }
         }

@@ -15,6 +15,7 @@ import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
 import de.bsnsoft.megarepo.format.nuget.TestNupkgs;
 import de.bsnsoft.megarepo.format.nuget.meta.NupkgReader;
+import de.bsnsoft.megarepo.repository.firewall.FirewallUploadGate;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -64,7 +65,7 @@ class NugetPushHandlerTest {
     void setUp() {
         handler = new NugetPushHandler(
                 blobStoreManager, componentRepository, assetRepository,
-                new NupkgReader(), new MultipartNupkgExtractor());
+                new NupkgReader(), new MultipartNupkgExtractor(), org.mockito.Mockito.mock(FirewallUploadGate.class));
     }
 
     @Test

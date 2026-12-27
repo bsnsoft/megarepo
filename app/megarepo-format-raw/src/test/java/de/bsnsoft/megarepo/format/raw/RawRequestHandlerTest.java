@@ -14,6 +14,7 @@ import de.bsnsoft.megarepo.database.entity.AssetEntity;
 import de.bsnsoft.megarepo.database.entity.ComponentEntity;
 import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
+import de.bsnsoft.megarepo.repository.firewall.FirewallUploadGate;
 import de.bsnsoft.megarepo.storage.BlobStoreManager;
 import jakarta.servlet.ReadListener;
 import jakarta.servlet.ServletInputStream;
@@ -72,7 +73,8 @@ class RawRequestHandlerTest {
     @BeforeEach
     void setUp() {
         RawCoordinateExtractor extractor = new RawCoordinateExtractor();
-        handler = new RawRequestHandler(assetRepository, componentRepository, blobStoreManager, extractor);
+        handler = new RawRequestHandler(
+                assetRepository, componentRepository, blobStoreManager, extractor, org.mockito.Mockito.mock(FirewallUploadGate.class));
     }
 
     @Test

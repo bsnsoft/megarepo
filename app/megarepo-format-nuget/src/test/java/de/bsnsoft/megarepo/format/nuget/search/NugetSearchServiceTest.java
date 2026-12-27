@@ -46,7 +46,7 @@ class NugetSearchServiceTest {
                         component("pkg.b", "0.1.0", Map.of("originalId", "Pkg.B")))));
 
         var response = new NugetSearchService(componentRepository)
-                .search(REPO, null, 0, 20, "https://repo.example.com");
+                .search(REPO, null, 0, 20, "https://repo.example.com/repository/nuget-hosted");
 
         ContentResponse content = assertInstanceOf(ContentResponse.class, response);
         JsonNode root = objectMapper.readTree(content.content());
@@ -69,7 +69,7 @@ class NugetSearchServiceTest {
                         component("newtonsoft.json", "13.0.3", Map.of("originalId", "Newtonsoft.Json")))));
 
         var response = new NugetSearchService(componentRepository)
-                .search(REPO, "json", 0, 20, "https://repo.example.com");
+                .search(REPO, "json", 0, 20, "https://repo.example.com/repository/nuget-hosted");
 
         JsonNode root = objectMapper.readTree(((ContentResponse) response).content());
         assertEquals(1, root.path("totalHits").asInt());
@@ -85,7 +85,7 @@ class NugetSearchServiceTest {
                         component("c", "1.0.0", Map.of()))));
 
         var response = new NugetSearchService(componentRepository)
-                .search(REPO, null, 1, 1, "https://repo.example.com");
+                .search(REPO, null, 1, 1, "https://repo.example.com/repository/nuget-hosted");
 
         JsonNode root = objectMapper.readTree(((ContentResponse) response).content());
         assertEquals(3, root.path("totalHits").asInt());

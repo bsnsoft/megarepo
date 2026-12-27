@@ -3,6 +3,43 @@
 ## Unreleased
 
 ### Changed
+- **The write policy of hosted repositories is applied** — `ALLOW`, `ALLOW_ONCE` and
+  `DENY` could be stored but were never checked, so a second `mvn deploy` or
+  `npm publish` replaced a release. The policy now covers the uploads of all formats,
+  Docker tags and `POST /api/v1/components/upload`. A refused upload gets `400` with
+  the wording of Nexus; npm and Maven 3.9 print the reason and `twine --skip-existing`
+  recognizes it. SNAPSHOT versions, `maven-metadata.xml`, checksums, npm dist-tags and
+  deprecations can still change under `ALLOW_ONCE`. New Maven, npm, PyPI and NuGet
+  repositories start with `ALLOW_ONCE`. **Existing repositories keep accepting
+  redeployments** unless a policy was set through the API; the upgrade guide says how
+  to check that and how to protect your releases. The web UI has a field for it.
+
+- **The repository firewall judges every upload** — in a repository in `QUARANTINE`
+  mode it only looked at `mvn deploy` and `PUT`s to raw repositories. `npm publish`,
+  `twine upload`, NuGet pushes and everything uploaded in the web UI or through
+  `POST /api/v1/components/upload` went through unjudged, also when a group passed the
+  upload on. They are now refused with `403` like a deployment: **if you use
+  enforcement, expect uploads to be blocked that were accepted until now.** Nothing
+  changes while the firewall is off, which is the default. A refused upload no longer
+  removes the artifact it would have replaced, and npm prints the reason.
+
+### Fixed
+- **npm packages from hosted repositories bring their dependencies** — the package
+  document contained only name, version and checksums, so `npm install` left out
+  `dependencies`, `bin`, `engines`, `os`, `cpu`, peer dependencies and install scripts.
+  It now carries the complete manifest, also in the abbreviated form npm and pnpm
+  install from. Packages published before are completed from their stored tarballs in
+  the background after the start; nothing has to be published again.
+- **npm dist-tags** — `npm publish --tag` was ignored and `latest` was whatever had been
+  published last, prereleases included. Tags are stored now, `latest` follows the rules
+  of npm, and `npm dist-tag add|rm|ls`, `npm deprecate` and `npm unpublish` work.
+- **npm and NuGet groups link to themselves** — the metadata a group served sent the
+  client to the member repository for the download. With anonymous access off, pnpm
+  failed with 401 there, because it sends credentials only to the repository it is
+  configured with. Tarball addresses of npm groups and the links in NuGet
+  registrations, search results and the V2 feed name the group now. Checksums do not
+  change and existing lock files stay valid; the upgrade guide says when a
+  `pnpm-lock.yaml` has to be adjusted.
 - **Audit log entries are deleted after 180 days** — the audit log grew forever. A daily
   task deletes older entries, those from before the upgrade included, for the first time
   24 hours after the upgrade. `megarepo.audit.retention-days`

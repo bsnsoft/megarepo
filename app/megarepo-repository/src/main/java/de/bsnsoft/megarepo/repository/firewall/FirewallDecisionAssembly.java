@@ -57,10 +57,9 @@ import java.util.Optional;
  *       already paid for a body transfer and a blob write, and letting a
  *       saturated pool turn into a refused release on a fail-closed repository
  *       would deny an artifact for a reason that has nothing to do with it.</li>
- *   <li><b>What a refusal does.</b> A download is simply not written; a publish
- *       has to be retracted through the format handler's own delete before the
- *       403 goes out. {@link de.bsnsoft.megarepo.repository.RepositoryRouter}
- *       owns that, and remains the only owner of the router wiring.</li>
+ *   <li><b>What a refusal does.</b> Nothing has happened yet in either case: a
+ *       download is not written to the client, and a publish is not stored,
+ *       because the format handler asks {@link FirewallUploadGate} first.</li>
  * </ol>
  *
  * <p>Grandfathering is <em>not</em> on that list. It reads oddly for a publish —
@@ -210,7 +209,7 @@ public class FirewallDecisionAssembly {
      * disabling it is for.
      *
      * <p>Holding a <em>publish</em> holds the component, not stored bytes: nothing
-     * was published, and the router has retracted what it wrote. When the entry is
+     * was published. When the entry is
      * released the publisher retries and succeeds, which is the same shape as a
      * held download becoming servable.
      */

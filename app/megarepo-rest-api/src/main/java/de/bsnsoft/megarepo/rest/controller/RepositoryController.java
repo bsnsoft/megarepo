@@ -3,6 +3,7 @@ package de.bsnsoft.megarepo.rest.controller;
 import de.bsnsoft.megarepo.core.exception.NotFoundException;
 import de.bsnsoft.megarepo.core.exception.ValidationException;
 import de.bsnsoft.megarepo.core.format.FormatRegistry;
+import de.bsnsoft.megarepo.core.repository.WritePolicy;
 import de.bsnsoft.megarepo.core.security.SecretAttributes;
 import de.bsnsoft.megarepo.core.validation.UrlSsrfValidator;
 import de.bsnsoft.megarepo.database.entity.GroupMemberEntity;
@@ -31,6 +32,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 @RestController
 @RequestMapping("/api/v1/repositories")
@@ -90,6 +92,11 @@ public class RepositoryController {
 
         var attributes = UpstreamCredentials.clean(
                 normalizeAndValidateAttributes(request.type(), request.attributes()));
+        if (isHosted(request.type())) {
+            attributes = requestedWritePolicy(attributes)
+                    .orElse(WritePolicy.defaultFor(request.format(), attributes))
+                    .storeIn(attributes);
+        }
 
         var entity = new RepositoryEntity();
         entity.setName(request.name());
@@ -120,9 +127,15 @@ public class RepositoryController {
         var entity = repositoryJpaRepository
                 .findByName(name)
                 .orElseThrow(() -> new NotFoundException("Repository not found: " + name));
+        var attributes = normalizeAndValidateAttributes(entity.getType(), request.attributes());
+        if (isHosted(entity.getType())) {
+            // A client that does not know the setting must not change it by leaving it out.
+            attributes = requestedWritePolicy(attributes)
+                    .orElse(WritePolicy.of(entity.getAttributes()))
+                    .storeIn(attributes);
+        }
         entity.setOnline(request.online());
-        entity.setAttributes(UpstreamCredentials.merge(
-                entity.getAttributes(), normalizeAndValidateAttributes(entity.getType(), request.attributes())));
+        entity.setAttributes(UpstreamCredentials.merge(entity.getAttributes(), attributes));
         entity.setUpdatedAt(Instant.now());
         repositoryJpaRepository.save(entity);
         if ("GROUP".equalsIgnoreCase(entity.getType())) {
@@ -189,6 +202,30 @@ public class RepositoryController {
                 .orElseThrow(() -> new NotFoundException("Repository not found: " + name));
         repositoryJpaRepository.delete(entity);
         return ResponseEntity.noContent().build();
+    }
+
+    private static boolean isHosted(String type) {
+        return "HOSTED".equalsIgnoreCase(type);
+    }
+
+    /**
+     * The write policy a request names, as {@code storage.writePolicy} or in the flat form
+     * {@code writePolicy}; empty if it names none.
+     */
+    private static Optional<WritePolicy> requestedWritePolicy(Map<String, Object> attributes) {
+        Object nested = WritePolicy.nestedValue(attributes);
+        Object flat = WritePolicy.flatValue(attributes);
+        if (nested == null && flat == null) {
+            return Optional.empty();
+        }
+        var policy = WritePolicy.parse(nested != null ? nested : flat);
+        if (policy.isEmpty() || (flat != null && !WritePolicy.parse(flat).equals(policy))) {
+            throw new ValidationException(policy.isEmpty()
+                    ? "Unknown write policy '%s': use ALLOW, ALLOW_ONCE or DENY".formatted(nested != null ? nested : flat)
+                    : "Two different write policies: 'writePolicy' is %s and 'storage.writePolicy' is %s"
+                            .formatted(flat, nested));
+        }
+        return policy;
     }
 
     /**

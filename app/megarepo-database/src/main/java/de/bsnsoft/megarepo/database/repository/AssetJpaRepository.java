@@ -22,6 +22,8 @@ public interface AssetJpaRepository extends JpaRepository<AssetEntity, UUID> {
 
     Optional<AssetEntity> findByRepositoryIdAndPath(UUID repositoryId, String path);
 
+    List<AssetEntity> findByRepositoryIdAndPathIn(UUID repositoryId, Collection<String> paths);
+
     Page<AssetEntity> findByRepositoryId(UUID repositoryId, Pageable pageable);
 
     List<AssetEntity> findAllByRepositoryId(UUID repositoryId);

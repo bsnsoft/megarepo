@@ -61,6 +61,8 @@ server:
   shutdown: graceful
   compression:
     enabled: true
+    # The defaults of Spring Boot plus the abbreviated npm package document.
+    mime-types: text/html,text/xml,text/plain,text/css,text/javascript,application/javascript,application/json,application/xml,application/vnd.npm.install-v1+json
   forward-headers-strategy: native
   ssl:
     enabled: false

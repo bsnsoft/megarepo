@@ -17,6 +17,9 @@ import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
 import de.bsnsoft.megarepo.repository.DownloadTracker;
 import de.bsnsoft.megarepo.repository.RepositoryMetrics;
+import de.bsnsoft.megarepo.repository.firewall.FirewallUploadGate;
+import de.bsnsoft.megarepo.repository.firewall.UploadBlockedException;
+import de.bsnsoft.megarepo.repository.hosted.WritePolicyGuard;
 import de.bsnsoft.megarepo.repository.proxy.ProxyCacheChecker;
 import de.bsnsoft.megarepo.repository.proxy.ProxyFetchService;
 import de.bsnsoft.megarepo.storage.BlobStoreManager;
@@ -34,6 +37,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.Supplier;
 
 @Component
 public class RawRequestHandler implements FormatRequestHandler {
@@ -46,6 +50,7 @@ public class RawRequestHandler implements FormatRequestHandler {
     private final ComponentJpaRepository componentRepository;
     private final BlobStoreManager blobStoreManager;
     private final RawCoordinateExtractor coordinateExtractor;
+    private final FirewallUploadGate firewall;
 
     @Autowired(required = false)
     private ProxyFetchService proxyFetchService;
@@ -60,11 +65,13 @@ public class RawRequestHandler implements FormatRequestHandler {
             AssetJpaRepository assetRepository,
             ComponentJpaRepository componentRepository,
             BlobStoreManager blobStoreManager,
-            RawCoordinateExtractor coordinateExtractor) {
+            RawCoordinateExtractor coordinateExtractor,
+            FirewallUploadGate firewall) {
         this.assetRepository = assetRepository;
         this.componentRepository = componentRepository;
         this.blobStoreManager = blobStoreManager;
         this.coordinateExtractor = coordinateExtractor;
+        this.firewall = firewall;
     }
 
     @Override
@@ -75,6 +82,11 @@ public class RawRequestHandler implements FormatRequestHandler {
     @Override
     public FormatResponse handleHostedPut(RepositoryConfig repo, String path, HttpServletRequest request) {
         try {
+            Optional<FormatResponse> refusal = refuseStore(repo, path);
+            if (refusal.isPresent()) {
+                WritePolicyGuard.drain(request.getInputStream());
+                return refusal.get();
+            }
             return putContent(
                     repo,
                     path,
@@ -86,6 +98,17 @@ public class RawRequestHandler implements FormatRequestHandler {
         } catch (IOException e) {
             return new ErrorResponse(500, "Failed to read upload: " + e.getMessage());
         }
+    }
+
+    /** The refusal if the write policy does not let this path be stored now. */
+    Optional<FormatResponse> refuseStore(RepositoryConfig repo, String path) {
+        return WritePolicyGuard.refuseStore(repo, assetRepository.findByRepositoryIdAndPath(repo.id(), path));
+    }
+
+    /** Throws if the repository firewall refuses the file, which only its digest identifies. */
+    void askFirewall(RepositoryConfig repo, String path, Supplier<String> sha256) {
+        coordinateExtractor.extractFromPath(path)
+                .ifPresent(coords -> firewall.check(repo, path, coords, sha256));
     }
 
     /**
@@ -101,14 +124,17 @@ public class RawRequestHandler implements FormatRequestHandler {
             String username,
             String clientIp) {
         try {
+            Optional<FormatResponse> refusal = refuseStore(repo, path);
+            if (refusal.isPresent()) {
+                return refusal.get();
+            }
+
             Optional<ComponentCoordinates> coordinates = coordinateExtractor.extractFromPath(path);
             if (coordinates.isEmpty()) {
                 return new ErrorResponse(400, "Invalid path: " + path);
             }
 
             ComponentCoordinates coords = coordinates.get();
-            ComponentEntity component = findOrCreateComponent(repo, coords);
-
             BlobStore blobStore = blobStoreManager.get(repo.blobStoreName());
             Map<String, String> headers = Map.of("Content-Type", contentType);
             BlobRef blobRef;
@@ -124,6 +150,22 @@ public class RawRequestHandler implements FormatRequestHandler {
                 return new ErrorResponse(500, "Failed to store blob");
             }
 
+            // Another upload of the same file may have finished while this one was transferred.
+            refusal = refuseStore(repo, path);
+            if (refusal.isPresent()) {
+                storedBlob.get().close();
+                blobStore.delete(blobRef);
+                return refusal.get();
+            }
+            try {
+                firewall.check(repo, path, coords, () -> storedBlob.get().properties().checksums().get("sha256"));
+            } catch (UploadBlockedException e) {
+                storedBlob.get().close();
+                blobStore.delete(blobRef);
+                throw e;
+            }
+
+            ComponentEntity component = findOrCreateComponent(repo, coords);
             Instant now = Instant.now();
             try (Blob blob = storedBlob.get()) {
                 AssetEntity asset =

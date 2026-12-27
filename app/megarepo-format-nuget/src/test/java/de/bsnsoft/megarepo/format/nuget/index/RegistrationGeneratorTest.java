@@ -54,7 +54,7 @@ class RegistrationGeneratorTest {
                                 "dependencies", "[{\"id\":\"Newtonsoft.Json\",\"range\":\"[13.0.3, )\",\"targetFramework\":\"net8.0\"}]")),
                         component("2.0.0", Map.of("originalId", "My.Pkg", "description", "Second"))));
 
-        var response = generator.registrationIndex(REPO, "my.pkg", BASE);
+        var response = generator.registrationIndex(REPO, "my.pkg", BASE + "/repository/nuget-hosted");
 
         ContentResponse content = assertInstanceOf(ContentResponse.class, response);
         JsonNode root = objectMapper.readTree(content.content());
@@ -83,7 +83,7 @@ class RegistrationGeneratorTest {
     void registrationIndex_unknownPackage_returns404() {
         when(componentRepository.findByRepositoryIdAndNamespaceAndName(REPO_ID, null, "ghost"))
                 .thenReturn(List.of());
-        assertInstanceOf(NotFoundResponse.class, generator.registrationIndex(REPO, "ghost", BASE));
+        assertInstanceOf(NotFoundResponse.class, generator.registrationIndex(REPO, "ghost", BASE + "/repository/nuget-hosted"));
     }
 
     @Test
@@ -91,7 +91,7 @@ class RegistrationGeneratorTest {
         when(componentRepository.findByRepositoryIdAndNamespaceAndName(REPO_ID, null, "my.pkg"))
                 .thenReturn(List.of(component("1.0.0", Map.of()), component("2.0.0", Map.of())));
 
-        var response = generator.registrationLeaf(REPO, "my.pkg", "2.0.0", BASE);
+        var response = generator.registrationLeaf(REPO, "my.pkg", "2.0.0", BASE + "/repository/nuget-hosted");
 
         ContentResponse content = assertInstanceOf(ContentResponse.class, response);
         JsonNode leaf = objectMapper.readTree(content.content());
@@ -103,7 +103,7 @@ class RegistrationGeneratorTest {
     void registrationLeaf_unknownVersion_returns404() {
         when(componentRepository.findByRepositoryIdAndNamespaceAndName(REPO_ID, null, "my.pkg"))
                 .thenReturn(List.of(component("1.0.0", Map.of())));
-        assertInstanceOf(NotFoundResponse.class, generator.registrationLeaf(REPO, "my.pkg", "9.9.9", BASE));
+        assertInstanceOf(NotFoundResponse.class, generator.registrationLeaf(REPO, "my.pkg", "9.9.9", BASE + "/repository/nuget-hosted"));
     }
 
     private static ComponentEntity component(String version, Map<String, Object> attributes) {

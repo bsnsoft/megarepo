@@ -24,6 +24,8 @@ import de.bsnsoft.megarepo.format.maven.policy.ValidationException;
 import de.bsnsoft.megarepo.format.maven.policy.VersionPolicyEnforcer;
 import de.bsnsoft.megarepo.repository.DownloadTracker;
 import de.bsnsoft.megarepo.repository.RepositoryMetrics;
+import de.bsnsoft.megarepo.repository.firewall.FirewallUploadGate;
+import de.bsnsoft.megarepo.repository.hosted.WritePolicyGuard;
 import de.bsnsoft.megarepo.repository.proxy.ProxyCacheChecker;
 import de.bsnsoft.megarepo.repository.proxy.ProxyFetchService;
 import de.bsnsoft.megarepo.storage.BlobStoreManager;
@@ -62,6 +64,7 @@ public class MavenRequestHandler implements FormatRequestHandler {
     private final LayoutValidator layoutValidator;
     private final MavenMetadataMerger metadataMerger;
     private final MavenMetadataGenerator metadataGenerator;
+    private final FirewallUploadGate firewall;
 
     @Autowired(required = false)
     private ProxyFetchService proxyFetchService;
@@ -81,7 +84,8 @@ public class MavenRequestHandler implements FormatRequestHandler {
             VersionPolicyEnforcer versionPolicyEnforcer,
             LayoutValidator layoutValidator,
             MavenMetadataMerger metadataMerger,
-            MavenMetadataGenerator metadataGenerator) {
+            MavenMetadataGenerator metadataGenerator,
+            FirewallUploadGate firewall) {
         this.assetRepository = assetRepository;
         this.componentRepository = componentRepository;
         this.blobStoreManager = blobStoreManager;
@@ -91,6 +95,7 @@ public class MavenRequestHandler implements FormatRequestHandler {
         this.layoutValidator = layoutValidator;
         this.metadataMerger = metadataMerger;
         this.metadataGenerator = metadataGenerator;
+        this.firewall = firewall;
     }
 
     @Override
@@ -106,6 +111,11 @@ public class MavenRequestHandler implements FormatRequestHandler {
     @Override
     public FormatResponse handleHostedPut(RepositoryConfig repo, String path, HttpServletRequest request) {
         try {
+            Optional<FormatResponse> refusal = refuseStore(repo, path);
+            if (refusal.isPresent()) {
+                WritePolicyGuard.drain(request.getInputStream());
+                return refusal.get();
+            }
             return putContent(
                     repo,
                     path,
@@ -117,6 +127,32 @@ public class MavenRequestHandler implements FormatRequestHandler {
         } catch (IOException e) {
             return new ErrorResponse(500, "Failed to read upload: " + e.getMessage());
         }
+    }
+
+    /**
+     * The refusal if the write policy does not let this path be stored now.
+     *
+     * <p>Metadata and snapshots are written again with every deployment. Checksums are computed
+     * here and an uploaded one is never stored, so there is nothing it could replace.
+     */
+    Optional<FormatResponse> refuseStore(RepositoryConfig repo, String path) {
+        boolean replaceable = isMetadataPath(path)
+                || checksumFileHandler.isChecksumPath(path)
+                || coordinateExtractor.extractFromPath(path)
+                        .filter(coords -> versionPolicyEnforcer.isSnapshotVersion(coords.version()))
+                        .isPresent();
+        return replaceable
+                ? WritePolicyGuard.refuseWrite(repo)
+                : WritePolicyGuard.refuseStore(repo, assetRepository.findByRepositoryIdAndPath(repo.id(), path));
+    }
+
+    /** Throws if the repository firewall refuses the component. Metadata and checksums are none. */
+    void askFirewall(RepositoryConfig repo, String path) {
+        if (isMetadataPath(path) || checksumFileHandler.isChecksumPath(path)) {
+            return;
+        }
+        coordinateExtractor.extractFromPath(path)
+                .ifPresent(coords -> firewall.check(repo, path, coords, () -> null));
     }
 
     /**
@@ -133,6 +169,11 @@ public class MavenRequestHandler implements FormatRequestHandler {
             String contentType,
             String username,
             String clientIp) {
+        Optional<FormatResponse> refusal = refuseStore(repo, path);
+        if (refusal.isPresent()) {
+            return refusal.get();
+        }
+
         // Ignore checksum uploads - we compute checksums, don't store them
         if (checksumFileHandler.isChecksumPath(path)) {
             return new CreatedResponse(path, Map.of());
@@ -165,6 +206,7 @@ public class MavenRequestHandler implements FormatRequestHandler {
             return new ErrorResponse(400, e.getMessage());
         }
 
+        askFirewall(repo, path);
         return storeAsset(repo, path, content, contentLength, contentType, username, clientIp, coords);
     }
 
@@ -340,6 +382,14 @@ public class MavenRequestHandler implements FormatRequestHandler {
             Optional<Blob> storedBlob = blobStore.get(blobRef);
             if (storedBlob.isEmpty()) {
                 return new ErrorResponse(500, "Failed to store blob");
+            }
+
+            // Another upload of the same file may have finished while this one was transferred.
+            Optional<FormatResponse> refusal = refuseStore(repo, path);
+            if (refusal.isPresent()) {
+                storedBlob.get().close();
+                blobStore.delete(blobRef);
+                return refusal.get();
             }
 
             Instant now = Instant.now();

@@ -11,6 +11,7 @@ import de.bsnsoft.megarepo.core.format.FormatResponse.ErrorResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.ErrorResponseWithHeaders;
 import de.bsnsoft.megarepo.core.format.FormatResponse.NotFoundResponse;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
+import de.bsnsoft.megarepo.core.repository.WritePolicy;
 import de.bsnsoft.megarepo.core.security.SecretAttributes;
 import de.bsnsoft.megarepo.core.storage.Blob;
 import de.bsnsoft.megarepo.core.storage.BlobRef;
@@ -199,6 +200,10 @@ public class DockerRequestHandler implements FormatRequestHandler {
     @Override
     public FormatResponse handleHostedPut(RepositoryConfig repo, String path, HttpServletRequest request) {
         log.debug("Docker PUT: repo={} path={}", repo.name(), path);
+
+        if (repo.writePolicy() == WritePolicy.DENY) {
+            return writeRefused("Repository is read only: " + repo.name());
+        }
 
         // PUT /v2/{name}/manifests/{reference} - push manifest
         Matcher manifestMatcher = V2_MANIFESTS.matcher(path);
@@ -606,6 +611,11 @@ public class DockerRequestHandler implements FormatRequestHandler {
             String digest = computeSha256(manifestBytes);
             String digestString = "sha256:" + digest;
 
+            if (movesExistingTag(repo, imageName, reference, digest)) {
+                return writeRefused("Repository does not allow updating assets: " + repo.name()
+                        + " (the tag " + imageName + ":" + reference + " already exists)");
+            }
+
             // Store manifest blob
             BlobStore blobStore = blobStoreManager.get(repo.blobStoreName());
             Map<String, String> blobHeaders = Map.of("Content-Type", contentType);
@@ -644,6 +654,26 @@ public class DockerRequestHandler implements FormatRequestHandler {
             log.error("Failed to read manifest upload for {}/{}", imageName, reference, e);
             return new ErrorResponse(500, "Failed to read manifest: " + e.getMessage());
         }
+    }
+
+    /**
+     * Whether a push would point a tag at another image although the repository never replaces
+     * what it holds. Pushing the same image again changes nothing, and neither does a manifest
+     * addressed by its digest: images for several platforms are pushed that way before their tag.
+     */
+    private boolean movesExistingTag(RepositoryConfig repo, String imageName, String reference, String digest) {
+        return repo.writePolicy() == WritePolicy.ALLOW_ONCE
+                && !reference.startsWith("sha256:")
+                && assetRepository
+                        .findByRepositoryIdAndPath(repo.id(), "v2/" + imageName + "/manifests/" + reference)
+                        .filter(tag -> !digest.equals(tag.getChecksumSha256()))
+                        .isPresent();
+    }
+
+    /** Docker clients print the message of the first error in the body. */
+    private FormatResponse writeRefused(String message) {
+        return new ErrorResponseWithHeaders(400, message, Map.of(), formatJson(Map.of(
+                "errors", List.of(Map.of("code", "DENIED", "message", message, "detail", message)))));
     }
 
     /**

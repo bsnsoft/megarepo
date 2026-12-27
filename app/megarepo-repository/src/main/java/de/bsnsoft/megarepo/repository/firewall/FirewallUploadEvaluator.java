@@ -45,23 +45,20 @@ import java.util.UUID;
  * <p>So what is left here is the part that really is upload-shaped:
  *
  * <ul>
- *   <li>the identity comes from the {@link ComponentEntity} the format handler
- *       has just written, because the layout grammar for a publish lives in the
+ *   <li>the identity comes from the coordinates the format handler is about to
+ *       store, because the layout grammar for a publish lives in the
  *       format module and nowhere else;</li>
  *   <li>{@code upload=true} reaches the rules, so a rule that reads differently
  *       when something is being published can;</li>
  *   <li>and the grandfathering question is asked of the stored asset rather than
- *       of an inspection, since the asset is being written as we look at it.</li>
+ *       of an inspection, since a first publish has no asset yet.</li>
  * </ul>
  *
  * <h2>What this class is not</h2>
  *
- * It is <b>not wired into {@code RepositoryRouter}</b>, on purpose. This package
- * delivers the verdict; wiring the PUT path — deciding where in the upload
- * sequence it runs and what a refusal does to already-written bytes — belongs to
- * the enforcement-wiring package, which owns the router and the block response.
- * Everything here is a bean with a method and no side effect on the request
- * besides the verdict it returns and the queue entry a hold produces.
+ * The place where uploads are stopped: that is {@link FirewallUploadGate}, which the format
+ * handlers ask before they store anything. Everything here is a bean with a method and no side
+ * effect besides the verdict it returns and the queue entry a hold produces.
  *
  * <h2>When it declines to decide</h2>
  *
@@ -204,7 +201,7 @@ public class FirewallUploadEvaluator {
      *
      * <p>The two differ in where the identity comes from and in nothing else. A
      * download reads the stored asset and its component row; a publish is handed
-     * the component the format handler extracted while writing, because that path
+     * the coordinates the format handler extracted, because that path
      * grammar lives in the format module. Everything downstream — advisories,
      * facts, rules, exemptions, fail mode, quarantine — sees the same shape either
      * way, which is the point.

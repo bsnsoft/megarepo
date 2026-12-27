@@ -3,6 +3,7 @@ package de.bsnsoft.megarepo.app.migration;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import de.bsnsoft.megarepo.core.format.FormatRegistry;
+import de.bsnsoft.megarepo.core.repository.WritePolicy;
 import de.bsnsoft.megarepo.core.security.SecretAttributes;
 import de.bsnsoft.megarepo.database.entity.RepositoryEntity;
 import de.bsnsoft.megarepo.database.repository.BlobStoreJpaRepository;
@@ -224,6 +225,11 @@ public class NexusMigrationService {
 
         if ("GROUP".equals(repo.type()) && repo.groupMembers() != null) {
             attributes.put("group", Map.of("memberNames", repo.groupMembers()));
+        }
+
+        // The list of repositories Nexus returns does not include their deployment policy.
+        if ("HOSTED".equals(repo.type())) {
+            attributes = WritePolicy.defaultFor(repo.format(), attributes).storeIn(attributes);
         }
 
         entity.setAttributes(attributes);

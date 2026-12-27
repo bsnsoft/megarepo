@@ -5,7 +5,8 @@ import { useToast } from '../../components/Toast';
 import LoadingSpinner from '../../components/LoadingSpinner';
 import FormatBadge from '../../components/FormatBadge';
 import TypeBadge from '../../components/TypeBadge';
-import type { Repository } from '../../types/api';
+import WritePolicyField from '../../components/WritePolicyField';
+import type { Repository, WritePolicy } from '../../types/api';
 
 /** Scheme, host and port; the backend accepts a stored password only for the server it was entered for. */
 function serverOf(url: string): string {
@@ -40,6 +41,9 @@ export default function RepositoryEditPage() {
   const [storedRemoteUrl, setStoredRemoteUrl] = useState('');
   // Older repositories keep their credentials in proxy.authentication instead of proxy.
   const [credentialsInBlock, setCredentialsInBlock] = useState(false);
+
+  // Hosted config field
+  const [writePolicy, setWritePolicy] = useState<WritePolicy>('ALLOW');
 
   // Group member picker state
   const [availableRepos, setAvailableRepos] = useState<Repository[]>([]);
@@ -77,6 +81,11 @@ export default function RepositoryEditPage() {
           setCredentialsInBlock(inBlock);
           setProxyUsername((credentials?.username as string | undefined) ?? '');
           setPasswordStored(credentials?.passwordSet === true);
+        }
+
+        if (r.type.toLowerCase() === 'hosted') {
+          const storage = r.attributes?.storage as { writePolicy?: WritePolicy } | undefined;
+          setWritePolicy(storage?.writePolicy ?? 'ALLOW');
         }
 
         // Extract group members
@@ -136,6 +145,13 @@ export default function RepositoryEditPage() {
         delete proxyAttrs.authentication;
       }
       updatedAttributes['proxy'] = proxyAttrs;
+    }
+
+    if (repo.type.toLowerCase() === 'hosted') {
+      updatedAttributes['storage'] = {
+        ...((updatedAttributes['storage'] as Record<string, unknown>) || {}),
+        writePolicy,
+      };
     }
 
     if (repo.type.toLowerCase() === 'group') {
@@ -225,6 +241,10 @@ export default function RepositoryEditPage() {
                 </span>
               </label>
             </div>
+
+            {repo.type.toLowerCase() === 'hosted' && (
+              <WritePolicyField value={writePolicy} onChange={setWritePolicy} />
+            )}
 
             {/* Proxy: Remote URL + Cache TTL + Auth */}
             {repo.type.toLowerCase() === 'proxy' && (

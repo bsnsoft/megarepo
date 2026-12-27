@@ -112,6 +112,7 @@ undefined behavior. Always restore the backup first.
 | V6 | SSL/TLS certificate store | 0.2 |
 | V20 | Table for generated secrets (JWT signing secret) | 0.11.0 |
 | V21 | Retire the published password hashes of V2/V3: `anonymous` can no longer log in with a password; `admin` is unchanged on existing installations | 0.11.0 |
+| V23 | npm dist-tags; write policy of existing hosted repositories set to what they do today | 0.11.0 |
 | V24 | Lock for background tasks; task that deletes old audit log entries; index on `assets.blob_ref`; repair of user accounts with a status the login does not understand | 0.11.0 |
 
 All migrations are additive (new tables, new columns, data fixes). No migration
@@ -348,6 +349,96 @@ docker compose cp ./megarepo-blobs/. megarepo:/opt/megarepo/data/blobs
 docker compose exec -u root megarepo chown -R megarepo:megarepo /opt/megarepo/data
 docker compose restart megarepo
 ```
+
+### Write Policy Is Applied
+
+*Since 0.11.0.* A hosted repository could be given a write policy (`ALLOW`, `ALLOW_ONCE`,
+`DENY`), but nothing ever checked it: a second `mvn deploy` of a release silently replaced the
+first. The policy is applied now. **Existing repositories keep accepting everything they accept
+today**, so no build starts to fail:
+
+| Your hosted repository | After the upgrade |
+|---|---|
+| No write policy stored. This is every repository created by MegaRepo itself, the web UI, a preset or the Nexus import. | Set to `ALLOW`: uploads keep replacing. |
+| A policy was set through the API | **It takes effect now.** |
+| Created after the upgrade | Maven, npm, PyPI and NuGet: `ALLOW_ONCE`. Raw and Docker: `ALLOW`. |
+
+If you provision repositories with scripts, check before the upgrade whether one of them asked
+for a policy that now takes effect:
+
+```bash
+docker compose exec db psql -U megarepo -c \
+  "SELECT name, attributes FROM repositories WHERE type = 'HOSTED' AND attributes::text ILIKE '%writePolicy%';"
+```
+
+**Protecting your releases.** We recommend switching release repositories to `ALLOW_ONCE`. Make
+sure first that no build publishes the same version twice. Then choose **Repositories → your
+repository → Edit → Write Policy → Disable redeploy**; it applies at once, without a restart, and
+can be switched back the same way. The admin guide describes the
+[policies and how to set them through the API](admin-guide.md#write-policy).
+
+Scripts that create a repository and then upload the same file twice need `ALLOW` in the request:
+`"attributes": {"storage": {"writePolicy": "ALLOW"}}`.
+
+### Repository Firewall: Every Upload Is Judged
+
+*Since 0.11.0.* Only relevant if you use enforcement, that is, the master switch is on and a
+hosted repository is in `QUARANTINE` mode. The firewall was meant to judge uploads there, but only
+did for `mvn deploy` and `PUT`s to raw repositories. Now it judges every one: `npm publish`,
+`twine upload`, NuGet pushes, the Upload page and `POST /api/v1/components/upload`.
+
+**Uploads that were accepted until now can be refused with `403`.** The rules are the ones that
+already decided about the downloads, so a component refused now is one that could be uploaded but
+not downloaded. If a publishing job fails after the upgrade, its log names the component, the rule
+and the advisory. Request an exemption for the component, or set the repository to `AUDIT` until
+the policy fits. Versions stored before you switched enforcement on can still be published again
+where the write policy allows it.
+
+A refused upload now leaves the repository unchanged. Before, it removed an artifact of the same
+name that was already there.
+
+### npm Packages Are Served With Their Dependencies
+
+*Since 0.11.0.* Packages in hosted npm repositories were served without `dependencies`, `bin`,
+`engines` and the rest of their manifest, so `npm install` left the dependencies out. Nothing has
+to be published again: after the start MegaRepo reads the manifests from the stored tarballs in
+the background and writes one line to the log when it is done:
+
+```
+Read the manifests of npm versions published before this release from their tarballs: 411 stored, 2 with an unreadable tarball, 0 with a tarball that could not be loaded
+```
+
+A version whose tarball is damaged is named in a warning and served as before.
+
+What you may notice:
+
+- `npm install` brings in dependencies that were missing until now. A lock file written with an
+  earlier version does not list them; run `npm install <package>` again to update it.
+- `latest` is no longer the version published last. For packages that already exist it is the
+  highest version that is not a prerelease, until the next publish or `npm dist-tag add` sets it.
+- Deleting the tarball of a version also removes the version from **Browse**.
+
+### npm and NuGet Groups Link to Themselves
+
+*Since 0.11.0.* The metadata of a group named the member that has the package as the download
+address: a client configured for `npm-public` was sent to `/repository/npm-hosted/…`. Clients
+that send their credentials only to the repository they are configured with, pnpm among them, got a
+401 there once anonymous access was off. The addresses point to the group now. NuGet registrations,
+search results and the V2 feed had the same mistake. Checksums do not change, and the members can
+still be used directly. The audit log lists these downloads under the group, like those of the
+other formats.
+
+Lock files written before contain the old addresses. They stay valid, so nothing has to be done
+**while anonymous access is on**. With anonymous access off, `pnpm install` still fails with a 401
+for an old `pnpm-lock.yaml` if the client only has credentials for the group. Either replace the
+names of the members in the lock file with the name of the group
+
+```bash
+sed -E 's#/repository/(npm-hosted|npm-proxy)/#/repository/npm-public/#' pnpm-lock.yaml > new.yaml && mv new.yaml pnpm-lock.yaml
+```
+
+or give the client credentials for all repositories in `.npmrc`:
+`//megarepo.example.com/repository/:_auth=…`
 
 ## Tips
 

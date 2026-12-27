@@ -29,6 +29,7 @@ import de.bsnsoft.megarepo.format.nuget.index.ServiceIndexGenerator;
 import de.bsnsoft.megarepo.format.nuget.v2.NugetV2FeedGenerator;
 import de.bsnsoft.megarepo.repository.DownloadTracker;
 import de.bsnsoft.megarepo.repository.RepositoryMetrics;
+import de.bsnsoft.megarepo.repository.RepositoryRouter;
 import de.bsnsoft.megarepo.repository.proxy.ProxyCacheChecker;
 import de.bsnsoft.megarepo.repository.proxy.ProxyFetchService;
 import de.bsnsoft.megarepo.repository.proxy.RemoteHttpClient;
@@ -150,7 +151,7 @@ public class NugetRequestHandler implements FormatRequestHandler {
         }
 
         if (normalized.startsWith(REGISTRATIONS_PREFIX)) {
-            return handleHostedRegistration(repo, normalized, resolveBaseUrl(request));
+            return handleHostedRegistration(repo, normalized, repositoryUrl(repo, request));
         }
 
         if (normalized.equals(SEARCH_PATH)) {
@@ -159,7 +160,7 @@ public class NugetRequestHandler implements FormatRequestHandler {
                     request.getParameter("q"),
                     intParam(request, "skip", 0),
                     intParam(request, "take", 20),
-                    resolveBaseUrl(request));
+                    repositoryUrl(repo, request));
         }
 
         FormatResponse v2 = handleV2(repo, normalized, request);
@@ -198,13 +199,13 @@ public class NugetRequestHandler implements FormatRequestHandler {
             if (id == null || id.isBlank()) {
                 return new ErrorResponse(400, "FindPackagesById requires an 'id' parameter");
             }
-            return v2FeedGenerator.findPackagesById(repo, id, resolveBaseUrl(request));
+            return v2FeedGenerator.findPackagesById(repo, id, repositoryUrl(repo, request));
         }
 
         // Search()  (searchTerm from query string, OData-quoted)
         if (normalized.equals(V2_SEARCH) || normalized.equals(V2_SEARCH + "()")) {
             String term = odataParam(request, "searchTerm");
-            return v2FeedGenerator.search(repo, term, resolveBaseUrl(request));
+            return v2FeedGenerator.search(repo, term, repositoryUrl(repo, request));
         }
 
         // Packages(Id='X',Version='Y')  — id+version embedded in the path segment
@@ -215,7 +216,7 @@ public class NugetRequestHandler implements FormatRequestHandler {
             if (id == null || version == null) {
                 return new ErrorResponse(400, "Expected Packages(Id='…',Version='…')");
             }
-            return v2FeedGenerator.packageEntry(repo, id, version, resolveBaseUrl(request));
+            return v2FeedGenerator.packageEntry(repo, id, version, repositoryUrl(repo, request));
         }
 
         return null;
@@ -271,15 +272,16 @@ public class NugetRequestHandler implements FormatRequestHandler {
         return new NotFoundResponse("Not found: " + normalized);
     }
 
-    private FormatResponse handleHostedRegistration(RepositoryConfig repo, String normalized, String baseUrl) {
+    private FormatResponse handleHostedRegistration(
+            RepositoryConfig repo, String normalized, String repositoryUrl) {
         String rest = normalized.substring(REGISTRATIONS_PREFIX.length()).toLowerCase(Locale.ROOT);
         String[] segments = rest.split("/");
         if (segments.length == 2 && "index.json".equals(segments[1])) {
-            return registrationGenerator.registrationIndex(repo, segments[0], baseUrl);
+            return registrationGenerator.registrationIndex(repo, segments[0], repositoryUrl);
         }
         if (segments.length == 2 && segments[1].endsWith(".json")) {
             String version = segments[1].substring(0, segments[1].length() - ".json".length());
-            return registrationGenerator.registrationLeaf(repo, segments[0], version, baseUrl);
+            return registrationGenerator.registrationLeaf(repo, segments[0], version, repositoryUrl);
         }
         return new NotFoundResponse("Not found: " + normalized);
     }
@@ -364,7 +366,10 @@ public class NugetRequestHandler implements FormatRequestHandler {
         }
 
         if (normalized.startsWith(REGISTRATIONS_PREFIX)) {
-            return handleProxyRegistration(repo, normalized.toLowerCase(Locale.ROOT), resolveBaseUrl(request));
+            return linkToRequested(
+                    handleProxyRegistration(repo, normalized.toLowerCase(Locale.ROOT), resolveBaseUrl(request)),
+                    repo,
+                    request);
         }
 
         if (normalized.equals(SEARCH_PATH)) {
@@ -495,7 +500,7 @@ public class NugetRequestHandler implements FormatRequestHandler {
             }
             String json = new String(gunzipIfNeeded(raw), StandardCharsets.UTF_8);
             String rewritten = proxyUrlRewriter.rewrite(
-                    json, upstream.get(), resolveBaseUrl(request) + "/repository/" + repo.name());
+                    json, upstream.get(), repositoryUrl(repo, request));
             byte[] rewrittenBytes = rewritten.getBytes(StandardCharsets.UTF_8);
             return new ContentResponse(
                     new ByteArrayInputStream(rewrittenBytes),
@@ -731,6 +736,32 @@ public class NugetRequestHandler implements FormatRequestHandler {
             return scheme + "://" + serverName;
         }
         return scheme + "://" + serverName + ":" + serverPort;
+    }
+
+    /**
+     * The address the client uses. Through a group that is the group's: a client has
+     * credentials for the repository it is configured with, not for the members behind it.
+     */
+    private String repositoryUrl(RepositoryConfig repo, HttpServletRequest request) {
+        return resolveBaseUrl(request) + "/repository/" + RepositoryRouter.requestedRepository(request, repo);
+    }
+
+    /** Registrations are cached with links to the proxy; a client that asked a group stays there. */
+    private static FormatResponse linkToRequested(
+            FormatResponse response, RepositoryConfig repo, HttpServletRequest request) {
+        String requested = RepositoryRouter.requestedRepository(request, repo);
+        if (requested.equals(repo.name()) || !(response instanceof ContentResponse content)) {
+            return response;
+        }
+        try (InputStream in = content.content()) {
+            byte[] json = new String(in.readAllBytes(), StandardCharsets.UTF_8)
+                    .replace("/repository/" + repo.name() + "/", "/repository/" + requested + "/")
+                    .getBytes(StandardCharsets.UTF_8);
+            return new ContentResponse(
+                    new ByteArrayInputStream(json), "application/json", json.length, Map.of(), Map.of());
+        } catch (IOException e) {
+            return new ErrorResponse(500, "Failed to read registration: " + e.getMessage());
+        }
     }
 
     /** Base URL of the current request, for code paths without direct request access (group merge). */

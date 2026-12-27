@@ -19,8 +19,9 @@ import de.bsnsoft.megarepo.repository.firewall.FirewallDownloadObserver;
 import de.bsnsoft.megarepo.repository.firewall.FirewallEnforcementService;
 import de.bsnsoft.megarepo.repository.firewall.FirewallEvaluation;
 import de.bsnsoft.megarepo.repository.firewall.FirewallRequestContext;
-import de.bsnsoft.megarepo.repository.firewall.FirewallUploadGate;
+import de.bsnsoft.megarepo.repository.firewall.UploadBlockedException;
 import de.bsnsoft.megarepo.repository.group.GroupHandler;
+import de.bsnsoft.megarepo.repository.hosted.WritePolicyGuard;
 import de.bsnsoft.megarepo.repository.nvd.NvdFirewallService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -34,6 +35,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.io.IOException;
 import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Map;
 import java.util.Optional;
@@ -58,7 +60,6 @@ public class RepositoryRouter {
     private final NvdFirewallService nvdFirewallService;
     private final FirewallDownloadObserver firewallDownloadObserver;
     private final FirewallEnforcementService firewallEnforcementService;
-    private final FirewallUploadGate firewallUploadGate;
     private final FirewallBlockProperties firewallBlockProperties;
 
     public RepositoryRouter(
@@ -70,7 +71,6 @@ public class RepositoryRouter {
             NvdFirewallService nvdFirewallService,
             FirewallDownloadObserver firewallDownloadObserver,
             FirewallEnforcementService firewallEnforcementService,
-            FirewallUploadGate firewallUploadGate,
             FirewallBlockProperties firewallBlockProperties) {
         this.repositoryConfigService = repositoryConfigService;
         this.formatRegistry = formatRegistry;
@@ -80,7 +80,6 @@ public class RepositoryRouter {
         this.nvdFirewallService = nvdFirewallService;
         this.firewallDownloadObserver = firewallDownloadObserver;
         this.firewallEnforcementService = firewallEnforcementService;
-        this.firewallUploadGate = firewallUploadGate;
         this.firewallBlockProperties = firewallBlockProperties;
     }
 
@@ -199,7 +198,8 @@ public class RepositoryRouter {
                 firewallAlreadyEvaluated = verdict.enforcementEvaluated();
                 if (verdict.blocked()) {
                     try (var ignored = content.content()) {} catch (Exception e) { /* close unused stream */ }
-                    writeFirewallBlockResponse(request, response, verdict, viaGroup, false);
+                    writeFirewallBlockResponse(request, response, verdict, new FirewallBlockResponse.Context(
+                            viaGroup, externalBaseUrl(request), firewallBlockProperties));
                     return;
                 }
             }
@@ -292,60 +292,20 @@ public class RepositoryRouter {
         }
 
         FormatResponse formatResponse;
-        // The repository that actually stored the artifact. Through a group that
-        // is the writable member, and it is the member's firewall configuration
-        // that governs the publish — the same rule the GET path follows, and the
-        // only repository a refused upload can be retracted from.
-        RepositoryConfig storedIn = repo;
-        String viaGroup = null;
-        if (repo.type() == RepositoryType.GROUP) {
-            GroupHandler.GroupResponse group = groupHandler.handlePutVia(repo, path, request);
-            formatResponse = group.response();
-            if (group.servedBy() != null) {
-                storedIn = group.servedBy();
-                viaGroup = repo.name();
+        try {
+            if (repo.type() == RepositoryType.GROUP) {
+                formatResponse = groupHandler.handlePut(repo, path, request);
+            } else {
+                FormatPlugin plugin = formatRegistry.getPlugin(repo.format());
+                FormatRequestHandler handler = plugin.getRequestHandler();
+                formatResponse = handler.handleHostedPut(repo, path, request);
             }
-        } else {
-            FormatPlugin plugin = formatRegistry.getPlugin(repo.format());
-            FormatRequestHandler handler = plugin.getRequestHandler();
-            formatResponse = handler.handleHostedPut(repo, path, request);
-        }
-
-        // Repository firewall enforcement for uploads (osTicket #155155).
-        //
-        // Phase 1 never looked at a publish, and a repository whose downloads are
-        // gated while its uploads are not is a repository with an unlocked back
-        // door: what a developer publishes into a hosted repository is what every
-        // consumer of it then pulls.
-        //
-        // It runs *after* the write because the component only exists once the
-        // format handler has extracted its coordinates — the layout grammar for
-        // that lives in the format module, and re-implementing it here to decide
-        // earlier is the duplication that eventually disagrees with the real one.
-        // So a refusal retracts what was written, through the same handler's
-        // delete, before any response is sent. See FirewallUploadGate.
-        //
-        // A no-op unless the master switch is on and the storing repository is in
-        // QUARANTINE mode; and never throwing, because a firewall fault must cost
-        // a developer their release no more than it costs a consumer an artifact.
-        if (formatResponse instanceof CreatedResponse) {
-            FirewallEvaluation verdict;
-            try {
-                verdict = firewallUploadGate.evaluate(
-                        storedIn, path,
-                        new FirewallRequestContext(
-                                currentUser(request), clientIp(request), path,
-                                request.getMethod(), viaGroup));
-            } catch (RuntimeException e) {
-                log.warn("Repository firewall upload evaluation failed for {}/{} — the upload was kept",
-                        storedIn.name(), path, e);
-                verdict = null;
-            }
-            if (verdict != null && verdict.blocked()) {
-                retractRefusedUpload(storedIn, path, request);
-                writeFirewallBlockResponse(request, response, verdict, viaGroup, true);
-                return;
-            }
+        } catch (UploadBlockedException e) {
+            // The handler asked the repository firewall before it stored anything, see
+            // FirewallUploadGate.
+            WritePolicyGuard.drain(request.getInputStream());
+            writeFirewallBlockResponse(request, response, e.evaluation(), e.context());
+            return;
         }
 
         writeResponse(formatResponse, request, response);
@@ -368,34 +328,6 @@ public class RepositoryRouter {
      */
     private static boolean isUnfinishedUpload(CreatedResponse created) {
         return created.path() != null && created.path().contains("/blobs/uploads/");
-    }
-
-    /**
-     * Removes the artifact a refused upload had already written.
-     *
-     * <p>Through the format handler's own delete, so the blob and the asset row go
-     * the same way they would for a real {@code DELETE} — a router that unlinked
-     * the row itself would leave orphaned blobs behind on every refusal.
-     *
-     * <p>A failure here is logged and does not change the verdict: the upload is
-     * refused either way, and telling the publisher "accepted" because the cleanup
-     * failed would be the worse of the two wrong answers. What is left behind is
-     * an artifact nobody can download — the same firewall that refused the publish
-     * refuses the fetch.
-     */
-    private void retractRefusedUpload(
-            RepositoryConfig storedIn, String path, HttpServletRequest request) {
-        try {
-            FormatPlugin plugin = formatRegistry.getPlugin(storedIn.format());
-            plugin.getRequestHandler().handleHostedDelete(storedIn, path, request);
-            log.info("Repository firewall refused the upload of {}/{}; the stored artifact was removed",
-                    storedIn.name(), path);
-        } catch (RuntimeException e) {
-            log.warn("Repository firewall refused the upload of {}/{} but could not remove the "
-                            + "artifact it had already stored — it stays unservable, but an operator "
-                            + "should clean it up",
-                    storedIn.name(), path, e);
-        }
     }
 
     @RequestMapping(value = "/repository/{repoName}/**", method = DELETE)
@@ -439,7 +371,9 @@ public class RepositoryRouter {
         FormatResponse formatResponse = handler.handleHostedDelete(repo, path, request);
         writeResponse(formatResponse, request, response);
 
-        if (!(formatResponse instanceof ErrorResponse) && !(formatResponse instanceof NotFoundResponse)) {
+        if (!(formatResponse instanceof ErrorResponse)
+                && !(formatResponse instanceof ErrorResponseWithHeaders)
+                && !(formatResponse instanceof NotFoundResponse)) {
             String user = currentUser(request);
             auditService.logDelete(user, repoName, path, repo.format(), clientIp(request));
             activityBroadcaster.broadcast(new ActivityEvent(
@@ -659,9 +593,13 @@ public class RepositoryRouter {
         error.headers().forEach(response::setHeader);
         if (error.body() != null) {
             response.setStatus(error.statusCode());
-            response.setContentType("application/json");
-            response.getWriter().write(error.body());
-            response.getWriter().flush();
+            response.setContentType(error.headers().getOrDefault("Content-Type", "application/json"));
+            // Not through getWriter(), which would add a charset to the content type: Maven
+            // recognizes an RFC 9457 problem only by the bare "application/problem+json".
+            byte[] body = error.body().getBytes(StandardCharsets.UTF_8);
+            response.setContentLength(body.length);
+            response.getOutputStream().write(body);
+            response.getOutputStream().flush();
         } else {
             response.sendError(error.statusCode(), error.message());
         }
@@ -682,8 +620,8 @@ public class RepositoryRouter {
      * clients that asked for it (npm prints {@code body.error} verbatim), aligned
      * plain text otherwise.
      *
-     * @param viaGroup the group the client actually asked, when the artifact was
-     *     resolved through one. Named in the response because the developer
+     * @param context names the group the client actually asked, when the artifact was
+     *     resolved through one, because the developer
      *     reading it has {@code my-group} in their settings.xml and has never
      *     heard of the member the verdict is about.
      */
@@ -691,12 +629,11 @@ public class RepositoryRouter {
             HttpServletRequest request,
             HttpServletResponse response,
             FirewallEvaluation verdict,
-            String viaGroup,
-            boolean upload)
+            FirewallBlockResponse.Context context)
             throws IOException {
-        FirewallBlockResponse.Context context = new FirewallBlockResponse.Context(
-                viaGroup, externalBaseUrl(request), firewallBlockProperties, upload);
-        boolean json = FirewallBlockResponse.prefersJson(request.getHeader("Accept"));
+        // npm shows the reason only if it is JSON, but does not ask for JSON when it publishes.
+        boolean json = FirewallBlockResponse.prefersJson(request.getHeader("Accept"))
+                || context.upload() && String.valueOf(verdict.componentKey()).startsWith("pkg:npm/");
         response.setStatus(HttpServletResponse.SC_FORBIDDEN);
         response.setContentType(FirewallBlockResponse.contentType(json));
         FirewallBlockResponse.headers(verdict, context).forEach(response::setHeader);
@@ -720,7 +657,7 @@ public class RepositoryRouter {
      * configuration, and a link that is occasionally host-wrong still beats no link
      * at all.
      */
-    private static String externalBaseUrl(HttpServletRequest request) {
+    public static String externalBaseUrl(HttpServletRequest request) {
         try {
             StringBuilder base = new StringBuilder()
                     .append(request.getScheme()).append("://").append(request.getServerName());
@@ -789,6 +726,21 @@ public class RepositoryRouter {
     private static boolean isAuthenticated() {
         var auth = SecurityContextHolder.getContext().getAuthentication();
         return auth != null && auth.isAuthenticated() && !(auth instanceof AnonymousAuthenticationToken);
+    }
+
+    /**
+     * The repository the client addressed: the group, when a request to one is answered by its
+     * member {@code repo}.
+     */
+    public static String requestedRepository(HttpServletRequest request, RepositoryConfig repo) {
+        String uri = request == null ? null : request.getRequestURI();
+        int start = uri == null ? -1 : uri.indexOf("/repository/");
+        if (start < 0) {
+            return repo.name();
+        }
+        String name = uri.substring(start + "/repository/".length());
+        int end = name.indexOf('/');
+        return end < 0 ? name : name.substring(0, end);
     }
 
     public static String currentUser(HttpServletRequest request) {

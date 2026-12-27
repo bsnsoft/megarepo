@@ -12,6 +12,7 @@ import de.bsnsoft.megarepo.database.entity.AssetEntity;
 import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.format.npm.proxy.NpmProxyUrlRewriter;
 import de.bsnsoft.megarepo.format.npm.publish.NpmPublishHandler;
+import de.bsnsoft.megarepo.format.npm.registry.NpmPackageMaintenance;
 import de.bsnsoft.megarepo.format.npm.registry.NpmPackageMetadataBuilder;
 import de.bsnsoft.megarepo.storage.BlobStoreManager;
 import jakarta.servlet.http.HttpServletRequest;
@@ -34,6 +35,7 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -57,6 +59,9 @@ class NpmRequestHandlerTest {
     @Mock
     private HttpServletRequest request;
 
+    @Mock
+    private NpmPackageMaintenance maintenance;
+
     private NpmRequestHandler handler;
 
     private static final UUID REPO_ID = UUID.randomUUID();
@@ -72,6 +77,7 @@ class NpmRequestHandlerTest {
                 blobStoreManager,
                 metadataBuilder,
                 publishHandler,
+                maintenance,
                 extractor,
                 new NpmProxyUrlRewriter());
     }
@@ -117,7 +123,8 @@ class NpmRequestHandlerTest {
 
         ContentResponse metadataResponse = new ContentResponse(
                 new ByteArrayInputStream("{}".getBytes()), "application/json", 2, Map.of(), Map.of());
-        when(metadataBuilder.buildMetadata(any(), any(), any())).thenReturn(metadataResponse);
+        when(metadataBuilder.buildMetadata(REPO_CONFIG, "lodash", "http://localhost:8080/repository/npm-hosted/", false))
+                .thenReturn(metadataResponse);
 
         var response = handler.handleHostedGet(REPO_CONFIG, "lodash", request);
 
@@ -126,29 +133,70 @@ class NpmRequestHandlerTest {
     }
 
     @Test
-    void handleHostedDelete_assetNotFound_returnsNotFound() {
-        when(assetRepository.findByRepositoryIdAndPath(REPO_ID, "-/lodash-4.17.21.tgz"))
-                .thenReturn(Optional.empty());
+    void handleHostedGet_abbreviatedDocument_isNegotiatedByAcceptHeader() {
+        when(request.getScheme()).thenReturn("http");
+        when(request.getServerName()).thenReturn("localhost");
+        when(request.getServerPort()).thenReturn(80);
+        when(request.getHeader("X-Forwarded-Proto")).thenReturn(null);
+        when(request.getHeader("X-Forwarded-Host")).thenReturn(null);
+        when(request.getHeader("Accept"))
+                .thenReturn("application/vnd.npm.install-v1+json; q=1.0, application/json; q=0.8, */*");
 
-        var response = handler.handleHostedDelete(REPO_CONFIG, "-/lodash-4.17.21.tgz", request);
+        handler.handleHostedGet(REPO_CONFIG, "lodash", request);
 
-        assertInstanceOf(NotFoundResponse.class, response);
+        verify(metadataBuilder).buildMetadata(REPO_CONFIG, "lodash", "http://localhost/repository/npm-hosted/", true);
     }
 
     @Test
-    void handleHostedDelete_assetFound_deletesIt() {
-        AssetEntity asset = createAssetEntity("-/lodash-4.17.21.tgz", "default@blob-xyz");
+    void handleHostedGet_distTags() {
+        handler.handleHostedGet(REPO_CONFIG, "-/package/lodash/dist-tags", request);
+        handler.handleHostedGet(REPO_CONFIG, "-/package/@acme/tool/dist-tags", request);
 
-        when(assetRepository.findByRepositoryIdAndPath(REPO_ID, "-/lodash-4.17.21.tgz"))
-                .thenReturn(Optional.of(asset));
-        when(blobStoreManager.get(BLOB_STORE_NAME)).thenReturn(blobStore);
-        when(blobStore.delete(any(BlobRef.class))).thenReturn(true);
+        verify(maintenance).listDistTags(REPO_CONFIG, "lodash");
+        verify(maintenance).listDistTags(REPO_CONFIG, "@acme/tool");
+    }
 
-        var response = handler.handleHostedDelete(REPO_CONFIG, "-/lodash-4.17.21.tgz", request);
+    @Test
+    void handleHostedPut_distTag_decodesTheTag() {
+        handler.handleHostedPut(REPO_CONFIG, "-/package/@acme/tool/dist-tags/next%2B1", request);
 
-        assertInstanceOf(ContentResponse.class, response);
-        verify(assetRepository).delete(asset);
-        verify(blobStore).delete(any(BlobRef.class));
+        verify(maintenance).setDistTag(REPO_CONFIG, "@acme/tool", "next+1", request);
+    }
+
+    @Test
+    void handleHostedPut_revisionPath_namesThePackageBeforeIt() {
+        handler.handleHostedPut(REPO_CONFIG, "@acme/tool/-rev/3-abc", request);
+        handler.handleHostedPut(REPO_CONFIG, "lodash/-rev/3-abc", request);
+
+        verify(publishHandler).handlePublish(REPO_CONFIG, "@acme/tool", request);
+        verify(publishHandler).handlePublish(REPO_CONFIG, "lodash", request);
+    }
+
+    @Test
+    void handleHostedDelete_tarball_removesTheVersion() {
+        handler.handleHostedDelete(REPO_CONFIG, "-/lodash-4.17.21.tgz", request);
+        handler.handleHostedDelete(REPO_CONFIG, "@acme/tool/-/tool-1.0.0.tgz/-rev/3-abc", request);
+
+        verify(maintenance).unpublishVersion(REPO_CONFIG, "-/lodash-4.17.21.tgz");
+        verify(maintenance).unpublishVersion(REPO_CONFIG, "@acme/tool/-/tool-1.0.0.tgz");
+    }
+
+    @Test
+    void handleHostedDelete_package_needsTheRevision() {
+        handler.handleHostedDelete(REPO_CONFIG, "@acme/tool/-rev/3-abc", request);
+        handler.handleHostedDelete(REPO_CONFIG, "lodash", request);
+
+        verify(maintenance).unpublish(REPO_CONFIG, "@acme/tool", "3-abc");
+        // Without a revision this is an asset path like any other, and there is no such asset.
+        verify(maintenance).unpublishVersion(REPO_CONFIG, "lodash");
+        verifyNoMoreInteractions(maintenance);
+    }
+
+    @Test
+    void handleHostedDelete_distTag() {
+        handler.handleHostedDelete(REPO_CONFIG, "-/package/lodash/dist-tags/beta", request);
+
+        verify(maintenance).removeDistTag(REPO_CONFIG, "lodash", "beta");
     }
 
     @Test

@@ -39,13 +39,12 @@ public class RegistrationGenerator {
     }
 
     /** Registration index: {@code v3/registrations/{id-lower}/index.json}. */
-    public FormatResponse registrationIndex(RepositoryConfig repo, String idLower, String baseUrl) {
+    public FormatResponse registrationIndex(RepositoryConfig repo, String idLower, String repoBase) {
         List<ComponentEntity> components = sortedComponents(repo, idLower);
         if (components.isEmpty()) {
             return new NotFoundResponse("Package not found: " + idLower);
         }
 
-        String repoBase = baseUrl + "/repository/" + repo.name();
         String indexUrl = repoBase + "/v3/registrations/" + idLower + "/index.json";
 
         ObjectNode root = objectMapper.createObjectNode();
@@ -74,9 +73,8 @@ public class RegistrationGenerator {
 
     /** Registration leaf: {@code v3/registrations/{id-lower}/{version-lower}.json}. */
     public FormatResponse registrationLeaf(
-            RepositoryConfig repo, String idLower, String versionLower, String baseUrl) {
+            RepositoryConfig repo, String idLower, String versionLower, String repoBase) {
         List<ComponentEntity> components = sortedComponents(repo, idLower);
-        String repoBase = baseUrl + "/repository/" + repo.name();
         for (ComponentEntity component : components) {
             if (component.getVersion().toLowerCase(Locale.ROOT).equals(versionLower)) {
                 return toJsonResponse(leafNode(repo, idLower, component, repoBase));

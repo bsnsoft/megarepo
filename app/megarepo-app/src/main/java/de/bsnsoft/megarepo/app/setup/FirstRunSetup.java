@@ -1,5 +1,6 @@
 package de.bsnsoft.megarepo.app.setup;
 
+import de.bsnsoft.megarepo.core.repository.WritePolicy;
 import de.bsnsoft.megarepo.core.storage.BlobStoreType;
 import de.bsnsoft.megarepo.database.entity.BlobStoreEntity;
 import de.bsnsoft.megarepo.database.entity.GroupMemberEntity;
@@ -84,7 +85,7 @@ public class FirstRunSetup implements ApplicationRunner {
         // repo-presets/default.yml; otherwise FormatRegistry.getPlugin() throws
         // UnsupportedFormatException at request time.
         createHostedRepo("maven-releases", "maven2");
-        createHostedRepo("maven-snapshots", "maven2");
+        createHostedRepo("maven-snapshots", "maven2", WritePolicy.ALLOW);
         createProxyRepo("maven-central", "maven2", "https://repo1.maven.org/maven2/");
         createGroupRepo("maven-public", "maven2", List.of("maven-central", "maven-releases", "maven-snapshots"));
 
@@ -157,7 +158,11 @@ public class FirstRunSetup implements ApplicationRunner {
     }
 
     private void createHostedRepo(String name, String format) {
-        createRepo(name, format, "HOSTED", Map.of());
+        createHostedRepo(name, format, WritePolicy.defaultFor(format, Map.of()));
+    }
+
+    private void createHostedRepo(String name, String format, WritePolicy writePolicy) {
+        createRepo(name, format, "HOSTED", writePolicy.storeIn(Map.of()));
     }
 
     private void createProxyRepo(String name, String format, String remoteUrl) {
