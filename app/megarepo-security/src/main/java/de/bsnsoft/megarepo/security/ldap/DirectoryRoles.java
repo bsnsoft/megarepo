@@ -2,8 +2,10 @@ package de.bsnsoft.megarepo.security.ldap;
 
 import de.bsnsoft.megarepo.database.entity.UserEntity;
 import de.bsnsoft.megarepo.database.repository.UserJpaRepository;
+import de.bsnsoft.megarepo.security.rbac.AccessChangedEvent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -38,14 +40,17 @@ class DirectoryRoles {
 
     private final UserJpaRepository users;
     private final JdbcTemplate database;
+    private final ApplicationEventPublisher events;
 
-    DirectoryRoles(UserJpaRepository users, JdbcTemplate database) {
+    DirectoryRoles(UserJpaRepository users, JdbcTemplate database, ApplicationEventPublisher events) {
         this.users = users;
         this.database = database;
+        this.events = events;
     }
 
     /**
-     * Sets the roles of an account that has just logged in, and stores it.
+     * Sets the roles of an account that has just logged in, and stores it. A change counts for the
+     * sessions it already has as well, see {@link AccessChangedEvent}.
      *
      * @param user   with the roles it had so far
      * @param isNew  whether it is not stored yet
@@ -84,6 +89,7 @@ class DirectoryRoles {
                         userId, new TreeSet<>(user.getRoles()), new TreeSet<>(roles));
             }
             user.setRoles(roles);
+            events.publishEvent(new AccessChangedEvent());
         }
         UserEntity saved = users.save(user);
 

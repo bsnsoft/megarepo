@@ -722,6 +722,11 @@ Roles you assign in MegaRepo are kept beside those:
 `externalRoles`. Taking such a role away in MegaRepo lasts until the next login; remove the
 account from the group instead. While the mapping is switched off, logins change no roles.
 
+MegaRepo asks the directory at a login with name and password, not in between. A role that such a
+login takes away is gone for all sessions and tokens of the account at once. If somebody has to
+lose access before they log in again, lock the account in MegaRepo: a session or token can
+otherwise be renewed for up to 30 days.
+
 ### Creating Users via API
 
 ```bash

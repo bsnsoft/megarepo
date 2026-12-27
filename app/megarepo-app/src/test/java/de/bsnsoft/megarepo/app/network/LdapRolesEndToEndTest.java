@@ -11,6 +11,12 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -42,12 +48,24 @@ class LdapRolesEndToEndTest extends HostedRepositoryTestBase {
     }
 
     /** @param groups {@code null} if groups are not mapped to roles */
-    private void login(String user, Set<String> groups) {
+    private void inDirectory(String user, Set<String> groups) {
         when(directory.authenticate(user, PASSWORD)).thenReturn(Optional.of(
                 new LdapUserInfo(user, "Jane Doe", user + "@example.com", groups)));
+    }
+
+    private String login(String user, Set<String> groups) {
+        inDirectory(user, groups);
         Response response = post("/api/v1/security/auth/login",
                 "{\"username\": \"%s\", \"password\": \"%s\"}".formatted(user, PASSWORD), "Content-Type", "application/json");
         assertThat(response.status()).as(response.body()).isEqualTo(200);
+        return response.json().path("token").asText();
+    }
+
+    private int as(String authorization, String path) throws Exception {
+        HttpRequest request = HttpRequest.newBuilder(URI.create(url(path))).header("Authorization", authorization).build();
+        try (HttpClient http = HttpClient.newHttpClient()) {
+            return http.send(request, HttpResponse.BodyHandlers.discarding()).statusCode();
+        }
     }
 
     private Set<String> rolesOf(String user) {
@@ -80,6 +98,21 @@ class LdapRolesEndToEndTest extends HostedRepositoryTestBase {
         // Had by hand before the group gave it as well.
         login("jdoe", Set.of());
         assertThat(rolesOf("jdoe")).containsExactly("ci-developer");
+    }
+
+    @Test
+    @DisplayName("a role that a group no longer gives is gone for running sessions as well, at once")
+    void runningSession() throws Exception {
+        String session = "Bearer " + login("leaver", Set.of("nx-admin"));
+        assertThat(as(session, "/api/v1/security/roles")).isEqualTo(200);
+
+        // The next login need not be one that issues a token: a build does not ask for any.
+        inDirectory("leaver", Set.of());
+        String build = "Basic " + Base64.getEncoder().encodeToString(("leaver:" + PASSWORD).getBytes(StandardCharsets.UTF_8));
+        assertThat(as(build, "/api/v1/repositories")).isEqualTo(200);
+
+        assertThat(as(session, "/api/v1/security/roles")).isEqualTo(403);
+        assertThat(as(session, "/api/v1/repositories")).as("still an account").isEqualTo(200);
     }
 
     @Test

@@ -52,7 +52,7 @@ class LdapAwareAuthenticationProviderTest {
     @BeforeEach
     void setUp() {
         provider = new LdapAwareAuthenticationProvider(
-                users, passwordEncoder, directory, new DirectoryRoles(users, database),
+                users, passwordEncoder, directory, new DirectoryRoles(users, database, event -> {}),
                 new LoginRateLimiter(mock(KnownLogins.class)));
         lenient().when(users.save(any())).thenAnswer(call -> call.getArgument(0));
         lenient().when(users.findById(any())).thenReturn(Optional.empty());
