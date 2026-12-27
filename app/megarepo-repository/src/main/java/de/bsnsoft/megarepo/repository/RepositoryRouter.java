@@ -351,24 +351,14 @@ public class RepositoryRouter {
 
         writeResponse(formatResponse, request, response);
 
-        if (formatResponse instanceof CreatedResponse created) {
-            if (!isUnfinishedUpload(created)) {
-                RepositoryMetrics.countUpload();
-            }
+        if (formatResponse instanceof CreatedResponse) {
+            RepositoryMetrics.countUpload();
             long size = Math.max(request.getContentLengthLong(), 0);
             String user = currentUser(request);
             auditService.logUpload(user, repoName, path, repo.format(), size, clientIp(request));
             activityBroadcaster.broadcast(new ActivityEvent(
                     Instant.now(), user, "UPLOAD", repoName, path, repo.format(), size, 0L, null));
         }
-    }
-
-    /**
-     * Docker sends a layer in several requests, and each of them is answered with "created".
-     * Until the last one, the answer points to the upload and not to a stored file.
-     */
-    private static boolean isUnfinishedUpload(CreatedResponse created) {
-        return created.path() != null && created.path().contains("/blobs/uploads/");
     }
 
     /**
