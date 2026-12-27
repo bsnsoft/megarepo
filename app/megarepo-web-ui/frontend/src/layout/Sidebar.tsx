@@ -58,6 +58,7 @@ const adminSections: SidebarSection[] = [
       { to: '/admin/tasks', icon: 'clock', label: 'Tasks' },
       { to: '/admin/http-proxy', icon: 'globe', label: 'HTTP' },
       { to: '/admin/audit', icon: 'file-text', label: 'Audit Log' },
+      { to: '/admin/missing-content', icon: 'file-missing', label: 'Missing Content' },
       { to: '/admin/license', icon: 'key', label: 'License' },
     ],
   },
@@ -67,6 +68,7 @@ function SidebarIcon({ name }: { name: string }) {
   const paths: Record<string, string> = {
     'grid': 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
     'folder': 'M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z',
+    'file-missing': 'M14 2H6v20h12V6zM14 2v4h4M10 12l4 4m0-4l-4 4',
     'search': 'M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z',
     'upload': 'M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12',
     'database': 'M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4m0 5c0 2.21-3.582 4-8 4s-8-1.79-8-4',
@@ -92,25 +94,56 @@ function SidebarIcon({ name }: { name: string }) {
     'sign-out': 'M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1',
   };
   return (
-    <svg className="w-[18px] h-[18px] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+    <svg aria-hidden="true" className="w-[17px] h-[17px] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
       <path d={paths[name] || 'M12 12h.01'} />
     </svg>
   );
 }
 
+const OPEN_SECTIONS_KEY = 'megarepo.navigation';
+
+function readOpenSections(): Record<string, boolean> {
+  try {
+    return JSON.parse(localStorage.getItem(OPEN_SECTIONS_KEY) ?? '{}') as Record<string, boolean>;
+  } catch {
+    return {};
+  }
+}
+
+const linkClass = (indent: string) => ({ isActive }: { isActive: boolean }) =>
+  `flex items-center gap-2.5 ${indent} pr-2 py-1.5 text-sm font-medium transition-colors duration-150 border-l-[3px] ${
+    isActive
+      ? 'bg-slate-800 text-white border-l-blue-500'
+      : 'border-l-transparent text-slate-300 hover:bg-white/5 hover:text-white'
+  }`;
+
 function CollapsibleSection({ section }: { section: SidebarSection }) {
-  const location = useLocation();
+  const { pathname } = useLocation();
   // startsWith, not equality: the firewall entries have sub-routes (a policy
   // editor at /admin/firewall/policies/:id), and a section that collapses the
   // moment you open one of its pages loses the operator their place.
-  const isChildActive = section.children.some((c) => location.pathname.startsWith(c.to));
-  const [open, setOpen] = useState(isChildActive);
+  const isChildActive = section.children.some((c) => pathname.startsWith(c.to));
+  const [open, setOpen] = useState(() => isChildActive || readOpenSections()[section.label] === true);
+  const id = `navigation-${section.label.toLowerCase()}`;
+
+  // A page can also be reached from elsewhere, by a link on the dashboard for instance.
+  useEffect(() => {
+    if (isChildActive) setOpen(true);
+  }, [isChildActive]);
+
+  function toggle() {
+    setOpen(!open);
+    localStorage.setItem(OPEN_SECTIONS_KEY, JSON.stringify({ ...readOpenSections(), [section.label]: !open }));
+  }
 
   return (
-    <div className="mt-1">
+    <div>
       <button
-        className="flex items-center gap-1.5 w-full bg-transparent border-none px-5 py-2 text-[11px] font-semibold uppercase tracking-widest text-slate-500 cursor-pointer transition-colors duration-150 hover:text-slate-300"
-        onClick={() => setOpen(!open)}
+        type="button"
+        aria-expanded={open}
+        aria-controls={id}
+        className="flex items-center gap-1.5 w-full bg-transparent border-none px-5 py-1.5 text-[11px] font-semibold uppercase tracking-widest text-slate-400 cursor-pointer transition-colors duration-150 hover:text-white"
+        onClick={toggle}
       >
         <svg
           className={`w-3 h-3 shrink-0 transition-transform duration-150 ${open ? 'rotate-90' : ''}`}
@@ -120,34 +153,30 @@ function CollapsibleSection({ section }: { section: SidebarSection }) {
           strokeWidth="2"
           strokeLinecap="round"
           strokeLinejoin="round"
+          aria-hidden="true"
         >
           <path d="M9 18l6-6-6-6" />
         </svg>
         {section.label}
       </button>
-      {open && (
-        <div className="pb-1">
-          {section.children.map((link) => (
-            <NavLink
-              key={link.to}
-              to={link.to}
-              end={link.end}
-              className={({ isActive }) =>
-                `flex items-center gap-2.5 pl-9 pr-5 py-2 text-sm font-medium transition-all duration-150 border-l-[3px] ${
-                  isActive
-                    ? 'bg-slate-800 text-white border-l-blue-500'
-                    : 'border-l-transparent text-slate-400 hover:bg-white/5 hover:text-slate-200'
-                }`
-              }
-            >
-              <SidebarIcon name={link.icon} />
-              <span>{link.label}</span>
-            </NavLink>
-          ))}
-        </div>
-      )}
+      <div id={id} className="pb-1" hidden={!open}>
+        {section.children.map((link) => (
+          <NavLink key={link.to} to={link.to} end={link.end} className={linkClass('pl-8')}>
+            <SidebarIcon name={link.icon} />
+            <span>{link.label}</span>
+          </NavLink>
+        ))}
+      </div>
     </div>
   );
+}
+
+/** The name the navigation has for the page at this path, or for the one above it. */
+export function navigationTitle(pathname: string): string | null {
+  if (pathname === '/account') return 'Account';
+  const links = [...browseLinks, ...adminSections.flatMap((section) => section.children)];
+  const matching = links.filter(({ to }) => pathname === to || (to !== '/' && pathname.startsWith(`${to}/`)));
+  return matching.sort((a, b) => b.to.length - a.to.length)[0]?.label ?? null;
 }
 
 /**
@@ -189,32 +218,26 @@ export default function Sidebar() {
   return (
     <aside className="w-60 min-w-60 h-full bg-slate-900 text-slate-400 flex flex-col overflow-y-auto border-r border-white/5">
       {/* Logo area */}
-      <div className="px-5 py-5 border-b border-white/10 flex items-center gap-3">
-        <img src="/icon.png" width="32" height="32" alt="MegaRepo" className="rounded-lg" />
+      <div className="px-4 py-4 border-b border-white/10 flex items-center gap-3">
+        <img src="/icon.png" width="32" height="32" alt="" className="rounded-lg" />
         <div>
-          <h2 className="text-[17px] font-bold text-white tracking-tight leading-tight">MegaRepo</h2>
-          <span className="text-[10px] text-slate-500 tracking-wide block mt-0.5">BSNSoft Solutions GmbH</span>
-          <span className="text-[10px] text-slate-500 block mt-0.5">
+          <div className="text-[17px] font-bold text-white tracking-tight leading-tight">MegaRepo</div>
+          <span className="text-[11px] text-slate-400 block mt-0.5">BSNSoft Solutions GmbH</span>
+          <span className="text-[11px] text-slate-400 block">
             {license?.licensed ? `Licensed to ${license.company}` : 'Community Edition'}
           </span>
         </div>
       </div>
 
       {/* Navigation */}
-      <nav className="flex-1 py-3">
-        <div className="px-5 pt-3 pb-2 text-[11px] font-semibold uppercase tracking-widest text-slate-500">Browse</div>
+      <nav aria-label="Main" className="flex-1 py-2">
+        <div className="px-5 pt-2 pb-1.5 text-[11px] font-semibold uppercase tracking-widest text-slate-400">Browse</div>
         {browseLinks.map((link) => (
           <NavLink
             key={link.to}
             to={link.to}
             end={link.to === '/'}
-            className={({ isActive }) =>
-              `flex items-center gap-2.5 px-5 py-2 text-sm font-medium transition-all duration-150 border-l-[3px] ${
-                isActive
-                  ? 'bg-slate-800 text-white border-l-blue-500'
-                  : 'border-l-transparent text-slate-400 hover:bg-white/5 hover:text-slate-200'
-              }`
-            }
+            className={linkClass('pl-4')}
           >
             <SidebarIcon name={link.icon} />
             <span>{link.label}</span>
@@ -223,7 +246,7 @@ export default function Sidebar() {
 
         {sections.length > 0 && (
           <>
-            <div className="px-5 pt-5 pb-2 text-[11px] font-semibold uppercase tracking-widest text-slate-500">Administration</div>
+            <div className="px-5 pt-4 pb-1.5 text-[11px] font-semibold uppercase tracking-widest text-slate-400">Administration</div>
             {sections.map((section) => (
               <CollapsibleSection key={section.label} section={section} />
             ))}
@@ -232,9 +255,9 @@ export default function Sidebar() {
       </nav>
 
       {/* Version badge */}
-      <div className="px-5 py-4 border-t border-white/10 text-[10px] text-slate-600">
-        <div>{version ?? 'loading...'}</div>
-        <a href="mailto:ticket@bsnsoft.de" className="block mt-2 text-slate-500 hover:text-slate-300 transition-colors">
+      <div className="px-5 py-3 border-t border-white/10 text-[11px] text-slate-400">
+        <div>{version ? `Version ${version}` : ''}</div>
+        <a href="mailto:ticket@bsnsoft.de" className="block mt-1 text-slate-400 hover:text-white transition-colors">
           Support: ticket@bsnsoft.de
         </a>
       </div>

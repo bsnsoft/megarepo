@@ -1,4 +1,8 @@
 import { useState } from 'react';
+import Button from '../../../components/Button';
+import Dialog from '../../../components/Dialog';
+import { controlClass, Field } from '../../../components/Field';
+import Notice from '../../../components/Notice';
 
 export interface NotePrompt {
   title: string;
@@ -40,69 +44,54 @@ export default function NoteDialog({
 }) {
   const [note, setNote] = useState('');
   const blank = note.trim().length === 0;
+  const incomplete = prompt.required && blank;
 
   return (
-    <div
-      className="fixed inset-0 bg-black/40 backdrop-blur-[2px] flex items-center justify-center z-[1000] animate-[fadeIn_0.15s_ease]"
-      onClick={busy ? undefined : onCancel}
-    >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={prompt.title}
-        className="bg-white rounded-lg p-6 w-[520px] max-w-[92vw] shadow-lg animate-[slideUp_0.15s_ease]"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <h3 className="text-base font-semibold mb-2 text-gray-900">{prompt.title}</h3>
-        <p className="text-sm text-gray-600 leading-relaxed mb-4">{prompt.body}</p>
-
-        <label htmlFor="firewall-decision-note" className="block text-xs text-gray-500 mb-1.5">
-          {prompt.noteLabel}
-          {prompt.required && <span className="text-red-600"> *</span>}
-        </label>
-        <textarea
-          id="firewall-decision-note"
-          autoFocus
-          rows={3}
-          value={note}
-          placeholder={prompt.placeholder}
-          onChange={(e) => setNote(e.target.value)}
-          className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm mb-1"
-        />
-        <p className="text-[11px] text-gray-400 mb-4">
-          Kept with the entry. It is what an auditor reads instead of asking you.
-        </p>
-
-        {error && (
-          <div
-            role="alert"
-            className="mb-4 rounded-md border border-red-300 bg-red-50 px-3 py-2 text-xs text-red-800"
-          >
-            {error}
-          </div>
-        )}
-
-        <div className="flex gap-2 justify-end">
-          <button
-            className="inline-flex items-center justify-center px-4 py-2 bg-white border border-gray-200 text-gray-700 text-sm font-medium rounded-md hover:bg-gray-50 transition-colors"
-            onClick={onCancel}
-            disabled={busy}
-          >
+    <Dialog
+      title={prompt.title}
+      busy={busy}
+      onClose={onCancel}
+      onSubmit={() => {
+        if (!incomplete) prompt.onConfirm(note.trim());
+      }}
+      footer={
+        <>
+          <Button onClick={onCancel} disabled={busy}>
             Cancel
-          </button>
-          <button
-            className={`inline-flex items-center justify-center px-4 py-2 text-sm font-medium rounded-md text-white disabled:opacity-40 disabled:cursor-not-allowed transition-colors ${
-              prompt.variant === 'danger'
-                ? 'bg-red-600 hover:bg-red-700'
-                : 'bg-blue-600 hover:bg-blue-700'
-            }`}
-            disabled={busy || (prompt.required && blank)}
-            onClick={() => prompt.onConfirm(note.trim())}
+          </Button>
+          <Button
+            type="submit"
+            variant={prompt.variant === 'danger' ? 'dangerSolid' : 'primary'}
+            disabled={incomplete}
+            busy={busy}
           >
             {prompt.confirmLabel}
-          </button>
-        </div>
-      </div>
-    </div>
+          </Button>
+        </>
+      }
+    >
+      <p className="mb-4 text-sm leading-relaxed text-gray-700">{prompt.body}</p>
+      <Field
+        label={prompt.noteLabel}
+        optional={!prompt.required}
+        hint="Kept with the entry. It is what an auditor reads instead of asking you."
+      >
+        {(field) => (
+          <textarea
+            {...field}
+            rows={3}
+            value={note}
+            placeholder={prompt.placeholder}
+            onChange={(event) => setNote(event.target.value)}
+            className={`${controlClass()} w-full`}
+          />
+        )}
+      </Field>
+      {error && (
+        <Notice tone="danger" className="mt-4">
+          {error}
+        </Notice>
+      )}
+    </Dialog>
   );
 }

@@ -230,7 +230,7 @@ describe('screens the server leaves open', () => {
     expect(await screen.findByRole('heading', { name: 'Repositories' })).toBeInTheDocument();
     await waitFor(() => expect(requested(mock, '/repositories')).toBe(true));
     expect(screen.getByText('maven-releases')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Create Repository' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Create Repository' })).toBeInTheDocument();
   });
 
   it('lets an account without the role create a repository', async () => {
@@ -263,11 +263,10 @@ describe('screens the server leaves open', () => {
  * trade — and the button is what disappears.
  */
 describe('controls gated inside an open page', () => {
-  it('offers no repository delete to an account without the role', async () => {
+  it('offers no migration, import or export to an account without the role', async () => {
     renderAt('/admin/repositories', viewerToken());
 
-    await screen.findByRole('heading', { name: 'Repositories' });
-    expect(screen.queryByRole('button', { name: 'Delete' })).not.toBeInTheDocument();
+    await screen.findByRole('link', { name: 'maven-releases' });
     // /api/v1/admin/** — the migration runner and the YAML import/export.
     expect(screen.queryByRole('button', { name: /Bootstrap from Nexus/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Import Preset' })).not.toBeInTheDocument();
@@ -277,8 +276,7 @@ describe('controls gated inside an open page', () => {
   it('offers all of them to an administrator', async () => {
     renderAt('/admin/repositories', adminToken());
 
-    await screen.findByRole('heading', { name: 'Repositories' });
-    expect(await screen.findByRole('button', { name: 'Delete' })).toBeInTheDocument();
+    await screen.findByRole('link', { name: 'maven-releases' });
     expect(screen.getByRole('button', { name: /Bootstrap from Nexus/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Import Preset' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Export YAML/ })).toBeInTheDocument();
@@ -287,24 +285,21 @@ describe('controls gated inside an open page', () => {
   it('keeps Edit but drops Delete on the repository detail page', async () => {
     renderAt('/admin/repositories/maven-releases', viewerToken());
 
-    expect(await screen.findByRole('heading', { name: 'maven-releases' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Edit' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Delete' })).not.toBeInTheDocument();
+    expect(await screen.findByRole('link', { name: 'Edit' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Delete repository' })).not.toBeInTheDocument();
   });
 
   it('shows Delete on the repository detail page to an administrator', async () => {
     renderAt('/admin/repositories/maven-releases', adminToken());
 
-    await screen.findByRole('heading', { name: 'maven-releases' });
-    expect(screen.getByRole('button', { name: 'Delete' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Delete repository' })).toBeInTheDocument();
   });
 
   it('drops both delete buttons on a component page, keeping the download', async () => {
     renderAt('/browse/maven-releases/components/c-1', viewerToken());
 
     expect(await screen.findByRole('heading', { name: /megarepo-core/ })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Delete component/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Delete' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Delete/ })).not.toBeInTheDocument();
     // What the page is actually for stays.
     expect(screen.getByRole('link', { name: /Download/ })).toBeInTheDocument();
   });
@@ -314,7 +309,7 @@ describe('controls gated inside an open page', () => {
 
     await screen.findByRole('heading', { name: /megarepo-core/ });
     expect(screen.getByRole('button', { name: /Delete component/ })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Delete' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Delete megarepo-core-1.4.0.jar' })).toBeInTheDocument();
   });
 
   /**
@@ -338,10 +333,8 @@ describe('controls gated inside an open page', () => {
   it('offers an administrator the real blob store list', async () => {
     const mock = renderAt('/admin/repositories/create', adminToken());
 
-    await screen.findByRole('heading', { name: 'Create Repository' });
+    await userEvent.setup().click(await screen.findByRole('button', { name: /Maven \(Hosted\)/ }));
     await waitFor(() => expect(requested(mock, '/blobstores')).toBe(true));
-
-    await userEvent.setup().click(screen.getByRole('button', { name: /Maven \(Hosted\)/ }));
     expect(screen.getByLabelText('Blob Store')).toHaveValue('default');
     expect(screen.queryByText(/needs the administrator role/i)).not.toBeInTheDocument();
   });

@@ -100,8 +100,11 @@ management:
         include: health,info,metrics,prometheus
   endpoint:
     health:
+      # The status is public, for probes and load balancers. What it consists of names
+      # directories of the server. Without the role, every account would count as authorized.
       show-details: when-authorized
       show-components: when-authorized
+      roles: nx-admin
   metrics:
     tags:
       application: megarepo

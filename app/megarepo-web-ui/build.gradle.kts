@@ -3,12 +3,13 @@ plugins {
 }
 
 // ── Frontend Build Integration ─────────────────────────────────────────
-// Builds the React frontend with Vite and copies the output to static resources.
-// For development, use `cd frontend && npm run dev` with Vite's proxy.
+// Builds the React frontend with Vite and puts the output into the jar as static resources.
+// It is not checked in: without these tasks there is no web UI, and everything else works.
+// For development, use `cd frontend && pnpm run dev` with Vite's proxy.
 
 val frontendDir = project.file("frontend")
 val frontendDist = frontendDir.resolve("dist")
-val staticDir = project.file("src/main/resources/static")
+val generatedResources = layout.buildDirectory.dir("generated/frontend")
 
 val npmInstall = tasks.register<Exec>("npmInstall") {
     workingDir = frontendDir
@@ -23,16 +24,22 @@ val frontendBuild = tasks.register<Exec>("frontendBuild") {
     workingDir = frontendDir
     commandLine("pnpm", "run", "build")
     inputs.dir(frontendDir.resolve("src"))
+    inputs.dir(frontendDir.resolve("public"))
     inputs.file(frontendDir.resolve("index.html"))
     inputs.file(frontendDir.resolve("vite.config.ts"))
     inputs.file(frontendDir.resolve("tsconfig.json"))
     outputs.dir(frontendDist)
 }
 
-val copyFrontend = tasks.register<Copy>("copyFrontend") {
+// Sync, not Copy: files of earlier builds have other names and would pile up in the jar.
+val copyFrontend = tasks.register<Sync>("copyFrontend") {
     dependsOn(frontendBuild)
     from(frontendDist)
-    into(staticDir)
+    into(generatedResources.map { it.dir("static") })
+}
+
+sourceSets.main {
+    resources.srcDir(generatedResources)
 }
 
 tasks.named("processResources") {

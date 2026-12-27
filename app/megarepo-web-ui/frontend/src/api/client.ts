@@ -93,7 +93,8 @@ class ApiClient {
     }
     this.setToken(null);
     if (window.location.pathname !== '/login') {
-      window.location.href = '/login';
+      const from = window.location.pathname + window.location.search;
+      window.location.href = from === '/' ? '/login' : `/login?from=${encodeURIComponent(from)}`;
     }
   }
 
@@ -110,30 +111,26 @@ class ApiClient {
     return this.token;
   }
 
-  private headers(extra?: Record<string, string>): Record<string, string> {
-    const h: Record<string, string> = {
-      'Content-Type': 'application/json',
+  /** Sends the request and turns everything but success into an {@link ApiError}. */
+  private async send(
+    method: string,
+    path: string,
+    body?: string | null,
+    contentType: string = 'application/json',
+  ): Promise<Response> {
+    const headers: Record<string, string> = {
+      'Content-Type': contentType,
       // Marks the request as an AJAX call so the backend answers 401s without
       // a WWW-Authenticate: Basic challenge (no native browser popup).
       'X-Requested-With': 'XMLHttpRequest',
-      ...extra,
     };
     if (this.token) {
-      h['Authorization'] = `Bearer ${this.token}`;
+      headers['Authorization'] = `Bearer ${this.token}`;
     }
-    return h;
-  }
-
-  private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
-    const url = `${API_BASE}${path}`;
 
     let res: Response;
     try {
-      res = await fetch(url, {
-        method,
-        headers: this.headers(),
-        body: body != null ? JSON.stringify(body) : undefined,
-      });
+      res = await fetch(`${API_BASE}${path}`, { method, headers, body: body ?? undefined });
     } catch {
       throw new NetworkError();
     }
@@ -149,27 +146,32 @@ class ApiClient {
       } catch {
         // Response body is not JSON
       }
-      const message = userFriendlyMessage(res.status, errorBody);
-      throw new ApiError(res.status, message, errorBody);
+      throw new ApiError(res.status, userFriendlyMessage(res.status, errorBody), errorBody);
     }
 
-    if (res.status === 204) {
-      return undefined as T;
-    }
+    return res;
+  }
 
-    return res.json() as Promise<T>;
+  private async request<T>(method: string, path: string, body?: string | null, contentType?: string): Promise<T> {
+    const res = await this.send(method, path, body, contentType);
+    return res.status === 204 ? (undefined as T) : (res.json() as Promise<T>);
   }
 
   async get<T>(path: string): Promise<T> {
     return this.request<T>('GET', path);
   }
 
+  /** For answers that are not JSON, such as an export. */
+  async getText(path: string): Promise<string> {
+    return (await this.send('GET', path)).text();
+  }
+
   async post<T>(path: string, body?: unknown): Promise<T> {
-    return this.request<T>('POST', path, body);
+    return this.request<T>('POST', path, toJson(body));
   }
 
   async put<T>(path: string, body?: unknown): Promise<T> {
-    return this.request<T>('PUT', path, body);
+    return this.request<T>('PUT', path, toJson(body));
   }
 
   async delete(path: string): Promise<void> {
@@ -177,47 +179,12 @@ class ApiClient {
   }
 
   async postText<T>(path: string, text: string, contentType: string = 'text/plain'): Promise<T> {
-    const url = `${API_BASE}${path}`;
-
-    let res: Response;
-    try {
-      const headers: Record<string, string> = {
-        'Content-Type': contentType,
-        'X-Requested-With': 'XMLHttpRequest',
-      };
-      if (this.token) {
-        headers['Authorization'] = `Bearer ${this.token}`;
-      }
-      res = await fetch(url, {
-        method: 'POST',
-        headers,
-        body: text,
-      });
-    } catch {
-      throw new NetworkError();
-    }
-
-    if (res.status === 401) {
-      this.handleUnauthorized(path);
-    }
-
-    if (!res.ok) {
-      let errorBody: ApiErrorBody | null = null;
-      try {
-        errorBody = (await res.json()) as ApiErrorBody;
-      } catch {
-        // Response body is not JSON
-      }
-      const message = userFriendlyMessage(res.status, errorBody);
-      throw new ApiError(res.status, message, errorBody);
-    }
-
-    if (res.status === 204) {
-      return undefined as T;
-    }
-
-    return res.json() as Promise<T>;
+    return this.request<T>('POST', path, text, contentType);
   }
+}
+
+function toJson(body: unknown): string | null {
+  return body == null ? null : JSON.stringify(body);
 }
 
 export const api = new ApiClient();

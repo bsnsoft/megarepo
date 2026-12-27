@@ -206,13 +206,13 @@ describe('what an account may not do is not offered', () => {
   it('says what is missing if that is nowhere', async () => {
     mount('/upload', viewerToken(), [{ match: '/repositories', body: [repository('closed')] }]);
 
-    expect(await screen.findByText('No Repository to Upload to')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Create Repository' })).not.toBeInTheDocument();
+    expect(await screen.findByText('No repository to upload to')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Create Repository' })).not.toBeInTheDocument();
   });
 
   it.each([true, false])('deletes components if the server allows it: %s', async (deleteArtifacts) => {
     mount('/browse/files/components/c-1', viewerToken(), [
-      { match: '/repositories/files', body: repository('files', { deleteArtifacts }) },
+      { match: '/repositories', body: [repository('files', { deleteArtifacts })] },
       { match: '/components/c-1', body: COMPONENT },
     ]);
 
@@ -224,20 +224,37 @@ describe('what an account may not do is not offered', () => {
     }
   });
 
-  it('shows delete, edit and create for the repositories they are allowed for', async () => {
-    mount('/admin/repositories', viewerToken(), [
-      { match: '/repositories', body: [repository('theirs'), repository('own', { deleteRepository: true })] },
-      { match: '/security/users/me/permissions', body: { enforced: true, createRepositories: false } },
+  it.each([true, false])('changes and deletes repositories if the server allows it: %s', async (allowed) => {
+    mount('/admin/repositories/files', viewerToken(), [
+      {
+        match: '/repositories/files',
+        body: repository('files', { changeSettings: allowed, deleteRepository: allowed, upload: allowed }),
+      },
     ]);
 
-    const own = (await screen.findByText('own')).closest('tr') as HTMLElement;
-    const theirs = screen.getByText('theirs').closest('tr') as HTMLElement;
-    expect(within(own).getByRole('button', { name: 'Delete' })).toBeInTheDocument();
-    expect(within(theirs).queryByRole('button', { name: 'Delete' })).not.toBeInTheDocument();
-    await waitFor(() =>
-      expect(screen.queryByRole('button', { name: 'Create Repository' })).not.toBeInTheDocument(),
-    );
+    expect(await screen.findByRole('link', { name: 'Browse content' })).toBeInTheDocument();
+    const page = within(screen.getByRole('main'));
+    const offered = allowed ? 1 : 0;
+    expect(page.queryAllByRole('link', { name: 'Edit' })).toHaveLength(offered);
+    expect(page.queryAllByRole('link', { name: 'Upload' })).toHaveLength(offered);
+    expect(page.queryAllByRole('button', { name: 'Delete repository' })).toHaveLength(offered);
   });
+
+  it.each(['/', '/browse', '/upload', '/admin/repositories'])(
+    'creates no repositories if the server does not allow it, on %s',
+    async (path) => {
+      const mock = mount(path, viewerToken(), [
+        { match: '/repositories', body: [] },
+        { match: '/security/users/me/permissions', body: { enforced: true, createRepositories: false } },
+      ]);
+
+      await waitFor(() => expect(mock.calls.some((call) => call.url.endsWith('/me/permissions'))).toBe(true));
+      await waitFor(() =>
+        expect(screen.queryByRole('link', { name: 'Create Repository' })).not.toBeInTheDocument(),
+      );
+      if (path !== '/upload') expect(await screen.findByText('No repositories for you yet')).toBeInTheDocument();
+    },
+  );
 });
 
 describe('changing the own password', () => {

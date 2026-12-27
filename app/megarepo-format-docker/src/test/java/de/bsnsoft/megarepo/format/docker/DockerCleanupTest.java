@@ -1,9 +1,12 @@
 package de.bsnsoft.megarepo.format.docker;
 
 import de.bsnsoft.megarepo.database.entity.CleanupPolicyEntity;
+import de.bsnsoft.megarepo.database.entity.ComponentEntity;
 import de.bsnsoft.megarepo.database.repository.CleanupPolicyJpaRepository;
 import de.bsnsoft.megarepo.tasks.TaskRunner;
+import de.bsnsoft.megarepo.tasks.cleanup.CleanupAssignments;
 import de.bsnsoft.megarepo.tasks.cleanup.CleanupPolicyEvaluator;
+import de.bsnsoft.megarepo.tasks.cleanup.CleanupSelection;
 import de.bsnsoft.megarepo.tasks.cleanup.CleanupTask;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -67,6 +70,8 @@ class DockerCleanupTest extends DockerRegistryTest {
         cleanUp(NOT_DOWNLOADED_FOR_30_DAYS);
         assertThat(paths()).noneMatch(path -> path.startsWith("v2/app/manifests/"));
         assertThat(paths()).filteredOn(path -> path.startsWith("v2/app/blobs/")).hasSize(2);
+        assertThat(componentRepository.findAll()).as("the component list")
+                .extracting(ComponentEntity::getName).contains("other").doesNotContain("app");
 
         garbageCollector.execute();
         assertThat(paths()).doesNotContain("v2/app/blobs/" + digest(bytes("config")));
@@ -174,8 +179,11 @@ class DockerCleanupTest extends DockerRegistryTest {
         jdbc.update("INSERT INTO repository_cleanup_policies (repository_id, policy_name) VALUES (?, 'policy') "
                 + "ON CONFLICT DO NOTHING", hosted.id());
         new CleanupTask(
-                        new CleanupPolicyEvaluator(List.of(new DockerCleanupGuard(assets))), policies, assetRepository,
-                        componentRepository, repositoryRepository, assetStore, jdbc, mock(TaskRunner.class))
+                        new CleanupSelection(
+                                new CleanupPolicyEvaluator(List.of(new DockerCleanupGuard(assets))),
+                                assetRepository, componentRepository),
+                        policies, repositoryRepository, assetStore, new CleanupAssignments(jdbc),
+                        mock(TaskRunner.class))
                 .execute();
     }
 

@@ -28,7 +28,7 @@ describe('SslCertificatesPage', () => {
     expect(within(rowOf('new')).getByText('Trusted')).toBeInTheDocument();
     expect(within(rowOf('gone')).getByText('Expired, not used')).toBeInTheDocument();
     expect(within(rowOf('old')).getByText('Not trusted')).toBeInTheDocument();
-    await userEvent.click(within(rowOf('old')).getByRole('button', { name: 'Trust' }));
+    await userEvent.click(within(rowOf('old')).getByRole('button', { name: 'Trust old' }));
 
     await waitFor(() => expect(mock.calls.find((call) => call.method === 'PUT')?.body).toEqual({ trusted: true }));
   });
@@ -44,7 +44,7 @@ describe('SslCertificatesPage', () => {
     await userEvent.type(await screen.findByLabelText('From a server'), 'https://nexus.corp.example:8443/maven');
     await userEvent.click(screen.getByRole('button', { name: 'Show Certificates' }));
     expect(await screen.findByText('AA:Corp Root')).toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: 'Trust' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Trust Corp Root' }));
 
     await waitFor(() =>
       expect(mock.calls.find((call) => call.method === 'POST')?.body).toEqual({ pem: 'pem of Corp Root' }),

@@ -2,7 +2,9 @@ package de.bsnsoft.megarepo.rest.controller;
 
 import de.bsnsoft.megarepo.rest.Jackson2MockMvc;
 import de.bsnsoft.megarepo.database.entity.BlobStoreEntity;
+import de.bsnsoft.megarepo.database.entity.RepositoryEntity;
 import de.bsnsoft.megarepo.database.repository.BlobStoreJpaRepository;
+import de.bsnsoft.megarepo.database.repository.RepositoryJpaRepository;
 import de.bsnsoft.megarepo.rest.advice.GlobalExceptionHandler;
 import de.bsnsoft.megarepo.storage.BlobStoreManager;
 import org.junit.jupiter.api.BeforeEach;
@@ -16,7 +18,9 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 
+import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasSize;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -36,11 +40,15 @@ class BlobStoreControllerTest {
     private de.bsnsoft.megarepo.database.repository.AssetJpaRepository assetJpaRepository;
 
     @Mock
+    private RepositoryJpaRepository repositoryJpaRepository;
+
+    @Mock
     private BlobStoreManager blobStoreManager;
 
     @BeforeEach
     void setUp() {
-        var controller = new BlobStoreController(blobStoreJpaRepository, assetJpaRepository, blobStoreManager);
+        var controller = new BlobStoreController(
+                blobStoreJpaRepository, assetJpaRepository, repositoryJpaRepository, blobStoreManager);
         mockMvc = Jackson2MockMvc.standaloneSetup(controller)
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
@@ -92,6 +100,20 @@ class BlobStoreControllerTest {
                 .andExpect(status().isNoContent());
 
         verify(blobStoreJpaRepository).deleteById("default");
+    }
+
+    @Test
+    void deleteBlobStore_inUse_namesTheRepositories() throws Exception {
+        var repository = new RepositoryEntity();
+        repository.setName("maven-releases");
+        when(blobStoreJpaRepository.existsById("default")).thenReturn(true);
+        when(repositoryJpaRepository.findByBlobStoreNameOrderByName("default")).thenReturn(List.of(repository));
+
+        mockMvc.perform(delete("/api/v1/blobstores/default"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message", containsString("maven-releases")));
+
+        verify(blobStoreJpaRepository, never()).deleteById("default");
     }
 
     @Test

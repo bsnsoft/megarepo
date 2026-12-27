@@ -120,6 +120,19 @@ class TaskRunStore {
                 taskId);
     }
 
+    /**
+     * Changes what an operator can change about a task.
+     *
+     * @return {@code false} if it is running: the end of the run would write the next slot of
+     *     the old schedule
+     */
+    boolean reschedule(UUID taskId, String name, String cronExpression, boolean enabled, Instant nextRun) {
+        return jdbcTemplate.update("""
+                UPDATE scheduled_tasks SET name = ?, cron_expression = ?, enabled = ?, next_run = ?
+                WHERE id = ? AND current_state = 'WAITING'
+                """, name, cronExpression, enabled, timestamp(nextRun), taskId) == 1;
+    }
+
     /** Sets the first run of a task that has none yet. */
     void scheduleFirstRun(UUID taskId, Instant nextRun) {
         jdbcTemplate.update(

@@ -207,6 +207,20 @@ public class TaskRunner implements SmartLifecycle {
         return calculateNextRun(run.cronExpression, store.now()).orElse(null);
     }
 
+    /**
+     * Changes name, schedule and whether the task runs by itself.
+     *
+     * @throws ConflictException if it is running
+     */
+    void reschedule(UUID taskId, String name, String cronExpression, boolean enabled) {
+        load(taskId);
+        releaseAbandonedRuns();
+        var next = enabled ? calculateNextRun(cronExpression, store.now()).orElse(null) : null;
+        if (!store.reschedule(taskId, name, cronExpression, enabled, next)) {
+            throw new ConflictException("The task is running. Change it when it has ended, or stop it first");
+        }
+    }
+
     Optional<Instant> calculateNextRun(String cronExpression, Instant after) {
         if (cronExpression == null || cronExpression.isBlank()) {
             return Optional.empty();

@@ -27,7 +27,7 @@ describe('write policy of a hosted repository', () => {
 
     await user.click(await screen.findByRole('button', { name: /Raw \(Hosted\)/ }));
     expect(screen.getByLabelText('Write Policy')).toHaveValue('ALLOW');
-    await user.click(screen.getByRole('button', { name: 'Back to Recipes' }));
+    await user.click(screen.getByRole('link', { name: 'Back to Recipes' }));
     await user.click(screen.getByRole('button', { name: /npm \(Hosted\)/ }));
     expect(screen.getByLabelText('Write Policy')).toHaveValue('ALLOW_ONCE');
     expect(screen.getByLabelText('Write Policy')).toHaveAccessibleDescription(/never replaced/);

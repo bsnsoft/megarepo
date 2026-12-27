@@ -5,6 +5,7 @@ import de.bsnsoft.megarepo.database.entity.ScheduledTaskEntity;
 import de.bsnsoft.megarepo.database.repository.ScheduledTaskJpaRepository;
 import de.bsnsoft.megarepo.rest.dto.task.CreateTaskRequest;
 import de.bsnsoft.megarepo.rest.dto.task.TaskXO;
+import de.bsnsoft.megarepo.rest.dto.task.UpdateTaskRequest;
 import de.bsnsoft.megarepo.tasks.TaskService;
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
@@ -12,6 +13,7 @@ import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -52,6 +54,7 @@ public class TaskController {
 
     @PostMapping
     public ResponseEntity<TaskXO> create(@Valid @RequestBody CreateTaskRequest request) {
+        taskService.requireValidSchedule(request.cronExpression());
         ScheduledTaskEntity entity = new ScheduledTaskEntity();
         entity.setName(request.name());
         entity.setType(request.type());
@@ -64,6 +67,12 @@ public class TaskController {
         ScheduledTaskEntity saved = scheduledTaskJpaRepository.save(entity);
         return ResponseEntity.created(URI.create("/api/v1/tasks/" + saved.getId()))
                 .body(toXO(saved));
+    }
+
+    @PutMapping("/{id}")
+    public ResponseEntity<TaskXO> update(@PathVariable UUID id, @Valid @RequestBody UpdateTaskRequest request) {
+        taskService.update(id, request.name().strip(), request.cronExpression(), request.enabled());
+        return get(id);
     }
 
     @DeleteMapping("/{id}")

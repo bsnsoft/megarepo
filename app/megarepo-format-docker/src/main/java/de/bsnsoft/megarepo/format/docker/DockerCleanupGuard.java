@@ -63,6 +63,12 @@ public class DockerCleanupGuard implements CleanupGuard {
         return deletable;
     }
 
+    @Override
+    public void deleted(List<AssetEntity> gone) {
+        assets.removeFromLists(
+                gone.getFirst().getRepositoryId(), gone.stream().map(AssetEntity::getPath).toList());
+    }
+
     private List<AssetEntity> deletableOfImage(String image, List<AssetEntity> matching) {
         UUID repositoryId = matching.getFirst().getRepositoryId();
         List<ManifestRow> rows = assets.manifests(repositoryId, image);

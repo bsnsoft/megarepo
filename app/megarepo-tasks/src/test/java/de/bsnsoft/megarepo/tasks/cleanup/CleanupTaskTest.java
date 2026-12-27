@@ -93,8 +93,8 @@ class CleanupTaskTest {
                 blobStoreManager, new AssetContents(blobStoreManager), blobDeletions, new AssetRows(jdbcTemplate),
                 assets, mock(FirewallUploadGate.class), mock(DownloadTracker.class), transactionManager);
         cleanup = new CleanupTask(
-                new CleanupPolicyEvaluator(), policies, assets, components, repositories,
-                assetStore, jdbcTemplate, mock(TaskRunner.class));
+                new CleanupSelection(new CleanupPolicyEvaluator(), assets, components), policies, repositories,
+                assetStore, new CleanupAssignments(jdbcTemplate), mock(TaskRunner.class));
     }
 
     /** Each page used to be found by its number, and every deletion moved unseen assets to a page already done. */

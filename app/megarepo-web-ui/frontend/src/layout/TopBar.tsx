@@ -1,151 +1,205 @@
-import { useState, useEffect, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
-import { api } from '../api/client';
-import type { StatusCheck } from '../types/api';
+import { IconButton } from '../components/Button';
+import Icon from '../components/Icon';
+import { fetchHealth } from '../lib/health';
+
+const HEALTH_INTERVAL_MS = 30_000;
 
 interface TopBarProps {
   onToggleSidebar: () => void;
+  sidebarOpen: boolean;
 }
 
-export default function TopBar({ onToggleSidebar }: TopBarProps) {
-  const { user, logout } = useAuth();
-  const navigate = useNavigate();
-  const [searchQuery, setSearchQuery] = useState('');
-  const [dropdownOpen, setDropdownOpen] = useState(false);
-  const [healthStatus, setHealthStatus] = useState<'UP' | 'DOWN' | 'LOADING'>('LOADING');
-  const dropdownRef = useRef<HTMLDivElement>(null);
+type HealthState = 'UP' | 'DOWN' | 'UNREACHABLE' | 'UNKNOWN';
 
+const HEALTH: Record<Exclude<HealthState, 'UNKNOWN'>, { label: string; dot: string }> = {
+  UP: { label: 'System OK', dot: 'bg-emerald-600' },
+  DOWN: { label: 'System problem', dot: 'bg-red-600' },
+  UNREACHABLE: { label: 'Server unreachable', dot: 'bg-red-600' },
+};
+
+function useHealth(): HealthState {
+  const [state, setState] = useState<HealthState>('UNKNOWN');
   useEffect(() => {
-    api
-      .get<StatusCheck>('/status/check')
-      .then((s) => setHealthStatus(s.status === 'UP' ? 'UP' : 'DOWN'))
-      .catch(() => setHealthStatus('DOWN'));
-
-    const interval = setInterval(() => {
-      api
-        .get<StatusCheck>('/status/check')
-        .then((s) => setHealthStatus(s.status === 'UP' ? 'UP' : 'DOWN'))
-        .catch(() => setHealthStatus('DOWN'));
-    }, 30000);
-
-    return () => clearInterval(interval);
+    let active = true;
+    const check = () =>
+      fetchHealth()
+        .then((health): HealthState => (health === null ? 'UNKNOWN' : health.status === 'UP' ? 'UP' : 'DOWN'))
+        .catch((): HealthState => 'UNREACHABLE')
+        .then((next) => active && setState(next));
+    void check();
+    const interval = window.setInterval(() => void check(), HEALTH_INTERVAL_MS);
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+    };
   }, []);
+  return state;
+}
 
+export default function TopBar({ onToggleSidebar, sidebarOpen }: TopBarProps) {
+  const navigate = useNavigate();
+  const search = useRef<HTMLInputElement>(null);
+  const [query, setQuery] = useState('');
+  const health = useHealth();
+
+  // "/" jumps to the search, as on GitHub and in most developer tools.
   useEffect(() => {
-    function handleClickOutside(e: MouseEvent) {
-      if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
-        setDropdownOpen(false);
+    function handleKeyDown(event: globalThis.KeyboardEvent) {
+      const target = event.target as HTMLElement;
+      const typing = target.closest?.('input, textarea, select, [contenteditable], [role="dialog"]');
+      if (event.key === '/' && !typing && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        event.preventDefault();
+        search.current?.focus();
       }
     }
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
   }, []);
 
-  function handleSearch(e: React.FormEvent) {
-    e.preventDefault();
-    if (searchQuery.trim()) {
-      navigate(`/search?q=${encodeURIComponent(searchQuery.trim())}`);
-      setSearchQuery('');
+  function handleSearch(event: FormEvent) {
+    event.preventDefault();
+    const trimmed = query.trim();
+    if (trimmed) {
+      navigate(`/search?q=${encodeURIComponent(trimmed)}`);
+      setQuery('');
     }
   }
 
-  const healthDotClass =
-    healthStatus === 'UP'
-      ? 'bg-green-500'
-      : healthStatus === 'DOWN'
-        ? 'bg-red-500'
-        : 'bg-gray-400';
-
-  const healthLabel =
-    healthStatus === 'LOADING' ? 'Checking...'
-    : healthStatus === 'UP' ? 'System OK'
-    : 'System Error';
-
   return (
-    <header className="h-14 bg-white border-b border-gray-200 px-4 sm:px-6 flex items-center gap-3 sm:gap-4 shrink-0 sticky top-0 z-10">
-      {/* Hamburger button - mobile only */}
-      <button
-        className="md:hidden flex items-center justify-center w-9 h-9 rounded-lg text-gray-500 hover:bg-gray-100 transition-colors duration-150 shrink-0"
+    <header className="h-12 bg-white border-b border-gray-200 px-3 sm:px-6 flex items-center gap-3 shrink-0">
+      <IconButton
+        label="Navigation"
+        aria-expanded={sidebarOpen}
+        aria-controls="navigation"
+        className="h-9 w-9 md:hidden"
         onClick={onToggleSidebar}
-        aria-label="Toggle sidebar"
       >
-        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
           <path d="M3 6h18M3 12h18M3 18h18" />
         </svg>
-      </button>
+      </IconButton>
 
-      {/* Search */}
-      <form className="flex items-center flex-1 max-w-md" onSubmit={handleSearch}>
-        <div className="relative w-full">
-          <svg className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-            <circle cx="11" cy="11" r="8" />
-            <path d="M21 21l-4.35-4.35" />
-          </svg>
+      <form role="search" className="flex-1 max-w-lg" onSubmit={handleSearch}>
+        <div className="relative">
+          <Icon name="search" size={15} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-500" />
           <input
-            type="text"
-            placeholder="Search components..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full py-2 pl-9 pr-3 bg-gray-100 rounded-lg text-sm text-gray-700 placeholder:text-gray-400 border-none transition-colors duration-150 focus:outline-none focus:ring-2 focus:ring-blue-600/20 focus:bg-white"
+            ref={search}
+            type="search"
+            aria-label="Search all repositories"
+            placeholder="Search all repositories  ( / )"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            className="w-full rounded-md border border-field bg-white py-1.5 pl-8 pr-2 text-sm text-gray-900"
           />
         </div>
       </form>
 
-      {/* Right side */}
-      <div className="flex items-center gap-3 sm:gap-5 ml-auto">
-        {/* Health status */}
-        <div className="hidden sm:flex items-center gap-1.5 text-xs text-gray-500">
-          <span className={`inline-block w-2 h-2 rounded-full ${healthDotClass}`} />
-          <span>{healthLabel}</span>
-        </div>
-
-        {/* Mobile: just the health dot */}
-        <div className="sm:hidden flex items-center">
-          <span className={`inline-block w-2 h-2 rounded-full ${healthDotClass}`} />
-        </div>
-
-        {/* User menu */}
-        <div className="relative" ref={dropdownRef}>
-          <button
-            className="flex items-center gap-2 px-2 py-1.5 rounded-md border-none bg-transparent text-sm text-gray-700 cursor-pointer transition-colors duration-150 hover:bg-gray-100"
-            onClick={() => setDropdownOpen(!dropdownOpen)}
+      <div className="flex items-center gap-2 sm:gap-4 ml-auto">
+        {health !== 'UNKNOWN' && (
+          <Link
+            to="/admin/status"
+            className="flex items-center gap-1.5 rounded px-1 text-xs text-gray-600 hover:text-gray-900 hover:underline"
           >
-            <span className="w-7 h-7 rounded-full bg-blue-600 text-white flex items-center justify-center text-xs font-bold shrink-0">
-              {user?.username?.[0]?.toUpperCase() ?? '?'}
+            <span className={`inline-block w-2 h-2 rounded-full ${HEALTH[health].dot}`} />
+            <span className={health === 'UP' ? 'sr-only sm:not-sr-only' : 'font-semibold text-red-700'}>
+              {HEALTH[health].label}
             </span>
-            <span className="font-medium hidden sm:inline">{user?.username ?? 'Unknown'}</span>
-            <svg className="hidden sm:block text-gray-400" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <path d="M6 9l6 6 6-6" />
-            </svg>
-          </button>
-
-          {dropdownOpen && (
-            <div className="absolute top-[calc(100%+4px)] right-0 bg-white border border-gray-200 rounded-lg shadow-md min-w-[170px] z-50 overflow-hidden">
-              <button
-                className="block w-full text-left px-4 py-2.5 text-sm text-gray-600 bg-transparent border-none cursor-pointer transition-colors duration-150 hover:bg-gray-50 hover:text-gray-800"
-                onClick={() => {
-                  setDropdownOpen(false);
-                  navigate('/account');
-                }}
-              >
-                Account Settings
-              </button>
-              <div className="border-t border-gray-100 my-0.5" />
-              <button
-                className="block w-full text-left px-4 py-2.5 text-sm text-gray-600 bg-transparent border-none cursor-pointer transition-colors duration-150 hover:bg-gray-50 hover:text-gray-800"
-                onClick={() => {
-                  setDropdownOpen(false);
-                  logout();
-                  navigate('/login');
-                }}
-              >
-                Sign Out
-              </button>
-            </div>
-          )}
-        </div>
+          </Link>
+        )}
+        <UserMenu />
       </div>
     </header>
+  );
+}
+
+function UserMenu() {
+  const { user, logout } = useAuth();
+  const navigate = useNavigate();
+  const [open, setOpen] = useState(false);
+  const container = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const id = useId();
+
+  useEffect(() => {
+    if (!open) return;
+    container.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+    function handleClickOutside(event: MouseEvent) {
+      if (!container.current?.contains(event.target as Node)) setOpen(false);
+    }
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, [open]);
+
+  function handleKeyDown(event: KeyboardEvent) {
+    if (!open) return;
+    if (event.key === 'Escape') {
+      setOpen(false);
+      button.current?.focus();
+    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      const items = [...(container.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])];
+      const step = event.key === 'ArrowDown' ? 1 : -1;
+      const next = items.indexOf(document.activeElement as HTMLElement) + step;
+      items[(next + items.length) % items.length]?.focus();
+    } else if (event.key === 'Tab') {
+      setOpen(false);
+    }
+  }
+
+  const itemClass = 'block w-full px-4 py-2 text-left text-sm text-gray-700 hover:bg-gray-50 focus:bg-gray-50';
+
+  return (
+    <div className="relative" ref={container} onKeyDown={handleKeyDown}>
+      <button
+        ref={button}
+        type="button"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls={id}
+        className="flex items-center gap-2 px-1.5 py-1 rounded-md text-sm text-gray-800 hover:bg-gray-100"
+        onClick={() => setOpen(!open)}
+      >
+        <span aria-hidden="true" className="w-7 h-7 rounded-full bg-blue-600 text-white flex items-center justify-center text-xs font-bold shrink-0">
+          {user?.username?.[0]?.toUpperCase() ?? '?'}
+        </span>
+        <span className="font-medium sr-only sm:not-sr-only">{user?.username || 'Unknown user'}</span>
+        <Icon name="chevronDown" size={12} className="hidden sm:block text-gray-500" />
+      </button>
+
+      {open && (
+        <div
+          id={id}
+          role="menu"
+          className="absolute top-[calc(100%+4px)] right-0 bg-white border border-gray-200 rounded-lg shadow-md min-w-44 py-1 z-50"
+        >
+          <button
+            type="button"
+            role="menuitem"
+            className={itemClass}
+            onClick={() => {
+              setOpen(false);
+              navigate('/account');
+            }}
+          >
+            Account settings
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className={itemClass}
+            onClick={() => {
+              setOpen(false);
+              logout();
+              navigate('/login');
+            }}
+          >
+            Sign out
+          </button>
+        </div>
+      )}
+    </div>
   );
 }
