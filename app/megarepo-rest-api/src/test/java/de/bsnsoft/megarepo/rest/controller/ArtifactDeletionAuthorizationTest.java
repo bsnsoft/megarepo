@@ -19,11 +19,13 @@ import de.bsnsoft.megarepo.repository.AssetService;
 import de.bsnsoft.megarepo.repository.AuditService;
 import de.bsnsoft.megarepo.repository.ComponentService;
 import de.bsnsoft.megarepo.repository.group.GroupMemberResolver;
+import de.bsnsoft.megarepo.repository.proxy.ProxySettingsValidator;
 import de.bsnsoft.megarepo.repository.proxy.UpstreamAvailability;
 import de.bsnsoft.megarepo.security.SecurityConfig;
 import de.bsnsoft.megarepo.security.auth.AnonymousAccessFilter;
 import de.bsnsoft.megarepo.security.auth.JwtAuthenticationFilter;
 import de.bsnsoft.megarepo.security.auth.ratelimit.LoginRateLimitFilter;
+import de.bsnsoft.megarepo.security.auth.ratelimit.LoginRateLimiter;
 import de.bsnsoft.megarepo.security.rbac.AccessData;
 import de.bsnsoft.megarepo.security.rbac.RepositoryAccess;
 import de.bsnsoft.megarepo.security.rbac.RepositoryAuthorization;
@@ -393,7 +395,7 @@ class ArtifactDeletionAuthorizationTest {
             return new RepositoryController(
                     repositoryRepo, blobStoreRepo, groupMemberRepo, componentRepo, assetRepo, formatRegistry,
                     new RepositoryAccess(mock(AccessData.class), null, null, null),
-                    mock(UpstreamAvailability.class));
+                    mock(UpstreamAvailability.class), mock(ProxySettingsValidator.class));
         }
 
         @Bean
@@ -509,7 +511,7 @@ class ArtifactDeletionAuthorizationTest {
 
         @Bean
         LoginRateLimitFilter loginRateLimitFilter() {
-            return new LoginRateLimitFilter(null);
+            return new LoginRateLimitFilter(mock(LoginRateLimiter.class));
         }
 
         /** See {@link OperationalAdminAuthorizationTest.TestConfig}. */

@@ -6,7 +6,6 @@ import de.bsnsoft.megarepo.rest.advice.GlobalExceptionHandler;
 import de.bsnsoft.megarepo.rest.dto.security.TokenResponse;
 import de.bsnsoft.megarepo.security.auth.AccessTokens;
 import de.bsnsoft.megarepo.security.auth.JwtTokenProvider;
-import de.bsnsoft.megarepo.security.auth.ratelimit.LoginRateLimiter;
 import de.bsnsoft.megarepo.security.rbac.AccessData;
 import de.bsnsoft.megarepo.security.rbac.Account;
 import org.junit.jupiter.api.AfterEach;
@@ -54,7 +53,7 @@ class AuthControllerRegenerateTokenTest {
                 accessData,
                 Duration.ofDays(30));
         var controller = new AuthController(
-                mock(AuthenticationProvider.class), accessTokens, mock(LoginRateLimiter.class));
+                mock(AuthenticationProvider.class), accessTokens);
         mockMvc = Jackson2MockMvc.standaloneSetup(controller)
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();

@@ -4,8 +4,6 @@ import de.bsnsoft.megarepo.rest.dto.security.LoginRequest;
 import de.bsnsoft.megarepo.rest.dto.security.TokenResponse;
 import de.bsnsoft.megarepo.security.auth.AccessTokens;
 import de.bsnsoft.megarepo.security.auth.GuestAuthenticationToken;
-import de.bsnsoft.megarepo.security.auth.ratelimit.LoginRateLimiter;
-import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.authentication.AuthenticationProvider;
@@ -19,54 +17,29 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-
 @RestController
 @RequestMapping("/api/v1/security/auth")
 public class AuthController {
 
     private final AuthenticationProvider authenticationProvider;
     private final AccessTokens accessTokens;
-    private final LoginRateLimiter rateLimiter;
 
-    public AuthController(
-            AuthenticationProvider authenticationProvider,
-            AccessTokens accessTokens,
-            LoginRateLimiter rateLimiter) {
+    public AuthController(AuthenticationProvider authenticationProvider, AccessTokens accessTokens) {
         this.authenticationProvider = authenticationProvider;
         this.accessTokens = accessTokens;
-        this.rateLimiter = rateLimiter;
     }
 
     @PostMapping("/login")
-    public ResponseEntity<TokenResponse> login(
-            @Valid @RequestBody LoginRequest request, HttpServletRequest httpRequest) {
-        String clientIp = resolveClientIp(httpRequest);
+    public ResponseEntity<TokenResponse> login(@Valid @RequestBody LoginRequest request) {
+        Authentication authentication = authenticationProvider.authenticate(
+                new UsernamePasswordAuthenticationToken(request.username(), request.password()));
 
-        try {
-            Authentication authentication = authenticationProvider.authenticate(
-                    new UsernamePasswordAuthenticationToken(request.username(), request.password()));
-
-            // The API knows no guest, so a session as "anonymous" would only collect 401s.
-            if (GuestAuthenticationToken.isGuestName(authentication.getName())) {
-                throw new BadCredentialsException("The account of anonymous access cannot log in");
-            }
-
-            // Successful login — clear any tracked failures for this IP
-            rateLimiter.clearFailures(clientIp);
-
-            return tokenFor(authentication);
-        } catch (BadCredentialsException e) {
-            rateLimiter.recordFailure(clientIp);
-            throw e;
+        // The API knows no guest, so a session as "anonymous" would only collect 401s.
+        if (GuestAuthenticationToken.isGuestName(authentication.getName())) {
+            throw new BadCredentialsException("The account of anonymous access cannot log in");
         }
-    }
 
-    private String resolveClientIp(HttpServletRequest request) {
-        String forwarded = request.getHeader("X-Forwarded-For");
-        if (forwarded != null && !forwarded.isBlank()) {
-            return forwarded.split(",")[0].trim();
-        }
-        return request.getRemoteAddr();
+        return tokenFor(authentication);
     }
 
     @PostMapping("/refresh")

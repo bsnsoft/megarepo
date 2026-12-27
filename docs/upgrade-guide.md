@@ -124,8 +124,9 @@ and work with tables whose rules they do not know. Stop them and restore the bac
 | V23 | npm dist-tags; write policy of existing hosted repositories set to what they do today | 0.11.0 |
 | V24 | Lock for background tasks; task that deletes old audit log entries; index on `assets.blob_ref`; repair of user accounts with a status the login does not understand | 0.11.0 |
 | V25 | Switch for repository permissions, off on existing installations; roles `nx-publisher` and `nx-repository-manager`; column `users.token_stamp` | 0.12.0 |
+| V26 | Company networks: allowed private networks and trusted reverse proxies, see [below](#connections-to-other-servers); roles from LDAP groups; addresses accounts have logged in from. **Changes data:** certificates added in the UI have to be confirmed, existing S3 blob stores keep connecting without the outbound proxy | 0.12.0 |
 
-Most migrations add tables, columns or default data. V3, V9, V18 and V21 change data that
+Most migrations add tables, columns or default data. V3, V9, V18, V21 and V26 change data that
 is already there. None of the above drops a table or a column. "Introduced" is the first
 release with the migration; if you ran `latest` in between, you may have it already.
 
@@ -675,6 +676,151 @@ sed -E 's#/repository/(npm-hosted|npm-proxy)/#/repository/npm-public/#' pnpm-loc
 
 or give the client credentials for all repositories in `.npmrc`:
 `//megarepo.example.com/repository/:_auth=…`
+
+### Connections to Other Servers
+
+*Since 0.12.0.* MegaRepo checks which address it connects to whenever it fetches something for a
+proxy repository, not only when the repository is saved. Until now a redirect or a changed DNS
+entry could lead it to a service on its own machine or to the metadata service of the cloud, and
+its answer to whoever asked.
+
+**Upstreams in private networks keep working.** For 14 days after the upgrade, the private
+network of every upstream that exists already is added to the allowed ones, for example
+`10.0.0.0/8`, and the log says so:
+
+```
+The upstream 'nexus.corp.example' is in a private network (10.1.2.3). 10.0.0.0/8 was added to the allowed private networks, ...
+```
+
+It is the whole range, because registries send their clients on to storage servers nearby. Please
+replace it under *System → HTTP → Networks* by the networks your upstreams are really in. Upstreams
+MegaRepo has not been able to look up within the 14 days have to be allowed by hand, and so have
+new ones. See [Which Addresses MegaRepo Connects To](admin-guide.md#which-addresses-megarepo-connects-to).
+
+**Upstreams on the same machine stop working.** If a remote URL leads to `localhost`, `127.0.0.1`
+or a link-local address, its proxy repository cannot fetch any more; what is cached is still
+served. The log names it at the first start:
+
+```
+The upstream 'localhost' is at 127.0.0.1. MegaRepo does not connect to this machine, ...
+```
+
+Everything on that machine takes MegaRepo for a local process, so there is no setting to allow
+this. Check before the upgrade whether you have one:
+
+```sql
+SELECT name, attributes->'proxy'->>'remoteUrl' FROM repositories
+WHERE attributes->'proxy'->>'remoteUrl' ~* '//([^/@]*@)?(localhost|127\.|0\.0\.0\.0|\[::1\]|169\.254\.)';
+```
+
+Use the address of the machine in the network instead, or put both into the same container
+network. An outbound HTTP proxy on the same machine, such as cntlm, is not affected.
+
+What else changes:
+
+- **Everything uses the outbound proxy** if one is set: also the NVD feed and the import from Nexus,
+  which used to connect directly. If your proxy does not let them pass, add the host to the
+  non-proxy hosts. S3 blob stores that exist keep connecting directly.
+- **The HTTP proxy of a single repository** has to be at an allowed address, too. The ones in use
+  are approved by the upgrade.
+- **The import from Nexus** is checked in the same way: allow the network of your Nexus first.
+- MegaRepo speaks HTTP/1.1 to upstreams, no longer HTTP/2.
+
+### Certificates Added in the UI Have to Be Confirmed
+
+*Since 0.12.0.* Certificates under *Security → SSL Certificates* were stored but never used. From now
+on they count for all outgoing connections. **The ones you have already are not trusted until you
+say so.** Nothing depends on them, since they never had an effect, and whoever has the key to one of
+them could read the passwords MegaRepo sends to its upstreams. That should not start with an
+update that nobody has looked at. Every start logs a warning while there are any.
+
+Open the page, compare the fingerprints, click *Trust* for the certificates you need, and delete the
+others. If you have worked around this with a trust store of your own
+(`-Djavax.net.ssl.trustStore`), it keeps working; you can add your authority in the UI and remove it.
+
+### Reverse Proxies Have to Be Trusted
+
+*Since 0.12.0.* `X-Forwarded-*` headers count only from reverse proxies MegaRepo trusts. Before,
+anybody could write another address into the audit log, or have links in npm and NuGet documents lead
+somewhere else.
+
+**Installations that follow our [nginx guide](nginx-docker-proxy.md) or use an ingress need no
+change:** a proxy on the same machine, in the network of the container, or in the cluster is
+trusted without a setting. For 14 days after the upgrade, a reverse proxy at any other private
+address is added when it is seen for the first time, and the log says so. Look at
+*System → HTTP → Networks* afterwards and remove what is not yours; once you save the list,
+nothing is added any more. Only a proxy with a public address has to be entered by hand.
+
+If your proxy is not trusted, you notice it like this: the audit log shows the address of the proxy
+for everybody, `docker login` is sent to an `http://` address, and the log warns once per address:
+`... sends X-Forwarded-* headers and is not a trusted reverse proxy`. See
+[Behind a Reverse Proxy](admin-guide.md#behind-a-reverse-proxy).
+
+`SERVER_FORWARD_HEADERS_STRATEGY` has no effect any more and can be removed. If you have set
+`server.tomcat.remoteip.internal-proxies`, move the addresses to `megarepo.network.trusted-proxies`.
+
+### Too Many Wrong Passwords Are Refused Everywhere
+
+*Since 0.12.0.* The limit for wrong passwords used to apply to the login page only. It now covers
+Basic authentication and `docker login` as well, with status 429. Right logins are not limited, and
+an address an account has logged in from before is not either. After the upgrade no address is known
+yet, so one successful login from each build server is what it takes. See
+[Wrong Passwords](admin-guide.md#wrong-passwords).
+
+### NVD API Key and Uploads in the API
+
+*Since 0.12.0.* For scripts:
+
+- `GET /api/v1/security/nvd-firewall` returns `apiKeySet` and no longer the key. In a `PUT`, a missing
+  or empty `apiKey` keeps the stored one, `"removeApiKey": true` deletes it.
+- An upload beyond the size limit is answered with 413, no longer with 500.
+- Requests for an image that no member of a Docker group has are answered in the format of the
+  Docker protocol.
+
+### Routing Rules Take Effect Where They Are Assigned
+
+*Since 0.12.0.* Until now, routing rules could be stored but were never applied. **The upgrade
+does not change what your repositories deliver:** a rule applies only to the proxy repositories
+it is assigned to, and no existing rule is. A rule that was written long ago and never tested
+would otherwise start to block builds.
+
+If you have routing rules, the log lists them at every start until they are used:
+
+```
+No repository uses these routing rules, so they have no effect: no-internal-names. ...
+```
+
+For each of them: check the patterns under *Repository → Routing Rules*, then assign the rule in
+the settings of the proxy repositories. The patterns are compared with the whole path, starting
+with a slash; a rule with a pattern that cannot match, such as `com/example/.*`, is refused with
+an explanation until you correct it. Start with one repository, and look at the 403 and 404
+answers of the next builds. Take the rule out again to undo it; that works at once. Delete the
+rules you do not need.
+
+For scripts: `POST` and `PUT /api/v1/routing-rules` now refuse such patterns with 400, and
+`DELETE` answers 409 while a repository uses the rule. See
+[Routing rules](admin-guide.md#routing-rules) in the admin guide.
+
+### LDAP Groups Also Take Roles Away
+
+*Since 0.12.0*, and only if LDAP groups are mapped to roles. A login used to replace all roles of an
+account by those of its groups, including the ones assigned by hand, unless it had left all
+groups: then it kept everything. If one of its groups had no role of that name, the login failed.
+Now a role goes with the group it came from, roles assigned by hand stay, and other groups are
+ignored. See [Roles From LDAP Groups](admin-guide.md#roles-from-ldap-groups).
+
+Nobody has recorded where the roles of your existing LDAP accounts came from. So the first login
+of each account after the upgrade sorts them: a role that one of its groups gives comes from the
+group from now on. **All others are kept as if assigned by hand, so nobody loses a right by the
+upgrade.** That includes roles left over from a group the account has left long ago. The log names
+them, once per account:
+
+```
+'jdoe' has the roles [nx-admin], which its groups in the directory do not give. They are kept, ...
+```
+
+Look for these lines during the first days, or go through the LDAP accounts under *Security →
+Users* and take away what is not marked with *(LDAP)* and not wanted. Start with `nx-admin`.
 
 ## Tips
 

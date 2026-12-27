@@ -2,6 +2,8 @@ package de.bsnsoft.megarepo.repository.firewall.facts;
 
 import de.bsnsoft.megarepo.repository.firewall.facts.ComponentFactsSource.ComponentFactsException;
 import de.bsnsoft.megarepo.repository.proxy.RemoteHttpClient;
+import de.bsnsoft.megarepo.repository.proxy.UpstreamRequest;
+import de.bsnsoft.megarepo.repository.proxy.UpstreamResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Lazy;
@@ -11,14 +13,12 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
 import java.net.URISyntaxException;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
 
@@ -30,9 +30,7 @@ import java.util.Optional;
  * <p>{@link RemoteHttpClient#upstreamHttpClient()} rather than
  * {@link RemoteHttpClient#fetch} because this caller needs the
  * {@code Last-Modified} header, which {@code RemoteResponse} does not carry —
- * the same reason the GHSA advisory source reaches for it. The client is asked
- * for per request, never cached in a field, so a proxy change made in the UI
- * after startup reaches the resolver.
+ * the same reason the GHSA advisory source reaches for it.
  *
  * <p>Bodies are read into memory with a hard cap. These are metadata documents,
  * but an npm packument for a popular package is measured in megabytes and an
@@ -77,37 +75,26 @@ public class ProxiedComponentFactsHttpClient implements ComponentFactsHttpClient
             throw new ComponentFactsException("Not a usable metadata URL: " + url, e);
         }
 
-        HttpRequest.Builder request = HttpRequest.newBuilder()
-                .uri(uri)
-                .GET()
-                .timeout(requestTimeout)
-                .header("Accept-Encoding", "gzip");
+        var requestHeaders = new HashMap<String, String>();
+        requestHeaders.put("Accept-Encoding", "gzip");
         if (headers != null) {
-            headers.forEach(request::header);
+            requestHeaders.putAll(headers);
         }
 
-        HttpClient client = remoteHttpClient.upstreamHttpClient();
-        try {
-            HttpResponse<InputStream> response =
-                    client.send(request.build(), HttpResponse.BodyHandlers.ofInputStream());
+        try (UpstreamResponse response = remoteHttpClient
+                .upstreamHttpClient()
+                .send(UpstreamRequest.get(uri, requestHeaders, requestTimeout))) {
             String body = readBody(response, url);
-            return new Response(response.statusCode(), body, lastModified(response));
+            return new Response(response.status(), body, lastModified(response));
         } catch (IOException e) {
             throw new ComponentFactsException("Could not read component metadata from " + url, e);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new ComponentFactsException("Interrupted while reading component metadata from " + url, e);
         }
     }
 
-    private static String readBody(HttpResponse<InputStream> response, String url)
+    private static String readBody(UpstreamResponse response, String url)
             throws IOException, ComponentFactsException {
         InputStream body = response.body();
-        if (body == null) {
-            return "";
-        }
-        boolean gzip = response.headers()
-                .firstValue("Content-Encoding")
+        boolean gzip = response.header("Content-Encoding")
                 .map(value -> value.trim().equalsIgnoreCase("gzip"))
                 .orElse(false);
         try (InputStream stream = gzip ? new java.util.zip.GZIPInputStream(body) : body) {
@@ -127,9 +114,8 @@ public class ProxiedComponentFactsHttpClient implements ComponentFactsHttpClient
      * uses it treats a missing publication date as a settled "cannot know", which
      * is a better answer than failing the whole resolution over a header.
      */
-    private static Optional<Instant> lastModified(HttpResponse<?> response) {
-        return response.headers()
-                .firstValue("Last-Modified")
+    private static Optional<Instant> lastModified(UpstreamResponse response) {
+        return response.header("Last-Modified")
                 .flatMap(ProxiedComponentFactsHttpClient::parseHttpDate);
     }
 

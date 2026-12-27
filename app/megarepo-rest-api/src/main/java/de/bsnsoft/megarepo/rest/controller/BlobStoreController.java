@@ -102,6 +102,9 @@ public class BlobStoreController {
         if (request.endpoint() != null && !request.endpoint().isBlank()) {
             config.put("endpoint", request.endpoint());
         }
+        if (Boolean.FALSE.equals(request.useOutboundProxy())) {
+            config.put("useOutboundProxy", false);
+        }
         if (request.prefix() != null && !request.prefix().isBlank()) {
             config.put("prefix", request.prefix());
         }

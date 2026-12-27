@@ -19,11 +19,13 @@ import de.bsnsoft.megarepo.security.SecurityConfig;
 import de.bsnsoft.megarepo.security.auth.AnonymousAccessFilter;
 import de.bsnsoft.megarepo.security.auth.JwtAuthenticationFilter;
 import de.bsnsoft.megarepo.security.auth.ratelimit.LoginRateLimitFilter;
+import de.bsnsoft.megarepo.security.auth.ratelimit.LoginRateLimiter;
 import de.bsnsoft.megarepo.security.rbac.AccessData;
 import de.bsnsoft.megarepo.security.rbac.RepositoryAuthorization;
 import de.bsnsoft.megarepo.storage.BlobStoreManager;
 import de.bsnsoft.megarepo.tasks.TaskService;
 import de.bsnsoft.megarepo.tasks.cleanup.CleanupPolicyEvaluator;
+import de.bsnsoft.megarepo.repository.routing.RoutingRules;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -465,7 +467,7 @@ class OperationalAdminAuthorizationTest {
 
         @Bean
         RoutingRuleController routingRuleController(RoutingRuleJpaRepository repo) {
-            return new RoutingRuleController(repo);
+            return new RoutingRuleController(repo, mock(RoutingRules.class));
         }
 
         @Bean
@@ -584,7 +586,7 @@ class OperationalAdminAuthorizationTest {
 
         @Bean
         LoginRateLimitFilter loginRateLimitFilter() {
-            return new LoginRateLimitFilter(null);
+            return new LoginRateLimitFilter(mock(LoginRateLimiter.class));
         }
 
         /**

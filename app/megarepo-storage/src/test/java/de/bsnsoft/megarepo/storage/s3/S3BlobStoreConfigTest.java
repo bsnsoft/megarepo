@@ -113,14 +113,14 @@ class S3BlobStoreConfigTest {
 
     @Test
     void resolveKeyWithPrefix() {
-        S3BlobStoreConfig config = new S3BlobStoreConfig("b", "r", "k", "s", null, "megarepo/");
+        S3BlobStoreConfig config = new S3BlobStoreConfig("b", "r", "k", "s", null, "megarepo/", true);
         assertEquals("megarepo/abc-123.bytes", config.resolveKey("abc-123", ".bytes"));
         assertEquals("megarepo/abc-123.properties", config.resolveKey("abc-123", ".properties"));
     }
 
     @Test
     void resolveKeyWithoutPrefix() {
-        S3BlobStoreConfig config = new S3BlobStoreConfig("b", "r", "k", "s", null, "");
+        S3BlobStoreConfig config = new S3BlobStoreConfig("b", "r", "k", "s", null, "", true);
         assertEquals("abc-123.bytes", config.resolveKey("abc-123", ".bytes"));
     }
 }

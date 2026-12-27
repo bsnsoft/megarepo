@@ -69,7 +69,9 @@ server:
     enabled: true
     # The defaults of Spring Boot plus the abbreviated npm package document.
     mime-types: text/html,text/xml,text/plain,text/css,text/javascript,application/javascript,application/json,application/xml,application/vnd.npm.install-v1+json
-  forward-headers-strategy: native
+  # X-Forwarded-* headers are read by ForwardedHeadersValve, from the reverse proxies in
+  # megarepo.network.trusted-proxies only. This setting has no effect.
+  forward-headers-strategy: none
   ssl:
     enabled: false
     # To enable TLS, set enabled: true and provide a PKCS12 keystore:
@@ -168,6 +170,16 @@ megarepo:
     password: ""
     # Hosts/patterns that bypass the proxy, e.g. ["localhost", "*.internal.example.com"]
     non-proxy-hosts: []
+  network:
+    # Private networks proxy repositories may fetch from, e.g. ["10.1.0.0/16", "192.168.1.5"].
+    # Adds to the list in the UI (System → HTTP). This machine, its local link and the
+    # metadata services of cloud providers are never contacted, whatever is listed.
+    allowed-private-networks: []
+    # Reverse proxies whose X-Forwarded-* headers count, as addresses or networks. They tell
+    # the address of the client (audit log, login brake) and the one MegaRepo is reached at
+    # (links in npm and NuGet documents, Docker login). Adds to the list in the UI.
+    # Empty: this machine; in a container also its own network; in Kubernetes private networks.
+    trusted-proxies: []
   firewall:
     # GitHub Advisory (GHSA) source of the repository firewall.
     #

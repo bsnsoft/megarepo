@@ -25,6 +25,7 @@ import jakarta.servlet.ServletOutputStream;
 import jakarta.servlet.WriteListener;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import de.bsnsoft.megarepo.repository.routing.RoutingRules;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -80,6 +81,9 @@ class RepositoryRouterTest {
     private AuditService auditService;
 
     @Mock
+    private RoutingRules routingRules;
+
+    @Mock
     private ActivityBroadcaster activityBroadcaster;
 
     @Mock
@@ -112,7 +116,7 @@ class RepositoryRouterTest {
                         Mockito.any(), Mockito.anyString(), Mockito.any(), Mockito.anyString(),
                         Mockito.any()))
                 .thenAnswer(invocation -> notEnforcing(invocation.getArgument(3)));
-        router = new RepositoryRouter(repositoryConfigService, formatRegistry, groupHandler, auditService, activityBroadcaster, nvdFirewallService, firewallDownloadObserver, firewallEnforcementService, FirewallBlockProperties.defaults());
+        router = new RepositoryRouter(repositoryConfigService, formatRegistry, groupHandler, auditService, activityBroadcaster, nvdFirewallService, firewallDownloadObserver, firewallEnforcementService, FirewallBlockProperties.defaults(), routingRules);
     }
 
     @AfterEach

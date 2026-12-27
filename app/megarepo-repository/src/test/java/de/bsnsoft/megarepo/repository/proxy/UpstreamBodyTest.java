@@ -36,13 +36,14 @@ class UpstreamBodyTest {
     private static final Duration READ_TIMEOUT = Duration.ofMillis(300);
 
     private final RemoteHttpClient client = new RemoteHttpClient(
-            Duration.ofSeconds(5), READ_TIMEOUT, "MegaRepo/test", 0, OutboundProxyProperties.disabled());
+            Duration.ofSeconds(5), READ_TIMEOUT, "MegaRepo/test", 0, OutboundProxyProperties.disabled(), LocalUpstreams.allowed());
 
     /** Waits for the answer to start, once, for as long as the group has patience. */
     @Test
     void silentUpstream_requestInAHurry_givesUpAfterItsPatience() throws Exception {
         var patientClient = new RemoteHttpClient(
-                Duration.ofSeconds(5), Duration.ofSeconds(20), "MegaRepo/test", 1, OutboundProxyProperties.disabled());
+                Duration.ofSeconds(5), Duration.ofSeconds(20), "MegaRepo/test", 1, OutboundProxyProperties.disabled(),
+                LocalUpstreams.allowed());
         var testOver = new CountDownLatch(1);
         try (var upstream = new Upstream(out -> testOver.await(20, TimeUnit.SECONDS))) {
             long start = System.nanoTime();

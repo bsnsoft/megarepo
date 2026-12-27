@@ -2,6 +2,7 @@ package de.bsnsoft.megarepo.security.service;
 
 import de.bsnsoft.megarepo.database.entity.UserEntity;
 import de.bsnsoft.megarepo.database.repository.UserJpaRepository;
+import de.bsnsoft.megarepo.security.auth.ratelimit.LoginRateLimiter;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -23,6 +24,7 @@ import java.util.Set;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -53,7 +55,8 @@ class UserServiceRoleAssignmentTest {
 
     @BeforeEach
     void setUp() {
-        userService = new UserService(userJpaRepository, new BCryptPasswordEncoder(4), event -> {});
+        userService = new UserService(userJpaRepository, new BCryptPasswordEncoder(4), event -> {},
+                mock(LoginRateLimiter.class));
     }
 
     @AfterEach

@@ -70,14 +70,15 @@ class DownloadEndToEndTest {
     static void start() throws Exception {
         POSTGRES.start();
         awaitJdbcReady();
-        app = SpringApplication.run(MegaRepoApplication.class,
+        app = SpringApplication.run(new Class<?>[] {MegaRepoApplication.class, LocalUpstreams.class}, new String[] {
                 "--server.address=127.0.0.1",
                 "--server.port=0",
                 "--spring.datasource.url=" + POSTGRES.getJdbcUrl(),
                 "--spring.datasource.username=" + DB_USER,
                 "--spring.datasource.password=" + DB_PASSWORD,
                 "--megarepo.security.default-admin-password=" + ADMIN_PASSWORD,
-                "--megarepo.data-directory=" + dataDirectory);
+                "--megarepo.data-directory=" + dataDirectory
+        });
 
         upstream = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
         upstream.createContext("/", exchange -> {

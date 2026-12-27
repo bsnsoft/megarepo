@@ -15,6 +15,7 @@ import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.database.repository.UserJpaRepository;
 import de.bsnsoft.megarepo.format.docker.DockerAssets;
 import de.bsnsoft.megarepo.format.docker.DockerComponents;
+import de.bsnsoft.megarepo.format.docker.DockerGroup;
 import de.bsnsoft.megarepo.format.docker.DockerProperties;
 import de.bsnsoft.megarepo.format.docker.DockerProxy;
 import de.bsnsoft.megarepo.format.docker.DockerRequestHandler;
@@ -29,6 +30,7 @@ import de.bsnsoft.megarepo.repository.firewall.FirewallDownloadObserver;
 import de.bsnsoft.megarepo.repository.firewall.FirewallEnforcementService;
 import de.bsnsoft.megarepo.repository.group.GroupHandler;
 import de.bsnsoft.megarepo.repository.nvd.NvdFirewallService;
+import de.bsnsoft.megarepo.repository.routing.RoutingRules;
 import de.bsnsoft.megarepo.rest.advice.GlobalExceptionHandler;
 import de.bsnsoft.megarepo.rest.controller.AuthController;
 import de.bsnsoft.megarepo.rest.controller.DockerV2Controller;
@@ -588,8 +590,8 @@ class AnonymousAccessAuthorizationTest {
 
         @Bean
         AuthController authController(
-                AuthenticationProvider provider, AccessTokens accessTokens, LoginRateLimiter rateLimiter) {
-            return new AuthController(provider, accessTokens, rateLimiter);
+                AuthenticationProvider provider, AccessTokens accessTokens) {
+            return new AuthController(provider, accessTokens);
         }
 
         @Bean
@@ -623,7 +625,8 @@ class AnonymousAccessAuthorizationTest {
                     tokenProvider,
                     accessTokens,
                     provider,
-                    mock(DownloadTracker.class));
+                    mock(DownloadTracker.class),
+                    mock(DockerGroup.class));
             var formats = new FormatRegistry();
             formats.register(plugin("raw", rawHandler));
             formats.register(plugin("docker", dockerHandler));
@@ -646,7 +649,8 @@ class AnonymousAccessAuthorizationTest {
                     nvdFirewall,
                     mock(FirewallDownloadObserver.class),
                     mock(FirewallEnforcementService.class),
-                    mock(FirewallBlockProperties.class));
+                    mock(FirewallBlockProperties.class),
+                    mock(RoutingRules.class));
         }
 
         @Bean

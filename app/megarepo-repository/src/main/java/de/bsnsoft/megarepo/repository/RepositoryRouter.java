@@ -25,6 +25,7 @@ import de.bsnsoft.megarepo.repository.firewall.UploadBlockedException;
 import de.bsnsoft.megarepo.repository.group.GroupHandler;
 import de.bsnsoft.megarepo.repository.hosted.WritePolicyGuard;
 import de.bsnsoft.megarepo.repository.nvd.NvdFirewallService;
+import de.bsnsoft.megarepo.repository.routing.RoutingRules;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.Logger;
@@ -63,6 +64,7 @@ public class RepositoryRouter {
     private final FirewallDownloadObserver firewallDownloadObserver;
     private final FirewallEnforcementService firewallEnforcementService;
     private final FirewallBlockProperties firewallBlockProperties;
+    private final RoutingRules routingRules;
 
     public RepositoryRouter(
             RepositoryConfigService repositoryConfigService,
@@ -73,7 +75,8 @@ public class RepositoryRouter {
             NvdFirewallService nvdFirewallService,
             FirewallDownloadObserver firewallDownloadObserver,
             FirewallEnforcementService firewallEnforcementService,
-            FirewallBlockProperties firewallBlockProperties) {
+            FirewallBlockProperties firewallBlockProperties,
+            RoutingRules routingRules) {
         this.repositoryConfigService = repositoryConfigService;
         this.formatRegistry = formatRegistry;
         this.groupHandler = groupHandler;
@@ -83,6 +86,7 @@ public class RepositoryRouter {
         this.firewallDownloadObserver = firewallDownloadObserver;
         this.firewallEnforcementService = firewallEnforcementService;
         this.firewallBlockProperties = firewallBlockProperties;
+        this.routingRules = routingRules;
     }
 
     @RequestMapping(
@@ -137,7 +141,9 @@ public class RepositoryRouter {
             formatResponse =
                     switch (repo.type()) {
                         case HOSTED -> handler.handleHostedGet(repo, path, request);
-                        case PROXY -> handler.handleProxyGet(repo, path, request);
+                        case PROXY -> routingRules.refusedBy(repo, handler, path)
+                                .map(rule -> keptBack(handler, repo, path, rule))
+                                .orElseGet(() -> handler.handleProxyGet(repo, path, request));
                         case GROUP -> throw new IllegalStateException("Unreachable");
                     };
         }
@@ -149,6 +155,12 @@ public class RepositoryRouter {
         } finally {
             closeContent(formatResponse);
         }
+    }
+
+    private static FormatResponse keptBack(
+            FormatRequestHandler handler, RepositoryConfig repo, String path, String rule) {
+        return handler.refusal(path, ErrorResponseWithHeaders.readable(403,
+                "The routing rule '%s' of repository '%s' does not allow this path".formatted(rule, repo.name())));
     }
 
     /**
@@ -831,12 +843,11 @@ public class RepositoryRouter {
         return "anonymous";
     }
 
+    /**
+     * The address of the client. Behind a trusted reverse proxy that is already taken from
+     * {@code X-Forwarded-For}; never read that header here, anybody can send it.
+     */
     public static String clientIp(HttpServletRequest request) {
-        String forwarded = request.getHeader("X-Forwarded-For");
-        if (forwarded != null && !forwarded.isBlank()) {
-            // Take the first IP in the chain (original client)
-            return forwarded.split(",")[0].trim();
-        }
         return request.getRemoteAddr();
     }
 }

@@ -12,6 +12,7 @@ import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.core.repository.RepositoryType;
 import de.bsnsoft.megarepo.repository.proxy.UpstreamPatience;
 import jakarta.servlet.http.HttpServletRequest;
+import de.bsnsoft.megarepo.repository.routing.RoutingRules;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -39,6 +40,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -49,6 +51,9 @@ class GroupHandlerTest {
 
     @Mock
     private GroupMemberResolver groupMemberResolver;
+
+    @Mock
+    private RoutingRules routingRules;
 
     @Mock
     private FormatRegistry formatRegistry;
@@ -71,7 +76,10 @@ class GroupHandlerTest {
 
     @BeforeEach
     void setUp() {
-        groupHandler = new GroupHandler(groupMemberResolver, formatRegistry, Duration.ofSeconds(10));
+        lenient().when(formatRegistry.getPlugin("maven2")).thenReturn(formatPlugin);
+        lenient().when(formatPlugin.getRequestHandler()).thenReturn(formatRequestHandler);
+        lenient().when(formatRequestHandler.refusal(any(), any())).thenAnswer(call -> call.getArgument(1));
+        groupHandler = new GroupHandler(groupMemberResolver, formatRegistry, routingRules, Duration.ofSeconds(10));
         groupRepo = new RepositoryConfig(
                 UUID.randomUUID(), "my-group", "maven2", RepositoryType.GROUP, true, "default", Map.of());
         hostedMember1 = new RepositoryConfig(
@@ -510,6 +518,33 @@ class GroupHandlerTest {
         GroupHandler.GroupResponse result = groupHandler.handleGet(groupRepo, "com/example/lib.jar", request);
 
         assertInstanceOf(NotFoundResponse.class, result.response());
+    }
+
+    @Test
+    void handleGet_artifact_passesOverAProxyWhoseRoutingRuleKeepsThePathBack() {
+        String path = "com/example/lib.jar";
+        when(groupMemberResolver.resolveMembers(groupRepo)).thenReturn(List.of(proxyMember, hostedMember1));
+        when(routingRules.refusedBy(proxyMember, formatRequestHandler, path)).thenReturn(Optional.of("rule"));
+        when(formatRequestHandler.handleHostedGet(hostedMember1, path, request)).thenReturn(new NotFoundResponse("no"));
+
+        GroupHandler.GroupResponse result = groupHandler.handleGet(groupRepo, path, request);
+
+        // Not 502: that the proxy was not asked is no failure.
+        assertInstanceOf(NotFoundResponse.class, result.response());
+        verify(formatRequestHandler, never()).handleProxyGet(any(), any(), any());
+    }
+
+    @Test
+    void handleGet_metadataChecksum_asksTheRuleAboutTheMetadata() {
+        String metadata = "com/example/maven-metadata.xml";
+        when(formatRequestHandler.isMetadataPath(metadata)).thenReturn(true);
+        when(groupMemberResolver.resolveMembers(groupRepo)).thenReturn(List.of(proxyMember));
+        when(routingRules.refusedBy(proxyMember, formatRequestHandler, metadata)).thenReturn(Optional.of("rule"));
+
+        GroupHandler.GroupResponse result = groupHandler.handleGet(groupRepo, metadata + ".sha1", request);
+
+        assertInstanceOf(NotFoundResponse.class, result.response());
+        verify(formatRequestHandler, never()).handleProxyGet(any(), any(), any());
     }
 
     @Test

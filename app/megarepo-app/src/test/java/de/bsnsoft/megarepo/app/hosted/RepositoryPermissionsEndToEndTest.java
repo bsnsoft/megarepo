@@ -16,8 +16,11 @@ import java.net.http.HttpRequest.BodyPublishers;
 import java.net.http.HttpResponse;
 import java.net.http.HttpResponse.BodyHandlers;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -273,6 +276,80 @@ class RepositoryPermissionsEndToEndTest extends HostedRepositoryTestBase {
     }
 
     @Test
+    @DisplayName("a group of Docker repositories: the permission on the group counts, for pull, push and moving a tag")
+    void dockerGroup() {
+        createHosted("dg-team", "docker", Map.of("writePolicy", "ALLOW"));
+        createHosted("dg-base", "docker", Map.of("writePolicy", "ALLOW"));
+        createRepository("dg-all", "docker", "GROUP", Map.of("group", Map.of(
+                "memberNames", List.of("dg-team", "dg-base"), "writableMember", "dg-team")));
+        String layer = "a layer only dg-base has";
+        String digest = sha256(layer);
+        assertThat(put("/repository/dg-base/v2/base/manifests/1", manifest("base"),
+                "Content-Type", "application/vnd.oci.image.index.v1+json").status()).isEqualTo(201);
+        assertThat(post("/repository/dg-base/v2/base/blobs/uploads/?digest=" + digest, layer).status()).isEqualTo(201);
+
+        createRole("dg-reader", "nx-repository-view-docker-dg-all-read");
+        createRole("dg-adder", "nx-repository-view-docker-dg-all-add", "nx-repository-view-docker-dg-all-read");
+        createRole("dg-push-only", "nx-repository-view-docker-dg-all-add", "nx-repository-view-docker-dg-team-read");
+        createRole("dg-member", "nx-repository-view-docker-dg-base-read");
+        createUser("rita", "dg-reader");
+        createUser("andy", "dg-adder");
+        createUser("paul", "dg-push-only");
+        createUser("mona", "dg-member");
+
+        String all = "/repository/dg-all/v2/";
+        for (String path : List.of("base/manifests/1", "base/blobs/" + digest, "base/tags/list", "_catalog")) {
+            assertThat(as("rita", "GET", all + path, null).status()).as(path).isEqualTo(200);
+            assertThat(as("paul", "GET", all + path, null).status()).as(path).isEqualTo(403);
+            assertThat(as("mona", "GET", all + path, null).status()).as(path).isEqualTo(403);
+        }
+        assertThat(as("rita", "GET", "/repository/dg-base/v2/base/manifests/1", null).status()).isEqualTo(403);
+
+        assertThat(as("rita", "PUT", all + "app/manifests/1", manifest("one")).status()).isEqualTo(403);
+        assertThat(as("rita", "POST", all + "app/blobs/uploads/", "").status()).isEqualTo(403);
+        assertThat(as("andy", "PUT", all + "app/manifests/1", manifest("one")).status()).isEqualTo(201);
+        Response moved = as("andy", "PUT", all + "app/manifests/1", manifest("two"));
+        assertThat(moved.status()).isEqualTo(403);
+        assertThat(moved.json().path("errors").path(0).path("code").asText()).isEqualTo("DENIED");
+        assertThat(as("andy", "PUT", "/repository/dg-team/v2/app/manifests/2", manifest("one")).status()).isEqualTo(403);
+
+        // Copying the layer of another member is reading from the group.
+        String image = "{\"schemaVersion\":2,\"mediaType\":\"application/vnd.oci.image.manifest.v1+json\","
+                + "\"config\":{\"mediaType\":\"application/vnd.oci.image.config.v1+json\",\"digest\":\"" + digest
+                + "\",\"size\":" + layer.length() + "},\"layers\":[]}";
+        Response refused = as("paul", "PUT", all + "loot/manifests/1", image);
+        assertThat(refused.status()).as(refused.body()).isEqualTo(400);
+        assertThat(as("paul", "GET", "/repository/dg-team/v2/loot/blobs/" + digest, null).status()).isEqualTo(404);
+        assertThat(as("andy", "PUT", all + "onbase/manifests/1", image).status()).isEqualTo(201);
+        assertThat(get("/repository/dg-team/v2/onbase/blobs/" + digest).body()).isEqualTo(layer);
+    }
+
+    @Test
+    @DisplayName("a routing rule is assigned with the permission for the settings of the repository, and with no other")
+    void routingRule() {
+        assertThat(postJson("/api/v1/routing-rules", Map.of(
+                "name", "rp-rule", "mode", "BLOCK", "matchers", List.of("/com/acme/.*"))).status()).isEqualTo(201);
+        Map<String, Object> remote = Map.of("remoteUrl", "http://127.0.0.1:1/");
+        for (String name : List.of("rp-hers", "rp-other")) {
+            Response created = createRepository(name, "raw", "PROXY", Map.of("proxy", remote));
+            assertThat(created.status()).as(created.body()).isEqualTo(201);
+        }
+        createRole("rp-manager", "nx-repository-admin-raw-rp-hers-edit", "nx-repository-view-raw-*-*");
+        createUser("rosa", "rp-manager");
+        String assignment = JSON.valueToTree(Map.of("online", true, "attributes", Map.of("proxy", Map.of(
+                "remoteUrl", "http://127.0.0.1:1/", "routingRule", "rp-rule")))).toString();
+
+        assertThat(as("rosa", "PUT", "/api/v1/repositories/rp-other", assignment).status())
+                .as("all rights to the content are none to the settings").isEqualTo(403);
+        assertThat(as("rosa", "PUT", "/api/v1/repositories/rp-hers", assignment).status()).isEqualTo(200);
+        assertThat(as("rosa", "GET", "/repository/rp-hers/com/acme/a", null).status()).isEqualTo(403);
+
+        assertThat(as("rosa", "GET", "/api/v1/routing-rules", null).status()).isEqualTo(403);
+        assertThat(as("rosa", "PUT", "/api/v1/routing-rules/rp-rule",
+                "{\"name\":\"rp-rule\",\"mode\":\"ALLOW\",\"matchers\":[\".*\"]}").status()).isEqualTo(403);
+    }
+
+    @Test
     @DisplayName("repository settings: format and name count, and a group is no way around a role")
     void repositorySettings() {
         createHosted("not-for-martha", "raw", Map.of());
@@ -404,7 +481,7 @@ class RepositoryPermissionsEndToEndTest extends HostedRepositoryTestBase {
         put("/repository/closed-files/a", "a");
         createRole("open-only", "nx-repository-view-raw-open-files-*");
         var anonymous = users.findById("anonymous").orElseThrow();
-        var before = anonymous.getRoles();
+        var before = Set.copyOf(anonymous.getRoles());
         anonymous.setRoles(Set.of("open-only"));
         users.save(anonymous);
         try {
@@ -562,6 +639,15 @@ class RepositoryPermissionsEndToEndTest extends HostedRepositoryTestBase {
     private static String manifest(String marker) {
         return "{\"schemaVersion\":2,\"mediaType\":\"application/vnd.oci.image.index.v1+json\",\"manifests\":[],"
                 + "\"annotations\":{\"marker\":\"" + marker + "\"}}";
+    }
+
+    private static String sha256(String content) {
+        try {
+            return "sha256:" + HexFormat.of().formatHex(
+                    MessageDigest.getInstance("SHA-256").digest(content.getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     private static String npmDocument(String version) {

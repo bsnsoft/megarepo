@@ -18,8 +18,8 @@ import de.bsnsoft.megarepo.repository.ActivityBroadcaster;
 import de.bsnsoft.megarepo.repository.ActivityEvent;
 import de.bsnsoft.megarepo.repository.AuditService;
 import de.bsnsoft.megarepo.repository.RepositoryMetrics;
+import de.bsnsoft.megarepo.repository.RepositoryRouter;
 import de.bsnsoft.megarepo.security.rbac.RepositoryAccessDeniedException;
-import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -164,7 +164,7 @@ public class UploadController {
             throw new ValidationException("No file uploaded");
         }
 
-        return new ComponentUpload(fields, files, currentUser(), clientIp(request));
+        return new ComponentUpload(fields, files, currentUser(), RepositoryRouter.clientIp(request));
     }
 
     /** Strips any client-supplied directory part and rejects traversal tricks. */
@@ -201,13 +201,5 @@ public class UploadController {
     private static String currentUser() {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
         return auth != null ? auth.getName() : "anonymous";
-    }
-
-    private static String clientIp(HttpServletRequest request) {
-        String forwarded = request.getHeader("X-Forwarded-For");
-        if (forwarded != null && !forwarded.isBlank()) {
-            return forwarded.split(",")[0].trim();
-        }
-        return request.getRemoteAddr();
     }
 }

@@ -6,7 +6,6 @@ import de.bsnsoft.megarepo.core.format.FormatRegistry;
 import de.bsnsoft.megarepo.core.repository.WritePolicy;
 import de.bsnsoft.megarepo.core.security.RepositoryAction;
 import de.bsnsoft.megarepo.core.security.SecretAttributes;
-import de.bsnsoft.megarepo.core.validation.UrlSsrfValidator;
 import de.bsnsoft.megarepo.database.entity.GroupMemberEntity;
 import de.bsnsoft.megarepo.database.entity.RepositoryEntity;
 import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
@@ -14,7 +13,9 @@ import de.bsnsoft.megarepo.database.repository.BlobStoreJpaRepository;
 import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
 import de.bsnsoft.megarepo.database.repository.GroupMemberJpaRepository;
 import de.bsnsoft.megarepo.database.repository.RepositoryJpaRepository;
+import de.bsnsoft.megarepo.repository.proxy.ProxySettingsValidator;
 import de.bsnsoft.megarepo.repository.proxy.UpstreamAvailability;
+import de.bsnsoft.megarepo.repository.routing.RoutingRules;
 import de.bsnsoft.megarepo.rest.dto.repository.CreateRepositoryRequest;
 import de.bsnsoft.megarepo.rest.dto.repository.RepositoryPermissionsXO;
 import de.bsnsoft.megarepo.rest.dto.repository.RepositoryXO;
@@ -52,6 +53,7 @@ public class RepositoryController {
     private final FormatRegistry formatRegistry;
     private final RepositoryAccess repositoryAccess;
     private final UpstreamAvailability upstreamAvailability;
+    private final ProxySettingsValidator proxySettingsValidator;
 
     public RepositoryController(
             RepositoryJpaRepository repositoryJpaRepository,
@@ -61,7 +63,8 @@ public class RepositoryController {
             AssetJpaRepository assetJpaRepository,
             FormatRegistry formatRegistry,
             RepositoryAccess repositoryAccess,
-            UpstreamAvailability upstreamAvailability) {
+            UpstreamAvailability upstreamAvailability,
+            ProxySettingsValidator proxySettingsValidator) {
         this.repositoryJpaRepository = repositoryJpaRepository;
         this.blobStoreJpaRepository = blobStoreJpaRepository;
         this.groupMemberJpaRepository = groupMemberJpaRepository;
@@ -70,6 +73,7 @@ public class RepositoryController {
         this.formatRegistry = formatRegistry;
         this.repositoryAccess = repositoryAccess;
         this.upstreamAvailability = upstreamAvailability;
+        this.proxySettingsValidator = proxySettingsValidator;
     }
 
     @GetMapping
@@ -143,7 +147,8 @@ public class RepositoryController {
         var entity = repositoryJpaRepository
                 .findByName(name)
                 .orElseThrow(() -> new NotFoundException("Repository not found: " + name));
-        var attributes = normalizeAndValidateAttributes(entity.getType(), request.attributes());
+        var attributes = RoutingRules.keepAssignment(
+                entity.getAttributes(), normalizeAndValidateAttributes(entity.getType(), request.attributes()));
         requireMayGroup(entity.getAttributes(), attributes);
         if (isHosted(entity.getType())) {
             // A client that does not know the setting must not change it by leaving it out.
@@ -333,8 +338,7 @@ public class RepositoryController {
                 throw new ValidationException(
                         "Proxy repository requires 'attributes.proxy.remoteUrl' to be present and non-empty");
             }
-            // SSRF protection: reject internal/private URLs
-            UrlSsrfValidator.validateUrlNotInternal(url);
+            proxySettingsValidator.validate(finalProxy);
         }
 
         if ("GROUP".equalsIgnoreCase(type)) {

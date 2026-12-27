@@ -1,13 +1,17 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import RepositoryEditPage from './RepositoryEditPage';
+import { api } from '../../api/client';
+import { AuthProvider } from '../../auth/AuthContext';
 import { mockFetch, renderPage, type MockFetch } from '../../test/harness';
+import { adminToken, viewerToken } from '../../test/token';
 
 const REMOTE_URL = 'https://npm.example.com/registry/';
 
 /** A proxy repository as the API returns it: the password is replaced by `passwordSet`. */
-function setup(proxy: Record<string, unknown>): MockFetch {
+function setup(proxy: Record<string, unknown>, token = adminToken()): MockFetch {
+  api.setToken(token);
   const repository = {
     name: 'npm-private',
     format: 'npm',
@@ -19,13 +23,23 @@ function setup(proxy: Record<string, unknown>): MockFetch {
     assetCount: 0,
     totalSize: 0,
   };
-  const mock = mockFetch([{ match: '/repositories/npm-private', body: repository }]);
-  renderPage(<RepositoryEditPage />, {
+  const mock = mockFetch([
+    { match: '/repositories/npm-private', body: repository },
+    { match: '/status/check', body: {} },
+  ]);
+  const page = (
+    <AuthProvider>
+      <RepositoryEditPage />
+    </AuthProvider>
+  );
+  renderPage(page, {
     path: '/admin/repositories/npm-private/edit',
     route: '/admin/repositories/:name/edit',
   });
   return mock;
 }
+
+afterEach(() => api.setToken(null));
 
 async function save(): Promise<void> {
   await userEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
@@ -41,6 +55,45 @@ async function savedProxy(mock: MockFetch): Promise<Record<string, unknown>> {
   const body = puts(mock)[0].body as { attributes: { proxy: Record<string, unknown> } };
   return body.attributes.proxy;
 }
+
+describe('RepositoryEditPage routing rule', () => {
+  const rules = [
+    { name: 'no-internal', description: '', mode: 'BLOCK', matchers: ['/@acme/.*'], createdAt: '', repositories: [] },
+  ];
+
+  it('assigns a rule and takes it away again', async () => {
+    const mock = setup({});
+    mock.handlers.push({ match: '/routing-rules', body: rules });
+
+    const field = await screen.findByLabelText('Routing Rule');
+    await screen.findByRole('option', { name: 'no-internal' });
+    await userEvent.selectOptions(field, 'no-internal');
+    expect(screen.getByText('Never asks the upstream for: /@acme/.*')).toBeInTheDocument();
+    expect(await savedProxy(mock)).toMatchObject({ routingRule: 'no-internal' });
+  });
+
+  it('keeps the stored rule when the list of rules cannot be loaded, and says so when it is removed', async () => {
+    const mock = setup({ routingRule: 'no-internal' });
+
+    const field = await screen.findByLabelText('Routing Rule');
+    expect(field).toHaveValue('no-internal');
+    await userEvent.selectOptions(field, '');
+    expect(await savedProxy(mock)).toMatchObject({ routingRule: '' });
+  });
+
+  it('lets an account that manages the repository type the name, without asking for a list it may not have', async () => {
+    const mock = setup({ routingRule: 'no-internal' }, viewerToken());
+
+    const field = await screen.findByLabelText('Routing Rule');
+    expect(field).toHaveValue('no-internal');
+    expect(field).toHaveAccessibleDescription(/needs the administrator role/);
+    await userEvent.clear(field);
+    await userEvent.type(field, 'other-rule');
+
+    expect(await savedProxy(mock)).toMatchObject({ routingRule: 'other-rule' });
+    expect(mock.calls.some((call) => call.url.includes('/routing-rules'))).toBe(false);
+  });
+});
 
 describe('RepositoryEditPage upstream credentials', () => {
   it('keeps a stored password it cannot see', async () => {

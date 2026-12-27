@@ -20,11 +20,17 @@ public sealed interface FormatResponse {
 
     /**
      * The repository could not answer: a failing upstream, a timeout, an internal
-     * error. This says nothing about whether the artifact exists, which is what
-     * separates it from {@link #isNotFound()}.
+     * error, or an upstream that has had too many requests (429). This says nothing
+     * about whether the artifact exists, which is what separates it from
+     * {@link #isNotFound()}.
      */
     default boolean isServerError() {
-        return statusOf(this) >= 500;
+        return statusOf(this) >= 500 || statusOf(this) == 429;
+    }
+
+    /** The status of an error, 0 for everything else. */
+    default int errorStatus() {
+        return this instanceof NotFoundResponse ? 404 : statusOf(this);
     }
 
     private static int statusOf(FormatResponse response) {

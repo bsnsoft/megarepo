@@ -1,17 +1,16 @@
 package de.bsnsoft.megarepo.repository.proxy;
 
+import de.bsnsoft.megarepo.core.network.OutboundProxy;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.DefaultValue;
 
 import java.util.List;
-import java.util.regex.Pattern;
 
 /**
  * Global outbound (egress) proxy configuration for all upstream fetches.
  *
- * <p>When {@code enabled}, every request made by {@link RemoteHttpClient}'s default
- * client is routed through the configured forward proxy, optionally with proxy
- * authentication (Basic). Hosts matching {@code nonProxyHosts} bypass the proxy.
+ * <p>When {@code enabled}, every outgoing HTTP connection is routed through the
+ * configured forward proxy, optionally with proxy authentication. Hosts matching {@code nonProxyHosts} bypass the proxy.
  *
  * <p>All values are settable via environment variables thanks to Spring Boot's
  * relaxed binding, e.g.:
@@ -55,6 +54,11 @@ public record OutboundProxyProperties(
         return notBlank(username) && notBlank(password);
     }
 
+    /** These settings in the form every outgoing connection uses. */
+    OutboundProxy toOutboundProxy() {
+        return new OutboundProxy(host.trim(), port, username, password, nonProxyHosts);
+    }
+
     /**
      * Whether the given target host should bypass the proxy.
      *
@@ -62,36 +66,7 @@ public record OutboundProxyProperties(
      * wildcard, e.g. {@code *.internal.example.com} or {@code 10.0.*}.
      */
     public boolean isNonProxyHost(String targetHost) {
-        if (targetHost == null || nonProxyHosts.isEmpty()) {
-            return false;
-        }
-        for (String pattern : nonProxyHosts) {
-            if (pattern == null || pattern.isBlank()) {
-                continue;
-            }
-            if (globMatches(pattern.trim(), targetHost)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static boolean globMatches(String pattern, String host) {
-        // Translate the glob pattern into a regex: '*' matches any sequence,
-        // everything else is matched literally (case-insensitive).
-        String[] parts = pattern.split("\\*", -1);
-        StringBuilder regex = new StringBuilder();
-        for (int i = 0; i < parts.length; i++) {
-            if (i > 0) {
-                regex.append(".*");
-            }
-            if (!parts[i].isEmpty()) {
-                regex.append(Pattern.quote(parts[i]));
-            }
-        }
-        return Pattern.compile(regex.toString(), Pattern.CASE_INSENSITIVE)
-                .matcher(host)
-                .matches();
+        return new OutboundProxy(host, port, username, password, nonProxyHosts).isBypassedFor(targetHost);
     }
 
     private static boolean notBlank(String s) {

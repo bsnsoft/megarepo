@@ -67,7 +67,7 @@ import java.util.UUID;
  */
 @AutoConfigureTestRestTemplate
 @SpringBootTest(
-        classes = MegaRepoApplication.class,
+        classes = {MegaRepoApplication.class, LocalUpstreams.class},
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @ActiveProfiles("test")
 public abstract class BaseIntegrationTest {

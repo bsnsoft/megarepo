@@ -4,8 +4,8 @@ import de.bsnsoft.megarepo.database.entity.OutboundProxySettingsEntity;
 import de.bsnsoft.megarepo.database.repository.OutboundProxySettingsJpaRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.boot.context.event.ApplicationReadyEvent;
-import org.springframework.context.event.EventListener;
+import org.springframework.beans.factory.SmartInitializingSingleton;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -33,7 +33,7 @@ import java.util.List;
  * one" (write-only field).
  */
 @Service
-public class OutboundProxySettingsService {
+public class OutboundProxySettingsService implements SmartInitializingSingleton {
 
     private static final Logger log = LoggerFactory.getLogger(OutboundProxySettingsService.class);
     private static final Integer SETTINGS_ID = 1;
@@ -41,6 +41,7 @@ public class OutboundProxySettingsService {
     private final OutboundProxySettingsJpaRepository repository;
     private final OutboundProxyProperties fallback;
     private final RemoteHttpClient remoteHttpClient;
+    private volatile OutboundProxyProperties applied;
 
     public OutboundProxySettingsService(
             OutboundProxySettingsJpaRepository repository,
@@ -51,15 +52,33 @@ public class OutboundProxySettingsService {
         this.remoteHttpClient = remoteHttpClient;
     }
 
+    /** Before the first request and the first task, which would connect without the proxy. */
+    @Override
+    public void afterSingletonsInstantiated() {
+        applyOnStartup();
+    }
+
+    /** Notices changes made on other instances. */
+    @Scheduled(fixedDelay = 30_000, initialDelay = 30_000)
+    public void refresh() {
+        OutboundProxyProperties stored = effectiveConfig();
+        if (!stored.equals(applied)) {
+            apply(stored);
+        }
+    }
+
+    private void apply(OutboundProxyProperties settings) {
+        applied = settings; // also if they cannot be used, to say so once and not every time
+        remoteHttpClient.applyRuntimeConfig(settings);
+    }
+
     /**
-     * Once the application context is ready (DB available, Flyway migrated), resolve
-     * the persisted settings and apply them so the upstream client reflects any
-     * UI-managed proxy configuration from the moment fetches can occur.
+     * Resolves the persisted settings and applies them, so that the upstream client
+     * reflects any UI-managed proxy configuration.
      */
-    @EventListener(ApplicationReadyEvent.class)
-    public void applyOnStartup() {
+    void applyOnStartup() {
         try {
-            remoteHttpClient.applyRuntimeConfig(effectiveConfig());
+            apply(effectiveConfig());
         } catch (RuntimeException e) {
             // Never let a proxy-config resolution problem stop the app from starting;
             // the constructor already built a client from the deployment-side fallback.
@@ -85,8 +104,9 @@ public class OutboundProxySettingsService {
      *
      * <p>Write-only password handling: when {@code newPassword} is {@code null} or
      * blank, the previously stored password is retained.
+     *
+     * <p>Not one transaction: {@link #refresh()} must find what has been applied.
      */
-    @Transactional
     public OutboundProxySettingsEntity save(
             boolean enabled, String host, int port, String username,
             String newPassword, String nonProxyHosts) {
@@ -104,7 +124,7 @@ public class OutboundProxySettingsService {
         entity.setNonProxyHosts(blankToNull(nonProxyHosts));
 
         OutboundProxySettingsEntity saved = repository.save(entity);
-        remoteHttpClient.applyRuntimeConfig(toProperties(saved));
+        apply(toProperties(saved));
         log.info("Outbound proxy configuration updated via UI (enabled={}, host={}, port={})",
                 saved.isEnabled(), saved.getHost(), saved.getPort());
         return saved;

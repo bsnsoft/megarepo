@@ -7,6 +7,7 @@ import de.bsnsoft.megarepo.security.auth.GuestAuthenticationToken;
 import de.bsnsoft.megarepo.security.auth.JwtAuthenticationFilter;
 import de.bsnsoft.megarepo.security.auth.UiAuthenticationEntryPoint;
 import de.bsnsoft.megarepo.security.auth.ratelimit.LoginRateLimitFilter;
+import de.bsnsoft.megarepo.security.auth.ratelimit.TooManyLoginAttemptsEntryPoint;
 import de.bsnsoft.megarepo.security.rbac.RepositoryAccessDeniedHandler;
 import de.bsnsoft.megarepo.security.rbac.RepositoryAuthorization;
 import org.springframework.context.annotation.Bean;
@@ -218,7 +219,9 @@ public class SecurityConfig {
     /**
      * Outbound HTTP proxy settings, which carry stored proxy credentials, and
      * license administration. A writer can route all outbound repository traffic
-     * through a host of their choosing.
+     * through a host of their choosing. The networks upstreams may be in and the reverse
+     * proxies whose headers count are here as well: a writer could open internal services
+     * to proxy repositories, or choose the address the login brake sees.
      *
      * <p>{@code GET /api/v1/system/license} is deliberately <b>not</b> covered;
      * see the chain for why.
@@ -751,7 +754,7 @@ public class SecurityConfig {
 
         DelegatingAuthenticationEntryPoint entryPoint = new DelegatingAuthenticationEntryPoint(entryPoints);
         entryPoint.setDefaultEntryPoint(basicEntryPoint);
-        return entryPoint;
+        return new TooManyLoginAttemptsEntryPoint(entryPoint);
     }
 
     @Bean

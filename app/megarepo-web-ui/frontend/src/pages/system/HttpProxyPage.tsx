@@ -4,6 +4,7 @@ import LoadingSpinner from '../../components/LoadingSpinner';
 import ErrorState from '../../components/ErrorState';
 import { useToast } from '../../components/Toast';
 import type { OutboundProxySettings } from '../../types/api';
+import NetworkSettingsCard from './NetworkSettingsCard';
 
 const inputStyle: React.CSSProperties = {
   width: '100%',
@@ -120,8 +121,8 @@ export default function HttpProxyPage() {
       <div className="mb-6">
         <h1 className="text-2xl font-semibold text-gray-950">HTTP Proxy</h1>
         <p className="text-sm text-gray-500 mt-1">
-          Route all upstream fetches from proxy repositories (Maven Central, npmjs.org,
-          api.nuget.org, …) through a corporate forward proxy.
+          Route everything MegaRepo fetches (upstreams of proxy repositories, vulnerability feeds, new S3
+          blob stores) through a corporate forward proxy.
         </p>
       </div>
 
@@ -257,6 +258,8 @@ export default function HttpProxyPage() {
             </div>
           </div>
         </div>
+
+        <NetworkSettingsCard />
       </div>
     </div>
   );

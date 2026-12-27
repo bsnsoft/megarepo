@@ -17,7 +17,7 @@ This guide covers migrating from Sonatype Nexus Repository Manager (OSS or Pro) 
 | Roles | Roles | Privilege-based roles, nestable |
 | Privileges | Privileges | The repository privileges, with the same names and meaning. See [4.3](#43-migrate-roles) |
 | Content selectors | Not yet supported | Use repository-level privileges instead |
-| Routing rules | Routing rules | Available via `/api/v1/routing-rules` |
+| Routing rules | Routing rules | Same modes and patterns. Not imported: create them and assign them to the proxies, see [admin-guide.md](admin-guide.md#routing-rules) |
 | Cleanup policies | Cleanup policies | Available via `/api/v1/cleanup-policies` |
 | Tasks (scheduled) | Scheduled tasks | Pre-configured for cleanup, compaction, cache purge |
 | Docker Bearer Token | Docker V2 API | MegaRepo serves `/v2/` directly |
@@ -66,6 +66,13 @@ To copy the definitions of one MegaRepo to another, see
 [Exporting and importing repositories](admin-guide.md#exporting-and-importing-repositories).
 Sections 2.1 to 2.3 do the same step by step.
 
+MegaRepo fetches the list the way it fetches everything, see
+[Which Addresses MegaRepo Connects To](admin-guide.md#which-addresses-megarepo-connects-to): if your
+Nexus is in a private network, allow that under *System → HTTP → Networks* first, together with the
+networks of the upstreams your proxies have. If Nexus runs on the same machine, use the address of
+the machine in the network, not `localhost`. A certificate of your own authority has to be added
+under *Security → SSL Certificates*.
+
 ### 2.1 Inventory Your Nexus Repositories
 
 List all repositories in Nexus:
@@ -78,7 +85,7 @@ Note each repository's format, type (hosted/proxy/group), remote URL (for proxie
 
 ### 2.2 Create Matching Repositories in MegaRepo
 
-MegaRepo creates 18 default repositories on first run (see the Admin Guide, Section 3). If your Nexus setup uses standard names, many will already exist. For additional repositories:
+MegaRepo creates 17 default repositories on first run (see the Admin Guide, Section 3). If your Nexus setup uses standard names, many will already exist. For additional repositories:
 
 ```bash
 # Authenticate
@@ -321,7 +328,7 @@ A new MegaRepo enforces all this from the start. See
 
 ### 4.4 LDAP
 
-If your Nexus uses LDAP, configure MegaRepo's LDAP integration via the API (`/api/v1/security/ldap`) or the admin UI. The LDAP-authenticated users will be mapped to MegaRepo roles.
+If your Nexus uses LDAP, configure MegaRepo's LDAP integration via the API (`/api/v1/security/ldap`) or the admin UI. LDAP groups can be mapped to MegaRepo roles of the same name, see [Roles From LDAP Groups](admin-guide.md#roles-from-ldap-groups).
 
 MegaRepo keeps local and LDAP accounts apart. An account that exists locally signs in with its local password only, even if the directory has an entry of the same name; LDAP is used for accounts that came from LDAP and for user names MegaRepo does not know yet. So do not create local accounts (section 4.2) for users who are meant to sign in through LDAP: MegaRepo creates those at their first login.
 
@@ -438,7 +445,15 @@ docker login megarepo.example.com:8080
 docker tag myimage:latest megarepo.example.com:8080/myimage:latest
 docker push megarepo.example.com:8080/myimage:latest
 
-# For pulling through the group:
+```
+
+Docker has one address per server, and MegaRepo passes it to one repository: `docker-hosted` by
+default, where your own images are. An image of Docker Hub such as `library/alpine` is not found
+there. To pull those through the same address, as with a Nexus connector for a group, set up the
+group `docker-public` for it first, see
+[One address for all images](admin-guide.md#one-address-for-all-images). Then:
+
+```bash
 docker pull megarepo.example.com:8080/library/alpine:latest
 ```
 
@@ -475,8 +490,11 @@ twine upload --repository megarepo dist/*
 ### Docker
 
 ```bash
-docker pull megarepo.example.com:8080/library/alpine:latest
 docker push megarepo.example.com:8080/myimage:latest
+docker pull megarepo.example.com:8080/myimage:latest
+
+# If the address leads to docker-public (section 5.5)
+docker pull megarepo.example.com:8080/library/alpine:latest
 ```
 
 ### Checklist

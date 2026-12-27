@@ -26,8 +26,6 @@ import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.URI;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -44,6 +42,7 @@ import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -135,7 +134,8 @@ class UpstreamLoginTest {
     void directConnectionGetsNoProxyLogin() throws Exception {
         var upstream = server("http", exchange -> answer(exchange, 200, "direct"));
         var client = new RemoteHttpClient(Duration.ofSeconds(5), Duration.ofSeconds(5), "MegaRepo/test", 0,
-                new OutboundProxyProperties(true, "proxy.invalid", 3128, "corp", "proxy-password", List.of("127.0.0.*")));
+                new OutboundProxyProperties(true, "proxy.invalid", 3128, "corp", "proxy-password", List.of("127.0.0.*")),
+                LocalUpstreams.allowed());
 
         String url = "http://127.0.0.1:" + upstream.port() + "/lib.jar";
         var response = client.fetchWithAuth(url, "alice", "upstream-password", Map.of());
@@ -152,7 +152,8 @@ class UpstreamLoginTest {
         var upstream = server("http",
                 exchange -> redirect(exchange, "http://127.0.0.1:" + cdn.port() + "/lib.jar?signature=1"));
         var client = new RemoteHttpClient(
-                Duration.ofSeconds(5), Duration.ofSeconds(5), "MegaRepo/test", 0, OutboundProxyProperties.disabled());
+                Duration.ofSeconds(5), Duration.ofSeconds(5), "MegaRepo/test", 0, OutboundProxyProperties.disabled(),
+                LocalUpstreams.allowed());
 
         var response = client.fetchWithAuth(
                 "http://127.0.0.1:" + upstream.port() + "/lib.jar", "alice", "upstream-password", Map.of());
@@ -169,11 +170,14 @@ class UpstreamLoginTest {
         var proxy = new ForwardProxy(Map.of("upstream.invalid", upstream.port()));
         servers.add(proxy);
         var client = new RemoteHttpClient(
-                Duration.ofSeconds(5), Duration.ofSeconds(5), "MegaRepo/test", 0, OutboundProxyProperties.disabled());
+                Duration.ofSeconds(5), Duration.ofSeconds(5), "MegaRepo/test", 0, OutboundProxyProperties.disabled(),
+                LocalUpstreams.allowed());
         var wrong = new RemoteHttpClient.HttpProxyConfig("127.0.0.1", proxy.port(), "corp", "typo");
         var right = new RemoteHttpClient.HttpProxyConfig("127.0.0.1", proxy.port(), "corp", "proxy-password");
 
-        assertEquals(407, client.fetchViaProxy("http://upstream.invalid/a", Map.of(), wrong).statusCode());
+        var refusal = assertThrows(IOException.class,
+                () -> client.fetchViaProxy("http://upstream.invalid/a", Map.of(), wrong));
+        assertEquals("The HTTP proxy does not accept its login (status 407)", refusal.getMessage());
         assertEquals(200, client.fetchViaProxy("http://upstream.invalid/a", Map.of(), right).statusCode());
     }
 
@@ -185,14 +189,14 @@ class UpstreamLoginTest {
         var proxy = new ForwardProxy(Map.of("upstream.invalid", upstream.port()));
         servers.add(proxy);
         var client = new RemoteHttpClient(Duration.ofSeconds(5), Duration.ofSeconds(5), "MegaRepo/test", 0,
-                new OutboundProxyProperties(true, "127.0.0.1", proxy.port(), "corp", "proxy-password", List.of()));
+                new OutboundProxyProperties(true, "127.0.0.1", proxy.port(), "corp", "proxy-password", List.of()),
+                LocalUpstreams.allowed());
 
-        var response = client.upstreamHttpClient().send(
-                HttpRequest.newBuilder(URI.create("http://upstream.invalid/advisories"))
-                        .header("Authorization", "Bearer token").build(),
-                HttpResponse.BodyHandlers.ofString());
+        var response = client.upstreamHttpClient().send(UpstreamRequest.get(
+                URI.create("http://upstream.invalid/advisories"),
+                Map.of("Authorization", "Bearer token"), Duration.ofSeconds(5)));
 
-        assertEquals("advisories", response.body());
+        assertEquals("advisories", response.text());
         assertEquals("Bearer token", upstream.requests.getFirst().get("authorization"));
         assertEquals(PROXY_LOGIN, proxy.accepted.getFirst().get("proxy-authorization"));
     }
@@ -215,7 +219,8 @@ class UpstreamLoginTest {
     void redirectLimit() throws Exception {
         var endless = server("http", exchange -> redirect(exchange, "/again"));
         var client = new RemoteHttpClient(
-                Duration.ofSeconds(5), Duration.ofSeconds(5), "MegaRepo/test", 0, OutboundProxyProperties.disabled());
+                Duration.ofSeconds(5), Duration.ofSeconds(5), "MegaRepo/test", 0, OutboundProxyProperties.disabled(),
+                LocalUpstreams.allowed());
 
         assertEquals(302, client.fetch("http://127.0.0.1:" + endless.port() + "/", Map.of()).statusCode());
         assertEquals(6, endless.requests.size());
@@ -247,16 +252,11 @@ class UpstreamLoginTest {
 
     // ── The client, in a process of its own ─────────────────────────────────
 
-    /**
-     * The JDK decides once per process, when the first client is built, whether it sends a
-     * password to a proxy for https at all. The application sees to that when it starts, see
-     * MegaRepoApplication; here the command line does.
-     */
+    /** The trust store of a JVM is set on its command line. */
     private List<String> runClient(String proxySetting, int proxyPort, String... urls) throws Exception {
         Path output = Files.createTempFile(directory, "client", ".log");
         var command = new ArrayList<>(List.of(
                 Path.of(System.getProperty("java.home"), "bin", "java").toString(),
-                "-Djdk.http.auth.tunneling.disabledSchemes=",
                 "-Djavax.net.ssl.trustStore=" + directory.resolve("test.p12"),
                 "-Djavax.net.ssl.trustStorePassword=" + STORE_PASSWORD,
                 "-cp", System.getProperty("java.class.path"),
@@ -280,7 +280,8 @@ class UpstreamLoginTest {
             boolean global = "globally".equals(args[0]);
             int proxyPort = Integer.parseInt(args[1]);
             var client = new RemoteHttpClient(
-                    Duration.ofSeconds(5), Duration.ofSeconds(5), "MegaRepo/test", 0, OutboundProxyProperties.disabled());
+                    Duration.ofSeconds(5), Duration.ofSeconds(5), "MegaRepo/test", 0, OutboundProxyProperties.disabled(),
+                LocalUpstreams.allowed());
             if (global) {
                 client.applyRuntimeConfig(new OutboundProxyProperties(
                         true, "127.0.0.1", proxyPort, "corp", "proxy-password", List.of()));

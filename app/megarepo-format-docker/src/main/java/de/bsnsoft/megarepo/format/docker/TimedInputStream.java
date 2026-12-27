@@ -3,13 +3,14 @@ package de.bsnsoft.megarepo.format.docker;
 import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.SocketTimeoutException;
 import java.time.Duration;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
 /**
- * A response body where every read ends. {@code HttpRequest.timeout} is satisfied as soon as
+ * A response body where every read ends. The timeout of a request is satisfied as soon as
  * the headers are there; an upstream that then stops sending would block the reading thread,
  * and everybody who waits for the same layer, forever.
  */
@@ -53,7 +54,7 @@ final class TimedInputStream extends FilterInputStream {
             }
             return count;
         } catch (IOException e) {
-            throw timedOut
+            throw timedOut || e instanceof SocketTimeoutException
                     ? new IOException("%s has sent nothing for %d s".formatted(host, timeout.toSeconds()), e)
                     : e;
         } finally {

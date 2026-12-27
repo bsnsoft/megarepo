@@ -73,3 +73,12 @@ describe('user status', () => {
     await waitFor(() => expect(sent(mock, 'POST')).toMatchObject({ userId: 'emil', status: 'DISABLED' }));
   });
 });
+
+describe('roles from LDAP', () => {
+  it('are told apart from those assigned by hand', async () => {
+    await open({ ...user('jdoe', 'ACTIVE'), source: 'ldap', roles: ['devs', 'deployer'], externalRoles: ['devs'] } as never);
+
+    expect(screen.getByText('devs')).toHaveTextContent('devs(LDAP)');
+    expect(screen.getByText('deployer')).toHaveTextContent(/^deployer$/);
+  });
+});

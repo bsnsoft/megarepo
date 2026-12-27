@@ -36,7 +36,7 @@ public class DockerFormatPlugin implements FormatPlugin {
 
     @Override
     public Set<RepositoryType> getSupportedTypes() {
-        return Set.of(RepositoryType.HOSTED, RepositoryType.PROXY);
+        return Set.of(RepositoryType.HOSTED, RepositoryType.PROXY, RepositoryType.GROUP);
     }
 
     @Override

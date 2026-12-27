@@ -10,6 +10,7 @@ import de.bsnsoft.megarepo.format.docker.DockerProxyClient.UpstreamRateLimitExce
 import de.bsnsoft.megarepo.format.docker.DockerProxyClient.UpstreamResponse;
 import de.bsnsoft.megarepo.repository.RepositoryMetrics;
 import de.bsnsoft.megarepo.repository.proxy.ProxyCacheChecker;
+import de.bsnsoft.megarepo.repository.proxy.UpstreamPatience;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -67,7 +68,10 @@ public class DockerProxy {
     private final ProxyCacheChecker cacheChecker;
 
     /** What is being fetched right now. Whoever wants the same waits for it. */
-    private final Map<String, CompletableFuture<Optional<FormatResponse>>> running = new ConcurrentHashMap<>();
+    private final Map<String, CompletableFuture<Result>> running = new ConcurrentHashMap<>();
+
+    /** @param gaveUp whether a group in a hurry stopped waiting. Others may have more time */
+    private record Result(Optional<FormatResponse> response, boolean gaveUp) {}
 
     public DockerProxy(
             DockerProxyClient client,
@@ -350,18 +354,28 @@ public class DockerProxy {
 
     /** Runs a fetch, unless the same one is running already; then waits for its result. */
     private Optional<FormatResponse> once(String key, Supplier<Optional<FormatResponse>> fetch) {
-        var mine = new CompletableFuture<Optional<FormatResponse>>();
+        var mine = new CompletableFuture<Result>();
         var other = running.putIfAbsent(key, mine);
         if (other != null) {
+            Result result;
             try {
-                return other.join();
+                result = other.join();
             } catch (CompletionException e) {
                 throw e.getCause() instanceof RuntimeException cause ? cause : e;
             }
+            if (!result.gaveUp()) {
+                return result.response();
+            }
+            if (UpstreamPatience.limit().isPresent()) {
+                UpstreamPatience.runOut();
+                return result.response();
+            }
+            running.remove(key, other);
+            return once(key, fetch);
         }
         try {
             Optional<FormatResponse> result = fetch.get();
-            mine.complete(result);
+            mine.complete(new Result(result, UpstreamPatience.hasRunOut() && result.isPresent()));
             return result;
         } catch (RuntimeException | Error e) {
             mine.completeExceptionally(e);

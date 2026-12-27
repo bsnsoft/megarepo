@@ -1,5 +1,6 @@
 package de.bsnsoft.megarepo.security.ldap;
 
+import de.bsnsoft.megarepo.core.network.OutboundNetwork;
 import de.bsnsoft.megarepo.database.entity.LdapServerEntity;
 import de.bsnsoft.megarepo.database.repository.LdapServerJpaRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -47,11 +48,12 @@ class LdapAuthenticationServiceTest {
     @Mock
     private LdapServerJpaRepository ldapServerRepository;
 
+    private final OutboundNetwork network = new OutboundNetwork();
     private LdapAuthenticationService service;
 
     @BeforeEach
     void setUp() {
-        service = new LdapAuthenticationService(ldapServerRepository);
+        service = new LdapAuthenticationService(ldapServerRepository, network);
     }
 
     @Test
