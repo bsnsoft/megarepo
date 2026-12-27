@@ -9,14 +9,16 @@ import Notice from '../../components/Notice';
 import Page, { Card } from '../../components/Page';
 import { useToast } from '../../components/Toast';
 import { disksOf, levelOf, type Disk } from '../../lib/disks';
-import { errorMessage, formatBytes } from '../../lib/format';
+import { errorMessage, formatBytes, formatCount } from '../../lib/format';
 import { useLoad } from '../../lib/useLoad';
-import type { BlobStore } from '../../types/api';
+import type { BlobStore, BlobStoreCheck } from '../../types/api';
+import CheckCard from './CheckCard';
 import CreateBlobStoreDialog from './CreateBlobStoreDialog';
 
 export default function BlobStoresPage() {
   const { showToast } = useToast();
   const stores = useLoad(() => api.get<BlobStore[]>('/blobstores'), []);
+  const checks = useLoad(() => api.get<BlobStoreCheck[]>('/admin/blob-store-checks'), []);
   const [creating, setCreating] = useState(false);
   const [deleting, setDeleting] = useState<BlobStore | null>(null);
 
@@ -30,6 +32,9 @@ export default function BlobStoresPage() {
       showToast('error', errorMessage(error, `Failed to delete "${store.name}"`));
     }
   }
+
+  const checkList = Array.isArray(checks.data) ? checks.data : [];
+  const waitingIn = (store: BlobStore) => checkList.find((check) => check.blobStore === store.name)?.waiting;
 
   const columns: Column<BlobStore>[] = [
     { key: 'name', label: 'Name', sortable: true, render: (store) => <span className="font-medium text-gray-950">{store.name}</span> },
@@ -54,6 +59,20 @@ export default function BlobStoresPage() {
       sortType: 'number',
       align: 'right',
       render: (store) => formatBytes(store.totalSizeInBytes),
+    },
+    {
+      key: 'waiting',
+      label: 'To be deleted',
+      align: 'right',
+      text: () => '',
+      render: (store) => {
+        const waiting = waitingIn(store);
+        return waiting && waiting.blobs > 0 ? (
+          <span title={formatCount(waiting.blobs, 'file')}>{formatBytes(waiting.bytes)}</span>
+        ) : (
+          '–'
+        );
+      },
     },
     {
       key: 'repositories',
@@ -108,7 +127,7 @@ export default function BlobStoresPage() {
       <Loadable source={stores} what="blob stores">
         {(data) => (
           <div className="space-y-4">
-            <Disks disks={disksOf(data)} />
+            <Disks disks={disksOf(data)} waiting={checkList.map((check) => check.waiting)} />
             <Card padded={false}>
               <DataTable
                 columns={columns}
@@ -119,6 +138,9 @@ export default function BlobStoresPage() {
                 emptyMessage="No blob stores configured"
               />
             </Card>
+            <Loadable source={checks} what="the result of the last check">
+              {() => <CheckCard checks={checkList} />}
+            </Loadable>
           </div>
         )}
       </Loadable>
@@ -150,8 +172,10 @@ export default function BlobStoresPage() {
 const BAR = { ok: 'bg-blue-600', warning: 'bg-amber-600', critical: 'bg-red-600' };
 
 /** Fullness belongs to the disk. A bar for each of a dozen stores on it would say the same a dozen times. */
-function Disks({ disks }: { disks: Disk[] }) {
+function Disks({ disks, waiting }: { disks: Disk[]; waiting: BlobStoreCheck['waiting'][] }) {
   if (disks.length === 0) return null;
+  const files = waiting.reduce((sum, item) => sum + item.blobs, 0);
+  const bytes = waiting.reduce((sum, item) => sum + item.bytes, 0);
   return (
     <Card title={disks.length === 1 ? 'Disk' : 'Disks'}>
       <ul className="space-y-4">
@@ -182,17 +206,23 @@ function Disks({ disks }: { disks: Disk[] }) {
                   <Link className="font-medium underline" to="/admin/cleanup">
                     cleanup policy
                   </Link>{' '}
-                  deletes what is old. The space is free after the{' '}
-                  <Link className="font-medium underline" to="/admin/tasks">
-                    task
-                  </Link>{' '}
-                  Blob store compaction.
+                  deletes what is old. The space is free a day later, see below.
                 </Notice>
               )}
             </li>
           );
         })}
       </ul>
+      {files > 0 && (
+        <p className="mt-4 text-sm text-gray-800">
+          <strong className="font-semibold">{formatBytes(bytes)}</strong> in {formatCount(files, 'file')} of deleted and
+          replaced artifacts will be free soon. The task{' '}
+          <Link className="font-medium text-blue-700 underline" to="/admin/tasks">
+            Compact blob store
+          </Link>{' '}
+          deletes them when the grace period is over, 24 hours if nothing else is configured.
+        </p>
+      )}
     </Card>
   );
 }

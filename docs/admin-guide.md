@@ -312,8 +312,8 @@ curl -s http://localhost:8080/api/v1/admin/blob-store-checks -H "Authorization: 
 }]
 ```
 
-`waiting` are the files the first task will delete. The log of the check has the same numbers. To
-have the orphaned files deleted as well:
+`waiting` are the files the first task will delete. The log of the check has the same numbers, and so
+has *Repository → Blob Stores* in the web UI. To have the orphaned files deleted as well:
 
 1. Look at the numbers. If they are much higher than you can explain, do not go on; the database
    may not be the one that belongs to the files.
@@ -982,8 +982,9 @@ A cleanup policy deletes the files that meet all of its criteria:
 
 A policy applies to the repositories chosen in it, under *Repository → Cleanup Policies* or as
 `repositories` in the API. **Without a repository it deletes nothing.** That is the state of all
-policies from before 0.12.0, since there was no way to choose one. The page shows how many files
-a policy would delete at the moment, before it is saved.
+policies from before 0.12.0, since there was no way to choose one. The page shows which files a
+policy would delete at the moment, before it is saved; `POST /api/v1/cleanup-policies/preview`
+does the same. The preview selects exactly what the task would.
 
 ```bash
 curl -X POST http://localhost:8080/api/v1/cleanup-policies \

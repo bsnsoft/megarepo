@@ -4,6 +4,7 @@ import { ADMIN_ROLE } from '../auth/AuthContext';
 import type {
   ApiUser,
   BlobStore,
+  BlobStoreCheck,
   LicenseStatus,
   Repository,
   RepositoryPermissionSettings,
@@ -138,6 +139,27 @@ export const CHECKS: Check[] = [
           detail: `Used by ${disk.stores.length > 3 ? `${disk.stores.slice(0, 2).join(', ')} and ${disk.stores.length - 2} more blob stores` : disk.stores.join(', ')}. Without free space, uploads and proxies fail.`,
           action: { label: 'Show blob stores', to: '/admin/blobstores' },
         })),
+  },
+  {
+    id: 'files',
+    subject: 'stored files',
+    run: async () => {
+      const orphaned = (await api.get<BlobStoreCheck[]>('/admin/blob-store-checks'))
+        .map((check) => check.report)
+        .filter((report) => report && report.orphanedBlobs > 0 && !report.orphanedBlobsRemoved);
+      if (orphaned.length === 0) return [];
+      const files = orphaned.reduce((sum, report) => sum + (report?.orphanedBlobs ?? 0), 0);
+      const bytes = orphaned.reduce((sum, report) => sum + (report?.orphanedBytes ?? 0), 0);
+      return [
+        {
+          id: 'files',
+          severity: 'info',
+          title: `${formatBytes(bytes)} on the disk belong to no artifact`,
+          detail: `${formatCount(files, 'file')} that earlier versions left behind. They stay until you allow MegaRepo to delete them.`,
+          action: { label: 'Show blob stores', to: '/admin/blobstores' },
+        },
+      ];
+    },
   },
   {
     id: 'tasks',

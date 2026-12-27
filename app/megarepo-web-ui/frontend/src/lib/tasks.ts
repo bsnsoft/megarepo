@@ -11,7 +11,13 @@ export const TASK_TYPES: { value: string; label: string; description: string; cr
   {
     value: 'blobstore.compact',
     label: 'Blob store compaction',
-    description: 'Removes the files of deleted artifacts from the disk.',
+    description: 'Deletes the files of artifacts that were deleted or replaced, after a grace period of 24 hours.',
+    create: true,
+  },
+  {
+    value: 'blobstore.check',
+    label: 'Blob store check',
+    description: 'Compares the files with the artifacts, in both directions, and reports what does not match.',
     create: true,
   },
   {

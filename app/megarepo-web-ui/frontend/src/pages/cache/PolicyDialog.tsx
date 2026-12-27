@@ -1,13 +1,18 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { api } from '../../api/client';
 import Button from '../../components/Button';
 import Dialog from '../../components/Dialog';
 import { Checkbox, Field, Select, TextInput } from '../../components/Field';
 import Notice from '../../components/Notice';
 import { useToast } from '../../components/Toast';
-import { errorMessage } from '../../lib/format';
+import { errorMessage, formatBytes, formatCount } from '../../lib/format';
 import { FORMATS, formatLabel, kindOf } from '../../lib/formats';
-import type { CleanupPolicyXO, CreateCleanupPolicyRequest, Repository } from '../../types/api';
+import type {
+  CleanupPolicyXO,
+  CleanupPreviewResponse,
+  CreateCleanupPolicyRequest,
+  Repository,
+} from '../../types/api';
 import {
   criteriaToForm,
   describeCriteria,
@@ -17,8 +22,11 @@ import {
   validateCriteria,
   type CriteriaForm,
 } from './cleanupPolicy';
+import PreviewFiles from './PreviewFiles';
 
 type Errors = Partial<Record<keyof CriteriaForm | 'name' | 'criteria', string>>;
+
+type Preview = { repository: string; result?: CleanupPreviewResponse; error?: string }[];
 
 export default function PolicyDialog({
   policy,
@@ -41,6 +49,9 @@ export default function PolicyDialog({
   const [errors, setErrors] = useState<Errors>({});
   const [failure, setFailure] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [preview, setPreview] = useState<Preview | null>(null);
+  const [previewing, setPreviewing] = useState(false);
+  const latestPreview = useRef(0);
 
   const selectable = repositories
     .filter((repository) => kindOf(repository) !== 'group' && (!format || repository.format === format))
@@ -52,15 +63,53 @@ export default function PolicyDialog({
   function change(changed: Partial<CriteriaForm>) {
     setForm((current) => ({ ...current, ...changed }));
     setErrors({});
+    forgetPreview();
+  }
+
+  /** It was for other criteria or repositories. */
+  function forgetPreview() {
+    latestPreview.current++;
+    setPreview(null);
+    setPreviewing(false);
+  }
+
+  function criteriaErrors(): Errors {
+    const found: Errors = { ...validateCriteria(form) };
+    if (Object.keys(formToCriteria(form)).length === 0) {
+      found.criteria = 'Fill in at least one criterion. Without any, the policy would not know what to delete.';
+    }
+    return found;
+  }
+
+  async function showPreview() {
+    const found = criteriaErrors();
+    setErrors(found);
+    if (Object.keys(found).length > 0) return;
+    const run = ++latestPreview.current;
+    setPreviewing(true);
+    const criteria = formToCriteria(form);
+    const results = await Promise.all(
+      chosen.map(async (repository): Promise<Preview[number]> => {
+        try {
+          const query = new URLSearchParams({ repository });
+          return {
+            repository,
+            result: await api.post<CleanupPreviewResponse>(`/cleanup-policies/preview?${query}`, { criteria }),
+          };
+        } catch (error) {
+          return { repository, error: errorMessage(error, 'No answer') };
+        }
+      }),
+    );
+    if (run !== latestPreview.current) return;
+    setPreview(results);
+    setPreviewing(false);
   }
 
   async function save() {
     const criteria = formToCriteria(form);
-    const found: Errors = { ...validateCriteria(form) };
+    const found = criteriaErrors();
     if (!name.trim()) found.name = 'Enter a name.';
-    if (Object.keys(criteria).length === 0) {
-      found.criteria = 'Fill in at least one criterion. Without any, the policy would not know what to delete.';
-    }
     setErrors(found);
     setFailure(null);
     if (Object.keys(found).length > 0) return;
@@ -147,7 +196,14 @@ export default function PolicyDialog({
           </Field>
           <Field label="Format">
             {(field) => (
-              <Select {...field} value={format} onChange={(event) => setFormat(event.target.value)}>
+              <Select
+                {...field}
+                value={format}
+                onChange={(event) => {
+                  setFormat(event.target.value);
+                  forgetPreview();
+                }}
+              >
                 <option value="">All formats</option>
                 {FORMATS.map((candidate) => (
                   <option key={candidate.value} value={candidate.value}>
@@ -237,19 +293,46 @@ export default function PolicyDialog({
                   key={repository.name}
                   label={`${repository.name} (${kindOf(repository)})`}
                   checked={applied.includes(repository.name)}
-                  onChange={(event) =>
+                  onChange={(event) => {
                     setApplied(
                       event.target.checked
                         ? [...applied, repository.name]
                         : applied.filter((candidate) => candidate !== repository.name),
-                    )
-                  }
+                    );
+                    forgetPreview();
+                  }}
                 />
               ))}
             </div>
           )}
           {selectable.length > 0 && chosen.length === 0 && (
             <p className="mt-2 text-sm text-gray-700">Without a repository the policy deletes nothing.</p>
+          )}
+          {chosen.length > 0 && (
+            <div className="mt-3 space-y-2">
+              <Button busy={previewing} onClick={() => void showPreview()}>
+                {previewing ? 'Looking for files' : 'Show what it would delete now'}
+              </Button>
+              <div aria-live="polite" className="space-y-2">
+                {preview?.map(({ repository, result, error }) =>
+                  result && result.count > 0 ? (
+                    <details key={repository} className="rounded-md border border-gray-200">
+                      <summary className="cursor-pointer px-3 py-2 text-sm text-gray-900">
+                        <strong className="font-semibold">{repository}:</strong> {formatCount(result.count, 'file')},{' '}
+                        {formatBytes(result.totalSize)}
+                      </summary>
+                      <div className="border-t border-gray-200 p-3">
+                        <PreviewFiles result={result} />
+                      </div>
+                    </details>
+                  ) : (
+                    <p key={repository} className={`text-sm ${error ? 'text-red-700' : 'text-gray-700'}`}>
+                      <strong className="font-semibold">{repository}:</strong> {error ?? 'nothing'}
+                    </p>
+                  ),
+                )}
+              </div>
+            </div>
           )}
         </fieldset>
 

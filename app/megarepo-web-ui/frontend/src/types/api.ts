@@ -160,6 +160,30 @@ export interface Upstream {
   problem: string | null;
 }
 
+/** How the files of a blob store and the artifacts in the database match. */
+export interface BlobStoreCheck {
+  blobStore: string;
+  /** null if the task "Check blob stores" has not run yet, and then there is no report. */
+  checkedAt: string | null;
+  report: {
+    blobs: number;
+    bytes: number;
+    /** Files no artifact uses and nobody is going to delete. */
+    orphanedBlobs: number;
+    orphanedBytes: number;
+    orphanedExamples: string[];
+    /** Whether the check has noted them for deletion. */
+    orphanedBlobsRemoved: boolean;
+    /** Why it has not, although it is allowed to. */
+    removalPreventedBy: string | null;
+    assetsWithoutContent: number;
+    foreignFiles: number;
+    foreignBytes: number;
+  } | null;
+  /** Files of deleted and replaced artifacts that will be deleted after the grace period. */
+  waiting: { blobs: number; bytes: number };
+}
+
 /** An artifact in the database whose file is gone from the blob store. */
 export interface MissingBlob {
   assetId: string;
@@ -324,7 +348,9 @@ export interface CreateCleanupPolicyRequest {
 }
 
 export interface CleanupPreviewResponse {
+  /** The first of them. */
   assetsToDelete: Asset[];
+  /** Of all. */
   totalSize: number;
   count: number;
 }

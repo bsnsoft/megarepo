@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import App from '../App';
 import { api } from '../api/client';
@@ -45,6 +45,7 @@ const HEALTHY: RouteHandler[] = [
   { match: '/admin/firewall/quarantine/summary', body: { quarantined: 0, released: 0, blocked: 0 } },
   { match: '/firewall/exemptions/summary', body: { requested: 0 } },
   { match: '/blobstores', body: [{ ...STORE, capacityInBytes: 1e12, availableSpaceInBytes: 5e11 }] },
+  { match: '/admin/blob-store-checks', body: [] },
   { match: '/tasks', body: [] },
   { match: '/cleanup-policies', body: [] },
   { match: '/repositories', body: REPOSITORIES },
@@ -287,7 +288,7 @@ describe('the dashboard', () => {
   it('does not take a failed check for good news', async () => {
     open('/', [{ match: '/admin/upstreams', status: 500, body: { message: 'Timeout' } }]);
     expect(await screen.findByText('The upstreams could not be checked')).toBeInTheDocument();
-    expect(screen.getByText(/^Nothing to do: server, accounts, permissions, groups, disks, tasks, firewall and license\.$/)).toBeInTheDocument();
+    expect(screen.getByText(/^Nothing to do: server, accounts, permissions, groups, disks, stored files, tasks, firewall and license\.$/)).toBeInTheDocument();
   });
 
   it('leaves the search for missing files on S3 to a click', async () => {
@@ -355,6 +356,43 @@ describe('the audit log', () => {
   });
 });
 
+describe('blob stores', () => {
+  const report = {
+    blobs: 50, bytes: 5000, orphanedBlobs: 0, orphanedBytes: 0, orphanedExamples: [], orphanedBlobsRemoved: false,
+    removalPreventedBy: null, assetsWithoutContent: 0, foreignFiles: 0, foreignBytes: 0,
+  };
+  const check = (more: object, waiting = { blobs: 0, bytes: 0 }) => ({
+    match: '/admin/blob-store-checks',
+    body: [{ blobStore: 'default', checkedAt: '2026-12-27T05:00:00Z', report: { ...report, ...more }, waiting }],
+  });
+
+  it('say what is still to be deleted, and what the last check has found', async () => {
+    open('/admin/blobstores', [
+      check({ orphanedBlobs: 3, orphanedBytes: 2048, assetsWithoutContent: 1 }, { blobs: 12, bytes: 1048576 }),
+    ]);
+    expect(await screen.findByText(/in 12 files of deleted and replaced artifacts will be free soon/)).toBeInTheDocument();
+    expect(screen.getByRole('cell', { name: '1.0 MB' })).toBeInTheDocument();
+    expect(screen.getByText(/3 files \(2.0 KB\) that no artifact uses/)).toBeInTheDocument();
+    expect(screen.getByText(/the file of 1 artifact is missing/)).toBeInTheDocument();
+    expect(screen.queryByText(/Every file belongs/)).not.toBeInTheDocument();
+  });
+
+  it('say so when nothing is wrong, and when nobody has looked yet', async () => {
+    open('/admin/blobstores', [check({})]);
+    expect(await screen.findByText(/Every file belongs to an artifact/)).toBeInTheDocument();
+    cleanup();
+    open('/admin/blobstores', [
+      { match: '/admin/blob-store-checks', body: [{ blobStore: 'default', checkedAt: null, report: null, waiting: { blobs: 0, bytes: 0 } }] },
+    ]);
+    expect(await screen.findByText(/Not compared yet/)).toBeInTheDocument();
+  });
+
+  it('are pointed out on the dashboard if earlier versions have left files behind', async () => {
+    open('/', [check({ orphanedBlobs: 3, orphanedBytes: 2048 })]);
+    expect(await screen.findByText('2.0 KB on the disk belong to no artifact')).toBeInTheDocument();
+  });
+});
+
 describe('cleanup policies', () => {
   it('say when they do nothing', async () => {
     open('/admin/cleanup', [
@@ -369,6 +407,33 @@ describe('cleanup policies', () => {
     expect(await screen.findByText('1 policy without a repository')).toBeInTheDocument();
     expect(screen.getByText('Files that have not been updated for 30 days')).toBeInTheDocument();
     expect(screen.getByText('Nothing, because of unknown criteria: age')).toBeInTheDocument();
+  });
+
+  it('show what they would delete before they are saved, and forget it when they change', async () => {
+    const user = userEvent.setup();
+    const mock = open('/admin/cleanup', [
+      {
+        match: '/cleanup-policies/preview',
+        method: 'POST',
+        body: { assetsToDelete: [asset('old/lib-SNAPSHOT.jar')], totalSize: 4096, count: 1200 },
+      },
+    ]);
+    await user.click(await screen.findByRole('button', { name: 'Create Policy' }));
+    const dialog = within(screen.getByRole('dialog'));
+    await user.type(dialog.getByLabelText(/^Path/), 'old/.*');
+    expect(dialog.queryByRole('button', { name: /would delete now/ })).not.toBeInTheDocument();
+    await user.click(dialog.getByRole('checkbox', { name: 'maven-releases (hosted)' }));
+    await user.click(dialog.getByRole('button', { name: 'Show what it would delete now' }));
+
+    expect(await dialog.findByText(/1,200 files, 4.0 KB$/)).toBeInTheDocument();
+    expect(dialog.getByText('old/lib-SNAPSHOT.jar')).toBeInTheDocument();
+    expect(last(mock, 'POST')).toMatchObject({
+      url: '/api/v1/cleanup-policies/preview?repository=maven-releases',
+      body: { criteria: { regex: 'old/.*' } },
+    });
+
+    await user.type(dialog.getByLabelText('Not updated for'), '30');
+    expect(dialog.queryByText('old/lib-SNAPSHOT.jar')).not.toBeInTheDocument();
   });
 
   it('are applied to the repositories that were chosen', async () => {
