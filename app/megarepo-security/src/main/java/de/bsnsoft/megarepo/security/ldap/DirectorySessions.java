@@ -64,8 +64,8 @@ public class DirectorySessions {
             log.info("'{}' is no longer in the directory, so their session is not renewed", userId);
             return new Answer.Gone();
         }
-        if (!found.locked().isEmpty()) {
-            AccountName locked = found.locked().getFirst();
+        if (found.locked().isPresent()) {
+            AccountName locked = found.locked().get();
             accounts.reportLocked(userId, locked.getUserId(), locked.getStatus());
             return new Answer.Locked();
         }

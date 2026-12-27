@@ -381,7 +381,7 @@ class LdapAuthenticationServiceTest {
     }
 
     @Test
-    void namesOf_countsOnlyWhatFindsThisEntryAndNoOther() throws NamingException {
+    void namesOf_tellsWhatFindsThisEntryAloneFromWhatFindsSeveral() throws NamingException {
         LdapServerEntity server = createTestServer("test-ldap");
         when(ldapServerRepository.findAllByEnabledTrueOrderBySortOrder()).thenReturn(List.of(server));
         String other = "uid=other,ou=users,dc=example,dc=com";
@@ -400,11 +400,12 @@ class LdapAuthenticationServiceTest {
         lenient().doReturn(context).when(spied).createContext(server);
         var jane = new LdapUserInfo(JANE, List.of("jdoe"), "Jane", "", null, server.getId());
 
-        assertEquals(Set.of("JDoe", "with references"), spied.namesOf(jane, List.copyOf(found.keySet())));
+        assertEquals(new LdapAuthenticationService.Names(Set.of("JDoe", "with references"), Set.of("both", "many")),
+                spied.namesOf(jane, List.copyOf(found.keySet())));
 
         found.put("broken", results(new CommunicationException()));
         assertThrows(CommunicationException.class, () -> spied.namesOf(jane, List.of("broken")));
-        assertEquals(Set.of(), service.namesOf(jane, List.of()), "nothing to ask");
+        assertEquals(new LdapAuthenticationService.Names(Set.of(), Set.of()), service.namesOf(jane, List.of()));
     }
 
     @Test

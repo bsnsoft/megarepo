@@ -3,6 +3,7 @@ package de.bsnsoft.megarepo.app.network;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import de.bsnsoft.megarepo.app.hosted.HostedRepositoryTestBase;
+import de.bsnsoft.megarepo.security.ldap.LdapAuthenticationService.Names;
 import de.bsnsoft.megarepo.security.ldap.LdapAuthenticationService.Standing;
 import de.bsnsoft.megarepo.security.ldap.LdapAuthenticationService;
 import de.bsnsoft.megarepo.security.ldap.LdapUserInfo;
@@ -29,6 +30,7 @@ import javax.naming.CommunicationException;
 import org.springframework.test.context.TestPropertySource;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.when;
 
@@ -44,6 +46,11 @@ class LdapRolesEndToEndTest extends HostedRepositoryTestBase {
 
     @Autowired
     private JdbcTemplate jdbc;
+
+    @BeforeEach
+    void nobodyHasSeveralAccounts() throws Exception {
+        when(directory.namesOf(any(), any())).thenReturn(new Names(Set.of(), Set.of()));
+    }
 
     @BeforeEach
     void createRole() {

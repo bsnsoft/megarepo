@@ -65,13 +65,15 @@ final class TestDirectory extends LdapAuthenticationService {
     }
 
     @Override
-    public Set<String> namesOf(LdapUserInfo entry, Collection<String> names) throws NamingException {
+    public Names namesOf(LdapUserInfo entry, Collection<String> names) throws NamingException {
         questions += names.size();
         if (!answersQuestions && !names.isEmpty()) {
             throw new CommunicationException("connection reset");
         }
-        return names.stream()
-                .filter(name -> search(name).stream().map(LdapUserInfo::dn).toList().equals(List.of(entry.dn())))
-                .collect(Collectors.toSet());
+        return new Names(
+                names.stream()
+                        .filter(name -> search(name).stream().map(LdapUserInfo::dn).toList().equals(List.of(entry.dn())))
+                        .collect(Collectors.toSet()),
+                names.stream().filter(name -> search(name).size() > 1).collect(Collectors.toSet()));
     }
 }

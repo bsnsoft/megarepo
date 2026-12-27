@@ -847,6 +847,9 @@ ignores accents as well. All of them lead to the same account. It has the name f
   directory accepts the password. It has the roles of its groups then, those assigned by hand are gone.
 - **An entry with several names**, that is several values of the attribute, is one person. A new account
   gets the name that is in the DN, or else the first in the order of the alphabet.
+- **A name should lead to one entry only.** If it leads to several, for example in different branches of the
+  directory, nobody gets into the account of that name with another spelling, and a lock counts for all
+  of them.
 - **If the directory changes the name of somebody**, that is a new account for MegaRepo. Lock the old
   and the new one if the person has to stay out.
 - **The account in the settings of the LDAP server must be allowed to read the attribute with the user

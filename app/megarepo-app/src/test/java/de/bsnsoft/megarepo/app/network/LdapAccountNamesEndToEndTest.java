@@ -3,6 +3,7 @@ package de.bsnsoft.megarepo.app.network;
 import com.fasterxml.jackson.databind.JsonNode;
 import de.bsnsoft.megarepo.app.hosted.HostedRepositoryTestBase;
 import de.bsnsoft.megarepo.security.ldap.LdapAuthenticationService;
+import de.bsnsoft.megarepo.security.ldap.LdapAuthenticationService.Names;
 import de.bsnsoft.megarepo.security.ldap.LdapAuthenticationService.Standing;
 import de.bsnsoft.megarepo.security.ldap.LdapUserInfo;
 import org.junit.jupiter.api.BeforeEach;
@@ -63,9 +64,9 @@ class LdapAccountNamesEndToEndTest extends HostedRepositoryTestBase {
         when(directory.lookUp(any(), any())).thenAnswer(call -> find(call.getArgument(0))
                 .map(entry -> new Standing(entry, entry.groups(), SERVER))
                 .orElse(new Standing(null, Set.of(), SERVER)));
-        when(directory.namesOf(any(), any())).thenAnswer(call -> call.<Collection<String>>getArgument(1).stream()
+        when(directory.namesOf(any(), any())).thenAnswer(call -> new Names(call.<Collection<String>>getArgument(1).stream()
                 .filter(name -> find(name).equals(Optional.of(call.<LdapUserInfo>getArgument(0))))
-                .collect(Collectors.toSet()));
+                .collect(Collectors.toSet()), Set.of()));
     }
 
     /** Everybody is in it, and a member of a group that makes them an administrator. */
@@ -144,29 +145,29 @@ class LdapAccountNamesEndToEndTest extends HostedRepositoryTestBase {
     @Test
     @DisplayName("if one of several accounts is locked, sessions and remembered passwords of the others end at once")
     void severalAccounts(CapturedOutput output) {
-        oldAccount("tina");
-        oldAccount("Tina");
-        String token = session("Tina");
+        oldAccount("undine");
+        oldAccount("Undine");
+        String token = session("Undine");
         assertThat(as("Bearer " + token)).isEqualTo(200);
-        assertThat(build("Tina", PASSWORD)).isEqualTo(200);
-        assertThat(user("Tina").path("sameNameAs")).extracting(JsonNode::asText).containsExactly("tina");
+        assertThat(build("Undine", PASSWORD)).isEqualTo(200);
+        assertThat(user("Undine").path("sameNameAs")).extracting(JsonNode::asText).containsExactly("undine");
         assertThat(user("admin").path("sameNameAs")).isEmpty();
 
-        setStatus("tina", "LOCKED");
+        setStatus("undine", "LOCKED");
 
         assertThat(as("Bearer " + token)).isEqualTo(401);
-        assertThat(build("Tina", PASSWORD)).isEqualTo(401);
-        assertThat(build("TINA", PASSWORD)).isEqualTo(401);
-        assertThat(output).contains("'Tina' cannot be used: it is the same person in the directory as the account "
-                + "'tina', which is LOCKED");
-        assertThat(user("Tina").path("status").asText()).as("nobody has touched it").isEqualTo("ACTIVE");
+        assertThat(build("Undine", PASSWORD)).isEqualTo(401);
+        assertThat(build("UNDINE", PASSWORD)).isEqualTo(401);
+        assertThat(output).contains("'Undine' cannot be used: it is the same person in the directory as the account "
+                + "'undine', which is LOCKED");
+        assertThat(user("Undine").path("status").asText()).as("nobody has touched it").isEqualTo("ACTIVE");
         application.publishEvent(new ApplicationReadyEvent(
                 mock(org.springframework.boot.SpringApplication.class), null, null, Duration.ZERO));
-        assertThat(output).contains("'Tina' (ACTIVE)", "'tina' (LOCKED)", "differ only in what most directories ignore");
+        assertThat(output).contains("'Undine' (ACTIVE)", "'undine' (LOCKED)", "differ only in what most directories ignore");
 
-        setStatus("tina", "ACTIVE");
+        setStatus("undine", "ACTIVE");
         assertThat(as("Bearer " + token)).as("a session that has ended does not come back").isEqualTo(401);
-        assertThat(build("Tina", PASSWORD)).isEqualTo(200);
+        assertThat(build("Undine", PASSWORD)).isEqualTo(200);
     }
 
     @Test
@@ -181,7 +182,7 @@ class LdapAccountNamesEndToEndTest extends HostedRepositoryTestBase {
         assertThat(isKnown("admin")).isFalse();
         assertThat(isKnown("Admin")).isTrue();
         assertThat(isKnown("ADMIN")).as("leads to the LDAP account").isTrue();
-        assertThat(isKnown("nobody")).isFalse();
+        assertThat(isKnown("nemo")).isFalse();
     }
 
     private boolean isKnown(String name) {

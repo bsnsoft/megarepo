@@ -119,42 +119,51 @@ public class LdapAuthenticationService {
     }
 
     /**
-     * Those of the names under which the server finds this entry and no other. It alone knows whether
-     * "Jane Doe" and "jane  doe" are the same for it.
+     * What a server finds under some names.
+     *
+     * @param ofEntry   those that lead to the entry in question and to no other
+     * @param ambiguous those that lead to several, so this one may be among them
+     */
+    public record Names(Set<String> ofEntry, Set<String> ambiguous) {}
+
+    /**
+     * Asks which of these names stand for an entry. The server alone knows whether "Jane Doe" and
+     * "jane  doe" are the same for it.
      *
      * @throws NamingException if there is no answer for one of them
      */
-    public Set<String> namesOf(LdapUserInfo entry, Collection<String> names) throws NamingException {
+    public Names namesOf(LdapUserInfo entry, Collection<String> names) throws NamingException {
         if (names.isEmpty()) {
-            return Set.of();
+            return new Names(Set.of(), Set.of());
         }
         LdapServerEntity server = serverOf(entry.server());
         LdapContext ctx = null;
         try {
             ctx = createContext(server);
-            Set<String> found = new HashSet<>();
+            Set<String> ofEntry = new HashSet<>();
+            Set<String> ambiguous = new HashSet<>();
             for (String name : names) {
-                if (isOnlyEntry(search(ctx, server, name, 2), entry.dn())) {
-                    found.add(name);
+                List<String> found = upToTwo(search(ctx, server, name, 2));
+                if (found.size() > 1) {
+                    ambiguous.add(name);
+                } else if (found.contains(entry.dn())) {
+                    ofEntry.add(name);
                 }
             }
-            return found;
+            return new Names(ofEntry, ambiguous);
         } finally {
             closeQuietly(ctx);
         }
     }
 
-    private static boolean isOnlyEntry(NamingEnumeration<SearchResult> results, String dn) throws NamingException {
-        boolean found = false;
+    private static List<String> upToTwo(NamingEnumeration<SearchResult> results) throws NamingException {
+        List<String> found = new ArrayList<>();
         try {
-            while (results.hasMore()) {
-                if (found || !results.next().getNameInNamespace().equals(dn)) {
-                    return false;
-                }
-                found = true;
+            while (found.size() < 2 && results.hasMore()) {
+                found.add(results.next().getNameInNamespace());
             }
         } catch (SizeLimitExceededException e) {
-            return false; // There are more.
+            found.add("one more than the server is willing to say");
         } catch (PartialResultException e) {
             // All that this server has. The rest are references to others, which the entry is not from.
         }

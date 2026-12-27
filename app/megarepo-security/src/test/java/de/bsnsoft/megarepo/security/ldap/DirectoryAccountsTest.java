@@ -226,6 +226,23 @@ class DirectoryAccountsTest {
         assertRefused("p");
     }
 
+    @Test
+    @DisplayName("a locked account whose name leads to two entries is locked for both")
+    void lockedNameOfTwoEntries() {
+        directory.add("jdoe");
+        directory.add("jdoe");
+        UserEntity account = ldapAccount("jdoe", "ACTIVE");
+        ldapAccount("JDoe", "ACTIVE");
+        assertThat(login("JDoe").getName()).isEqualTo("JDoe");
+
+        account.setStatus("LOCKED");
+        changed();
+
+        assertRefused("JDoe");
+        assertRefused("jDOE");
+        assertThat(sessions.ask("JDoe", TestDirectory.SERVER)).isInstanceOf(Answer.Locked.class);
+    }
+
     // ---- Several names, or none ----
 
     @Test

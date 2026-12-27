@@ -8,6 +8,7 @@ import de.bsnsoft.megarepo.database.repository.UserJpaRepository;
 import de.bsnsoft.megarepo.database.repository.UserJpaRepository.AccountName;
 import de.bsnsoft.megarepo.security.auth.DirectoryCheck;
 import de.bsnsoft.megarepo.security.auth.VerifiedPasswords.Login;
+import de.bsnsoft.megarepo.security.ldap.LdapAuthenticationService.Names;
 import de.bsnsoft.megarepo.security.rbac.AccessData;
 import de.bsnsoft.megarepo.security.rbac.Account;
 import org.slf4j.Logger;
@@ -23,13 +24,14 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * Which accounts belong to an entry of a directory, and which one its owner logs in to.
@@ -78,17 +80,24 @@ class DirectoryAccounts {
     /**
      * The accounts that go by a name of the entry.
      *
-     * @param own   those from a directory. They belong to it
-     * @param local those that do not
+     * @param own    those from a directory. They belong to it
+     * @param shared those from a directory whose name also leads to other entries. Nobody gets into
+     *     one of them because of that, but if one is locked, this entry may be the one that is meant
+     * @param local  those that are not from a directory
      */
-    record Found(List<AccountName> own, List<AccountName> local) {
+    record Found(List<AccountName> own, List<AccountName> shared, List<AccountName> local) {
 
+        /** Those that are locked together: if one is, none can be used. */
         Set<String> names() {
-            return own.stream().map(AccountName::getUserId).collect(Collectors.toCollection(TreeSet::new));
+            return Stream.concat(own.stream(), shared.stream())
+                    .map(AccountName::getUserId)
+                    .collect(Collectors.toCollection(TreeSet::new));
         }
 
-        List<AccountName> locked() {
-            return own.stream().filter(account -> isLocked(account.getStatus())).toList();
+        Optional<AccountName> locked() {
+            return Stream.concat(own.stream(), shared.stream())
+                    .filter(account -> isLocked(account.getStatus()))
+                    .findFirst();
         }
     }
 
@@ -107,13 +116,21 @@ class DirectoryAccounts {
                 .map(AccountName::getUserId)
                 .filter(name -> !name.equals(foundBy))
                 .collect(Collectors.toCollection(TreeSet::new));
-        Set<String> same = new HashSet<>(directory.namesOf(entry, toAsk));
-        same.add(foundBy);
-        return alike.stream()
-                .filter(account -> same.contains(account.getUserId()))
-                .collect(Collectors.collectingAndThen(
-                        Collectors.partitioningBy(account -> Account.isFromDirectory(account.getSource())),
-                        sides -> new Found(sides.get(true), sides.get(false))));
+        Names names = directory.namesOf(entry, toAsk);
+        var found = new Found(new ArrayList<>(), new ArrayList<>(), new ArrayList<>());
+        for (AccountName account : alike) {
+            String name = account.getUserId();
+            boolean ofEntry = name.equals(foundBy) || names.ofEntry().contains(name);
+            if (!ofEntry && !names.ambiguous().contains(name)) {
+                continue; // Somebody else, or nobody any more.
+            }
+            if (!Account.isFromDirectory(account.getSource())) {
+                found.local().add(account);
+            } else {
+                (ofEntry ? found.own() : found.shared()).add(account);
+            }
+        }
+        return found;
     }
 
     private static List<String> namesOf(LdapUserInfo entry, String foundBy) {
@@ -140,14 +157,14 @@ class DirectoryAccounts {
                     + "locked, none can be used", found.names(), entry.dn());
         }
 
-        Set<String> names = found.names();
-        boolean isNew = names.isEmpty();
-        if (isNew) {
-            names = Set.of(nameForNewAccount(entry, typed, found.local()));
+        Set<String> own = found.own().stream().map(AccountName::getUserId).collect(Collectors.toSet());
+        String newName = own.isEmpty() ? nameForNewAccount(entry, typed, found.local()) : null;
+        Set<String> together = found.names();
+        if (newName != null) {
+            together.add(newName);
         }
-        Set<String> belonging = names;
-        UserEntity account = transaction.execute(status -> store(belonging, isNew, entry, typed));
-        return new Login(Account.of(account), new DirectoryCheck(entry.server(), Instant.now(), Set.copyOf(names)));
+        UserEntity account = transaction.execute(status -> store(together, own, newName, entry, typed));
+        return new Login(Account.of(account), new DirectoryCheck(entry.server(), Instant.now(), Set.copyOf(together)));
     }
 
     /**
@@ -168,24 +185,31 @@ class DirectoryAccounts {
         return entry.names().getFirst();
     }
 
-    /** With the rows locked, because an administrator may be locking the account at this moment. */
-    private UserEntity store(Set<String> names, boolean isNew, LdapUserInfo entry, String typed) {
-        List<UserEntity> accounts = users.findAllForUpdate(names);
+    /**
+     * With the rows locked, because an administrator may be locking an account at this moment.
+     *
+     * @param together the accounts of which none may be locked, and the new one
+     * @param own      the accounts to log in to
+     * @param newName  the name for a new account if there is none, or else {@code null}
+     */
+    private UserEntity store(Set<String> together, Set<String> own, String newName, LdapUserInfo entry, String typed) {
+        List<UserEntity> accounts = users.findAllForUpdate(together);
         for (UserEntity account : accounts) {
             if (isLocked(account.getStatus())) {
                 reportLocked(typed, account.getUserId(), account.getStatus());
                 throw new BadCredentialsException("User account is " + account.getStatus() + ": " + account.getUserId());
             }
         }
-        if (isNew) {
-            if (!accounts.isEmpty()) {
+        if (newName != null) {
+            if (accounts.stream().anyMatch(account -> account.getUserId().equals(newName))) {
                 report(Level.WARN, "'{}' gets no account: '{}' is taken, but the directory does not find {} alone "
-                        + "under that name", typed, accounts.getFirst().getUserId(), entry.dn());
+                        + "under that name", typed, newName, entry.dn());
                 throw refused();
             }
             return roles.save(newAccount(entry), true, entry.groups());
         }
         UserEntity account = accounts.stream()
+                .filter(candidate -> own.contains(candidate.getUserId()))
                 .filter(candidate -> Account.isFromDirectory(candidate.getSource()))
                 .min(byPreference(entry, typed))
                 .orElseThrow(DirectoryAccounts::refused); // Deleted in this moment. The next login creates it.

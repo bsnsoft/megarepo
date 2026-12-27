@@ -7,6 +7,7 @@ import de.bsnsoft.megarepo.security.auth.VerifiedPasswords;
 import de.bsnsoft.megarepo.security.auth.ratelimit.KnownLogins;
 import de.bsnsoft.megarepo.security.auth.ratelimit.LoginRateLimiter;
 import de.bsnsoft.megarepo.security.auth.ratelimit.TooManyLoginAttemptsException;
+import de.bsnsoft.megarepo.security.ldap.LdapAuthenticationService.Names;
 import de.bsnsoft.megarepo.security.rbac.AccessChangedEvent;
 import de.bsnsoft.megarepo.security.rbac.AccessData;
 import de.bsnsoft.megarepo.security.rbac.AccessFixture;
@@ -231,7 +232,8 @@ class LdapAwareAuthenticationProviderTest {
     private void directoryKnows(String typed, String user, Set<String> groups) {
         lenient().when(directory.authenticate(typed, DIRECTORY_PASSWORD)).thenReturn(Optional.of(entry(user, groups)));
         try {
-            lenient().when(directory.namesOf(entry(user, groups), Set.of(user))).thenReturn(Set.of(user));
+            lenient().when(directory.namesOf(entry(user, groups), Set.of(user)))
+                    .thenReturn(new Names(Set.of(user), Set.of()));
         } catch (NamingException e) {
             throw new AssertionError(e);
         }
