@@ -22,6 +22,10 @@ import de.bsnsoft.megarepo.format.maven.metadata.MavenMetadataMerger;
 import de.bsnsoft.megarepo.format.maven.policy.LayoutValidator;
 import de.bsnsoft.megarepo.format.maven.policy.ValidationException;
 import de.bsnsoft.megarepo.format.maven.policy.VersionPolicyEnforcer;
+import de.bsnsoft.megarepo.repository.DownloadTracker;
+import de.bsnsoft.megarepo.repository.RepositoryMetrics;
+import de.bsnsoft.megarepo.repository.firewall.FirewallUploadGate;
+import de.bsnsoft.megarepo.repository.hosted.WritePolicyGuard;
 import de.bsnsoft.megarepo.repository.proxy.ProxyCacheChecker;
 import de.bsnsoft.megarepo.repository.proxy.ProxyFetchService;
 import de.bsnsoft.megarepo.storage.BlobStoreManager;
@@ -60,12 +64,16 @@ public class MavenRequestHandler implements FormatRequestHandler {
     private final LayoutValidator layoutValidator;
     private final MavenMetadataMerger metadataMerger;
     private final MavenMetadataGenerator metadataGenerator;
+    private final FirewallUploadGate firewall;
 
     @Autowired(required = false)
     private ProxyFetchService proxyFetchService;
 
     @Autowired(required = false)
     private ProxyCacheChecker proxyCacheChecker;
+
+    @Autowired(required = false)
+    private DownloadTracker downloadTracker;
 
     public MavenRequestHandler(
             AssetJpaRepository assetRepository,
@@ -76,7 +84,8 @@ public class MavenRequestHandler implements FormatRequestHandler {
             VersionPolicyEnforcer versionPolicyEnforcer,
             LayoutValidator layoutValidator,
             MavenMetadataMerger metadataMerger,
-            MavenMetadataGenerator metadataGenerator) {
+            MavenMetadataGenerator metadataGenerator,
+            FirewallUploadGate firewall) {
         this.assetRepository = assetRepository;
         this.componentRepository = componentRepository;
         this.blobStoreManager = blobStoreManager;
@@ -86,6 +95,7 @@ public class MavenRequestHandler implements FormatRequestHandler {
         this.layoutValidator = layoutValidator;
         this.metadataMerger = metadataMerger;
         this.metadataGenerator = metadataGenerator;
+        this.firewall = firewall;
     }
 
     @Override
@@ -101,6 +111,11 @@ public class MavenRequestHandler implements FormatRequestHandler {
     @Override
     public FormatResponse handleHostedPut(RepositoryConfig repo, String path, HttpServletRequest request) {
         try {
+            Optional<FormatResponse> refusal = refuseStore(repo, path);
+            if (refusal.isPresent()) {
+                WritePolicyGuard.drain(request.getInputStream());
+                return refusal.get();
+            }
             return putContent(
                     repo,
                     path,
@@ -112,6 +127,32 @@ public class MavenRequestHandler implements FormatRequestHandler {
         } catch (IOException e) {
             return new ErrorResponse(500, "Failed to read upload: " + e.getMessage());
         }
+    }
+
+    /**
+     * The refusal if the write policy does not let this path be stored now.
+     *
+     * <p>Metadata and snapshots are written again with every deployment. Checksums are computed
+     * here and an uploaded one is never stored, so there is nothing it could replace.
+     */
+    Optional<FormatResponse> refuseStore(RepositoryConfig repo, String path) {
+        boolean replaceable = isMetadataPath(path)
+                || checksumFileHandler.isChecksumPath(path)
+                || coordinateExtractor.extractFromPath(path)
+                        .filter(coords -> versionPolicyEnforcer.isSnapshotVersion(coords.version()))
+                        .isPresent();
+        return replaceable
+                ? WritePolicyGuard.refuseWrite(repo)
+                : WritePolicyGuard.refuseStore(repo, assetRepository.findByRepositoryIdAndPath(repo.id(), path));
+    }
+
+    /** Throws if the repository firewall refuses the component. Metadata and checksums are none. */
+    void askFirewall(RepositoryConfig repo, String path) {
+        if (isMetadataPath(path) || checksumFileHandler.isChecksumPath(path)) {
+            return;
+        }
+        coordinateExtractor.extractFromPath(path)
+                .ifPresent(coords -> firewall.check(repo, path, coords, () -> null));
     }
 
     /**
@@ -128,6 +169,11 @@ public class MavenRequestHandler implements FormatRequestHandler {
             String contentType,
             String username,
             String clientIp) {
+        Optional<FormatResponse> refusal = refuseStore(repo, path);
+        if (refusal.isPresent()) {
+            return refusal.get();
+        }
+
         // Ignore checksum uploads - we compute checksums, don't store them
         if (checksumFileHandler.isChecksumPath(path)) {
             return new CreatedResponse(path, Map.of());
@@ -160,6 +206,7 @@ public class MavenRequestHandler implements FormatRequestHandler {
             return new ErrorResponse(400, e.getMessage());
         }
 
+        askFirewall(repo, path);
         return storeAsset(repo, path, content, contentLength, contentType, username, clientIp, coords);
     }
 
@@ -201,36 +248,47 @@ public class MavenRequestHandler implements FormatRequestHandler {
                 expired = proxyCacheChecker != null && proxyCacheChecker.isExpired(asset, repo);
             }
             if (!expired) {
-                log.debug("Maven proxy cache hit for repo={} path={}", repo.name(), path);
-                return serveCachedAsset(repo, asset);
+                FormatResponse cached = serveCachedAsset(repo, asset);
+                if (!cached.isNotFound()) {
+                    log.debug("Maven proxy cache hit for repo={} path={}", repo.name(), path);
+                    RepositoryMetrics.countCacheHit();
+                    return cached;
+                }
+                // The row outlived its blob. The upstream still has the artifact.
             }
-            log.debug("Maven proxy cache expired for repo={} path={}", repo.name(), path);
+            log.debug("Maven proxy cache expired or unreadable for repo={} path={}", repo.name(), path);
         }
 
         // Delegate to ProxyFetchService for remote fetch
         if (proxyFetchService != null) {
             Optional<FormatResponse> fetched = proxyFetchService.fetchAndCache(repo, path, coordinateExtractor);
             if (fetched.isPresent()) {
-                FormatResponse response = fetched.get();
-                // Stale-while-revalidate: if upstream returned an error but we have stale cache, serve stale
-                if (response instanceof ErrorResponse err
-                        && err.statusCode() >= 500
-                        && cachedAsset.isPresent()
-                        && cachedAsset.get().getBlobRef() != null) {
-                    log.info(
-                            "Upstream error ({}), serving stale cache for repo={} path={}",
-                            err.statusCode(),
-                            repo.name(),
-                            path);
-                    return serveCachedAsset(repo, cachedAsset.get());
-                }
-                return response;
+                return staleOr(repo, cachedAsset, fetched.get());
             }
             return new NotFoundResponse("Asset not found on remote: " + path);
         }
 
         // Fallback: if ProxyFetchService not available, just do local lookup
         return lookupAsset(repo, path);
+    }
+
+    /**
+     * Stale-while-revalidate: if the upstream could not answer but an expired copy is
+     * cached, that copy is served.
+     */
+    private FormatResponse staleOr(
+            RepositoryConfig repo, Optional<AssetEntity> cachedAsset, FormatResponse response) {
+        if (response.isServerError()
+                && cachedAsset.isPresent()
+                && cachedAsset.get().getBlobRef() != null) {
+            FormatResponse stale = serveCachedAsset(repo, cachedAsset.get());
+            if (!stale.isNotFound()) {
+                log.info("Upstream unavailable, serving stale cache for repo={} path={}",
+                        repo.name(), cachedAsset.get().getPath());
+                return stale;
+            }
+        }
+        return response;
     }
 
     @Override
@@ -259,8 +317,8 @@ public class MavenRequestHandler implements FormatRequestHandler {
         List<MavenMetadataModel> metadataModels = new ArrayList<>();
         for (FormatResponse response : memberResponses) {
             if (response instanceof ContentResponse content) {
-                try {
-                    byte[] bytes = content.content().readAllBytes();
+                try (InputStream member = content.content()) {
+                    byte[] bytes = member.readAllBytes();
                     String xml = new String(bytes, StandardCharsets.UTF_8);
                     MavenMetadataModel model = metadataGenerator.parseFromXml(xml);
                     metadataModels.add(model);
@@ -336,6 +394,14 @@ public class MavenRequestHandler implements FormatRequestHandler {
                 return new ErrorResponse(500, "Failed to store blob");
             }
 
+            // Another upload of the same file may have finished while this one was transferred.
+            Optional<FormatResponse> refusal = refuseStore(repo, path);
+            if (refusal.isPresent()) {
+                storedBlob.get().close();
+                blobStore.delete(blobRef);
+                return refusal.get();
+            }
+
             Instant now = Instant.now();
             try (Blob blob = storedBlob.get()) {
                 AssetEntity asset =
@@ -401,8 +467,9 @@ public class MavenRequestHandler implements FormatRequestHandler {
         }
 
         Blob blob = blobOpt.get();
-        asset.setLastDownloaded(Instant.now());
-        assetRepository.save(asset);
+        if (downloadTracker != null) {
+            downloadTracker.recordDownload(asset);
+        }
 
         String contentType = asset.getContentType() != null ? asset.getContentType() : DEFAULT_CONTENT_TYPE;
         long size = asset.getSize() != null ? asset.getSize() : blob.properties().size();

@@ -33,6 +33,12 @@ spring:
     enabled: true
     locations: classpath:db/migration
     placeholder-replacement: false
+    # Refuse to start on a database that a newer version has migrated (Flyway's own
+    # default is "*:future", which lets it pass). See SchemaVersionGuard.
+    ignore-migration-patterns: ""
+    # Released migrations only ever get higher numbers. A database with a gap comes from
+    # a development branch and is not repaired silently.
+    out-of-order: false
   http:
     converters:
       # Spring Boot 4 defaults to Jackson 3 (tools.jackson). The code base still uses
@@ -61,6 +67,8 @@ server:
   shutdown: graceful
   compression:
     enabled: true
+    # The defaults of Spring Boot plus the abbreviated npm package document.
+    mime-types: text/html,text/xml,text/plain,text/css,text/javascript,application/javascript,application/json,application/xml,application/vnd.npm.install-v1+json
   forward-headers-strategy: native
   ssl:
     enabled: false
@@ -97,9 +105,10 @@ management:
       application: megarepo
 
 megarepo:
+  # Everything MegaRepo keeps on disk: the blob stores (unless one has an absolute path)
+  # and admin.password. Relative to the working directory. The absolute path of every
+  # blob store is logged at startup.
   data-directory: ./data
-  blob-stores:
-    default-path: ./data/blobs/default
   security:
     jwt:
       # Leave empty to have a random secret generated on first start and kept in
@@ -110,16 +119,40 @@ megarepo:
       # additionally renews the token periodically while it is open (sliding
       # session), so active users are never logged out mid-work.
       access-token-expiry: 12h
-      refresh-token-expiry: 7d
     # Password of "admin" on a new installation. Leave empty to have a random one
     # generated and written to <data-directory>/admin.password. Applied only while
     # nobody has chosen a password; never overwrites one.
     default-admin-password: ""
+  audit:
+    # Days to keep entries of the audit log. A daily task deletes older ones.
+    # 0 keeps them forever.
+    retention-days: 180
+    # Entries are written in the background. This many may wait before requests
+    # write theirs themselves; none is dropped.
+    queue-capacity: 10000
+  tasks:
+    # How long a background task stays locked after its instance has died. A task
+    # that is alive extends this itself, so it does not limit how long one may run.
+    lease-duration: 5m
   proxy:
     user-agent: MegaRepo/1.0
-    connect-timeout: 10s
+    # Not repeated: the operating system retries within this time anyway.
+    connect-timeout: 5s
+    # Longest silence tolerated from an upstream: until its response starts, and then
+    # between any two pieces of the body. Not a limit on the whole download.
     read-timeout: 30s
     retry-on-timeout: 1
+    # Requests for an artifact that another request is already fetching wait for that
+    # fetch, this long at most. After that they get a 503 with Retry-After.
+    coalesced-wait-timeout: 5m
+    # An upstream that cannot be connected to or does not answer in time is skipped for
+    # this long, then one request tries it again. Expired cache entries are served in the
+    # meantime. 0 asks it every time.
+    unreachable-pause: 30s
+    # How long a group waits for a proxy to start answering while it has other members to
+    # ask. If none of them has the artifact, it returns to the slow proxy and gives it the
+    # time configured above. 0 always waits that long.
+    group-wait-timeout: 10s
   # Global outbound (egress) proxy for all upstream fetches, e.g. when MegaRepo
   # runs behind a corporate forward proxy that requires authentication.
   # All values can be set via environment variables (MEGAREPO_OUTBOUNDPROXY_HOST etc.).
@@ -223,5 +256,17 @@ megarepo:
       reevaluation-cache-size: 10000
   docker:
     default-repository: docker-hosted
+    gc:
+      # How long the garbage collection (task type docker.gc) leaves layers alone that no
+      # image refers to. A push uploads its layers first and names them last, so this has to
+      # be longer than the longest push. An upload that receives nothing for this long is
+      # given up.
+      grace-period: 24h
+    proxy:
+      # The credentials of a proxy repository are sent to the host of its remote URL only.
+      # Some registries let another host issue the login tokens; list it here to allow
+      # that, as registry-host=token-server-host. Docker Hub (auth.docker.io) is built in.
+      # Example: ["registry.gitlab.com=gitlab.com"]
+      token-servers: []
   license:
     path: ${MEGAREPO_LICENSE_PATH:./megarepo.license}

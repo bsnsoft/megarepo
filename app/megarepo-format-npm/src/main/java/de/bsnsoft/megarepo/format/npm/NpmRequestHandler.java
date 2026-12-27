@@ -3,7 +3,6 @@ package de.bsnsoft.megarepo.format.npm;
 import de.bsnsoft.megarepo.core.format.FormatRequestHandler;
 import de.bsnsoft.megarepo.core.format.FormatResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.ContentResponse;
-import de.bsnsoft.megarepo.core.format.FormatResponse.ErrorResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.NotFoundResponse;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.core.storage.Blob;
@@ -13,7 +12,11 @@ import de.bsnsoft.megarepo.database.entity.AssetEntity;
 import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.format.npm.proxy.NpmProxyUrlRewriter;
 import de.bsnsoft.megarepo.format.npm.publish.NpmPublishHandler;
+import de.bsnsoft.megarepo.format.npm.registry.NpmPackageMaintenance;
 import de.bsnsoft.megarepo.format.npm.registry.NpmPackageMetadataBuilder;
+import de.bsnsoft.megarepo.repository.DownloadTracker;
+import de.bsnsoft.megarepo.repository.RepositoryMetrics;
+import de.bsnsoft.megarepo.repository.RepositoryRouter;
 import de.bsnsoft.megarepo.repository.proxy.ProxyCacheChecker;
 import de.bsnsoft.megarepo.repository.proxy.ProxyFetchService;
 import de.bsnsoft.megarepo.storage.BlobStoreManager;
@@ -25,12 +28,15 @@ import org.springframework.stereotype.Component;
 
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
-import java.time.Instant;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 @Component
 public class NpmRequestHandler implements FormatRequestHandler {
@@ -39,7 +45,7 @@ public class NpmRequestHandler implements FormatRequestHandler {
     private static final String DEFAULT_CONTENT_TYPE = "application/octet-stream";
 
     /** The media type npm and pnpm use to request the abbreviated packument. */
-    static final String ABBREVIATED_MEDIA_TYPE = "application/vnd.npm.install-v1+json";
+    static final String ABBREVIATED_MEDIA_TYPE = NpmPackageMetadataBuilder.ABBREVIATED_MEDIA_TYPE;
 
     /**
      * Cache-path prefix for the abbreviated packument. The full and abbreviated documents are
@@ -50,10 +56,18 @@ public class NpmRequestHandler implements FormatRequestHandler {
      */
     static final String ABBREVIATED_CACHE_PREFIX = ".npm-abbreviated/";
 
+    /** {@code -/package/{name}/dist-tags} and {@code -/package/{name}/dist-tags/{tag}} */
+    private static final Pattern DIST_TAGS_PATH =
+            Pattern.compile("-/package/(@[^/]+/[^/]+|[^/@][^/]*)/dist-tags(?:/([^/]+))?");
+
+    /** {@code {package or tarball}/-rev/{revision}}, how npm addresses what it changes or deletes. */
+    private static final Pattern REVISION_PATH = Pattern.compile("(.+)/-rev/([^/]+)");
+
     private final AssetJpaRepository assetRepository;
     private final BlobStoreManager blobStoreManager;
     private final NpmPackageMetadataBuilder metadataBuilder;
     private final NpmPublishHandler publishHandler;
+    private final NpmPackageMaintenance maintenance;
     private final NpmCoordinateExtractor coordinateExtractor;
     private final NpmProxyUrlRewriter proxyUrlRewriter;
 
@@ -63,17 +77,22 @@ public class NpmRequestHandler implements FormatRequestHandler {
     @Autowired(required = false)
     private ProxyCacheChecker proxyCacheChecker;
 
+    @Autowired(required = false)
+    private DownloadTracker downloadTracker;
+
     public NpmRequestHandler(
             AssetJpaRepository assetRepository,
             BlobStoreManager blobStoreManager,
             NpmPackageMetadataBuilder metadataBuilder,
             NpmPublishHandler publishHandler,
+            NpmPackageMaintenance maintenance,
             NpmCoordinateExtractor coordinateExtractor,
             NpmProxyUrlRewriter proxyUrlRewriter) {
         this.assetRepository = assetRepository;
         this.blobStoreManager = blobStoreManager;
         this.metadataBuilder = metadataBuilder;
         this.publishHandler = publishHandler;
+        this.maintenance = maintenance;
         this.coordinateExtractor = coordinateExtractor;
         this.proxyUrlRewriter = proxyUrlRewriter;
     }
@@ -84,19 +103,32 @@ public class NpmRequestHandler implements FormatRequestHandler {
             return lookupAsset(repo, path);
         }
 
+        Matcher distTags = DIST_TAGS_PATH.matcher(path);
+        if (distTags.matches() && distTags.group(2) == null) {
+            return maintenance.listDistTags(repo, decode(distTags.group(1)));
+        }
+
         // Metadata request: package name lookup
         String packageName = extractPackageName(path);
         if (packageName == null || packageName.isBlank()) {
             return new NotFoundResponse("Invalid package path: " + path);
         }
 
-        String baseUrl = resolveBaseUrl(request);
-        return metadataBuilder.buildMetadata(repo, packageName, baseUrl);
+        return metadataBuilder.buildMetadata(
+                repo, packageName, repositoryUrl(repo, request) + "/", wantsAbbreviatedMetadata(request));
     }
 
     @Override
     public FormatResponse handleHostedPut(RepositoryConfig repo, String path, HttpServletRequest request) {
-        String packageName = extractPackageName(path);
+        Matcher distTags = DIST_TAGS_PATH.matcher(path);
+        if (distTags.matches() && distTags.group(2) != null) {
+            return maintenance.setDistTag(repo, decode(distTags.group(1)), decode(distTags.group(2)), request);
+        }
+
+        // PUT {name}/-rev/{revision} sends the same document as PUT {name}, which carries the
+        // revision in its body as well.
+        Matcher revision = REVISION_PATH.matcher(path);
+        String packageName = extractPackageName(revision.matches() ? revision.group(1) : path);
         if (packageName == null || packageName.isBlank()) {
             return new FormatResponse.ErrorResponse(400, "Invalid package path: " + path);
         }
@@ -106,22 +138,16 @@ public class NpmRequestHandler implements FormatRequestHandler {
 
     @Override
     public FormatResponse handleHostedDelete(RepositoryConfig repo, String path, HttpServletRequest request) {
-        Optional<AssetEntity> assetOpt = assetRepository.findByRepositoryIdAndPath(repo.id(), path);
-        if (assetOpt.isEmpty()) {
-            return new NotFoundResponse("Asset not found: " + path);
+        Matcher distTags = DIST_TAGS_PATH.matcher(path);
+        if (distTags.matches() && distTags.group(2) != null) {
+            return maintenance.removeDistTag(repo, decode(distTags.group(1)), decode(distTags.group(2)));
         }
 
-        AssetEntity asset = assetOpt.get();
-
-        if (asset.getBlobRef() != null) {
-            BlobRef blobRef = BlobRef.parse(asset.getBlobRef());
-            BlobStore blobStore = blobStoreManager.get(repo.blobStoreName());
-            blobStore.delete(blobRef);
+        Matcher revision = REVISION_PATH.matcher(path);
+        if (revision.matches() && !isTarballPath(revision.group(1))) {
+            return maintenance.unpublish(repo, revision.group(1), revision.group(2));
         }
-
-        assetRepository.delete(asset);
-
-        return new ContentResponse(InputStream.nullInputStream(), "application/json", 0, Map.of(), Map.of());
+        return maintenance.unpublishVersion(repo, revision.matches() ? revision.group(1) : path);
     }
 
     @Override
@@ -134,8 +160,13 @@ public class NpmRequestHandler implements FormatRequestHandler {
                 AssetEntity asset = cachedAsset.get();
                 boolean expired = proxyCacheChecker != null && proxyCacheChecker.isExpired(asset, repo);
                 if (!expired) {
-                    log.debug("npm proxy cache hit for repo={} path={}", repo.name(), path);
-                    return serveCachedAsset(repo, asset);
+                    FormatResponse cached = serveCachedAsset(repo, asset);
+                    if (!cached.isNotFound()) {
+                        log.debug("npm proxy cache hit for repo={} path={}", repo.name(), path);
+                        RepositoryMetrics.countCacheHit();
+                        return cached;
+                    }
+                    // The row outlived its blob. The upstream still has the tarball.
                 }
             }
 
@@ -179,8 +210,12 @@ public class NpmRequestHandler implements FormatRequestHandler {
             AssetEntity asset = cachedAsset.get();
             boolean expired = proxyCacheChecker != null && proxyCacheChecker.isMetadataExpired(asset, repo);
             if (!expired) {
-                log.debug("npm proxy metadata cache hit for repo={} path={}", repo.name(), path);
-                return serveRewrittenMetadata(repo, asset, request);
+                FormatResponse cached = serveRewrittenMetadata(repo, asset, request);
+                if (!cached.isNotFound()) {
+                    log.debug("npm proxy metadata cache hit for repo={} path={}", repo.name(), path);
+                    RepositoryMetrics.countCacheHit();
+                    return cached;
+                }
             }
         }
 
@@ -213,18 +248,16 @@ public class NpmRequestHandler implements FormatRequestHandler {
             Optional<AssetEntity> staleCandidate,
             boolean isMetadata,
             HttpServletRequest request) {
-        if (response instanceof ErrorResponse err
-                && err.statusCode() >= 500
+        if (response.isServerError()
                 && staleCandidate.isPresent()
                 && staleCandidate.get().getBlobRef() != null) {
-            log.info(
-                    "Upstream error ({}), serving stale cache for repo={} path={}",
-                    err.statusCode(),
-                    repo.name(),
-                    path);
-            return isMetadata
+            FormatResponse stale = isMetadata
                     ? serveRewrittenMetadata(repo, staleCandidate.get(), request)
                     : serveCachedAsset(repo, staleCandidate.get());
+            if (!stale.isNotFound()) {
+                log.info("Upstream unavailable, serving stale cache for repo={} path={}", repo.name(), path);
+                return stale;
+            }
         }
         if (isMetadata && response instanceof ContentResponse content) {
             return rewriteMetadata(repo, content, request);
@@ -257,9 +290,8 @@ public class NpmRequestHandler implements FormatRequestHandler {
         try (InputStream in = content.content()) {
             byte[] raw = in.readAllBytes();
             String remoteUrl = proxyFetchService.getRemoteUrl(repo);
-            String repoBase = resolveBaseUrl(request) + "/repository/" + repo.name();
-
-            NpmProxyUrlRewriter.RewriteResult result = proxyUrlRewriter.rewrite(raw, remoteUrl, repoBase);
+            NpmProxyUrlRewriter.RewriteResult result = proxyUrlRewriter.rewrite(
+                    raw, remoteUrl, repositoryUrl(repo, request));
             log.debug(
                     "Rewrote {} tarball URL(s) through repo={} for npm proxy metadata",
                     result.rewrittenCount(),
@@ -302,12 +334,25 @@ public class NpmRequestHandler implements FormatRequestHandler {
         return !isTarballPath(path);
     }
 
+    /**
+     * Packuments are not merged: the first member that has the package answers. With the
+     * hosted member first, the public registry is not even asked for an internal package.
+     */
+    @Override
+    public boolean isFirstHitMetadata(String path) {
+        return true;
+    }
+
     @Override
     public Optional<FormatResponse> mergeMetadata(
             RepositoryConfig groupRepo, String path, List<FormatResponse> memberResponses) {
         // npm metadata merging could be implemented for group repositories
         // For now, return the first successful response
         return Optional.empty();
+    }
+
+    private static String decode(String segment) {
+        return URLDecoder.decode(segment.replace("+", "%2B"), StandardCharsets.UTF_8);
     }
 
     private boolean isTarballPath(String path) {
@@ -370,6 +415,14 @@ public class NpmRequestHandler implements FormatRequestHandler {
         return null;
     }
 
+    /**
+     * The address the client uses. Through a group that is the group's: a client has
+     * credentials for the repository it is configured with, not for the members behind it.
+     */
+    private String repositoryUrl(RepositoryConfig repo, HttpServletRequest request) {
+        return resolveBaseUrl(request) + "/repository/" + RepositoryRouter.requestedRepository(request, repo);
+    }
+
     private String resolveBaseUrl(HttpServletRequest request) {
         String scheme = request.getScheme();
         String serverName = request.getServerName();
@@ -417,8 +470,9 @@ public class NpmRequestHandler implements FormatRequestHandler {
         }
 
         Blob blob = blobOpt.get();
-        asset.setLastDownloaded(Instant.now());
-        assetRepository.save(asset);
+        if (downloadTracker != null) {
+            downloadTracker.recordDownload(asset);
+        }
 
         String contentType = asset.getContentType() != null ? asset.getContentType() : DEFAULT_CONTENT_TYPE;
         long size = asset.getSize() != null ? asset.getSize() : blob.properties().size();

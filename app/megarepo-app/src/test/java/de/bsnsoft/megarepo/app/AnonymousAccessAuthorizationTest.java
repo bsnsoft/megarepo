@@ -12,17 +12,21 @@ import de.bsnsoft.megarepo.database.entity.AnonymousAccessSettingsEntity;
 import de.bsnsoft.megarepo.database.entity.UserEntity;
 import de.bsnsoft.megarepo.database.repository.AnonymousAccessJpaRepository;
 import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
-import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
 import de.bsnsoft.megarepo.database.repository.UserJpaRepository;
-import de.bsnsoft.megarepo.format.docker.DockerCoordinateExtractor;
+import de.bsnsoft.megarepo.format.docker.DockerAssets;
+import de.bsnsoft.megarepo.format.docker.DockerComponents;
+import de.bsnsoft.megarepo.format.docker.DockerProperties;
+import de.bsnsoft.megarepo.format.docker.DockerProxy;
 import de.bsnsoft.megarepo.format.docker.DockerRequestHandler;
+import de.bsnsoft.megarepo.format.docker.DockerUploads;
 import de.bsnsoft.megarepo.repository.ActivityBroadcaster;
 import de.bsnsoft.megarepo.repository.AuditService;
+import de.bsnsoft.megarepo.repository.DownloadTracker;
 import de.bsnsoft.megarepo.repository.RepositoryRouter;
+import de.bsnsoft.megarepo.repository.UnreferencedBlobs;
 import de.bsnsoft.megarepo.repository.firewall.FirewallBlockProperties;
 import de.bsnsoft.megarepo.repository.firewall.FirewallDownloadObserver;
 import de.bsnsoft.megarepo.repository.firewall.FirewallEnforcementService;
-import de.bsnsoft.megarepo.repository.firewall.FirewallUploadGate;
 import de.bsnsoft.megarepo.repository.group.GroupHandler;
 import de.bsnsoft.megarepo.repository.nvd.NvdFirewallService;
 import de.bsnsoft.megarepo.rest.advice.GlobalExceptionHandler;
@@ -48,6 +52,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.authentication.AuthenticationProvider;
 import org.springframework.security.authentication.BadCredentialsException;
@@ -59,6 +64,7 @@ import org.springframework.test.context.junit.jupiter.SpringExtension;
 import org.springframework.test.context.web.WebAppConfiguration;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.web.context.WebApplicationContext;
 import org.springframework.web.servlet.config.annotation.EnableWebMvc;
 
@@ -76,6 +82,7 @@ import java.util.regex.Pattern;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -258,7 +265,7 @@ class AnonymousAccessAuthorizationTest {
                     .isEqualTo(201);
             assertThat(send(HttpMethod.POST, UPLOADS, headers).getStatus())
                     .as("Docker push with %s", headers)
-                    .isEqualTo(201);
+                    .isEqualTo(202);
         }
     }
 
@@ -321,7 +328,7 @@ class AnonymousAccessAuthorizationTest {
 
             assertThat(send(HttpMethod.GET, "/v2/", token).getStatus()).isEqualTo(200);
             assertThat(send(HttpMethod.GET, "/repository/docker-hosted/v2/", token).getStatus()).isEqualTo(200);
-            assertThat(send(HttpMethod.POST, UPLOADS, token).getStatus()).isEqualTo(201);
+            assertThat(send(HttpMethod.POST, UPLOADS, token).getStatus()).isEqualTo(202);
             assertThat(send(HttpMethod.GET, TAGS, token).getStatus()).isEqualTo(200);
         }
     }
@@ -500,7 +507,7 @@ class AnonymousAccessAuthorizationTest {
         @Bean
         JwtTokenProvider jwtTokenProvider() {
             return new JwtTokenProvider(
-                    "test-secret-that-is-long-enough-to-sign-hs256", Duration.ofHours(1), Duration.ofHours(1));
+                    "test-secret-that-is-long-enough-to-sign-hs256", Duration.ofHours(1));
         }
 
         @Bean
@@ -561,13 +568,25 @@ class AnonymousAccessAuthorizationTest {
                 BlobStoreManager blobStoreManager,
                 JwtTokenProvider tokenProvider,
                 AuthenticationProvider provider) {
+            // Every image exists and has no tags.
+            var jdbc = mock(JdbcTemplate.class);
+            when(jdbc.queryForObject(anyString(), eq(Boolean.class), any(Object[].class))).thenReturn(true);
+            var assets = mock(AssetJpaRepository.class);
             var dockerHandler = new DockerRequestHandler(
-                    mock(AssetJpaRepository.class),
-                    mock(ComponentJpaRepository.class),
+                    assets,
+                    mock(DockerComponents.class),
+                    new DockerAssets(
+                            jdbc,
+                            mock(PlatformTransactionManager.class),
+                            blobStoreManager,
+                            new UnreferencedBlobs(assets, blobStoreManager)),
+                    new DockerUploads(new DockerProperties(
+                            new DockerProperties.Gc(Duration.ofHours(24)), new DockerProperties.Proxy(List.of()))),
+                    mock(DockerProxy.class),
                     blobStoreManager,
-                    new DockerCoordinateExtractor(),
                     tokenProvider,
-                    provider);
+                    provider,
+                    mock(DownloadTracker.class));
             var formats = new FormatRegistry();
             formats.register(plugin("raw", rawHandler));
             formats.register(plugin("docker", dockerHandler));
@@ -590,7 +609,6 @@ class AnonymousAccessAuthorizationTest {
                     nvdFirewall,
                     mock(FirewallDownloadObserver.class),
                     mock(FirewallEnforcementService.class),
-                    mock(FirewallUploadGate.class),
                     mock(FirewallBlockProperties.class));
         }
 

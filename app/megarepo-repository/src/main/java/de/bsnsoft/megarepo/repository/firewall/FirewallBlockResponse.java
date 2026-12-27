@@ -402,12 +402,9 @@ public final class FirewallBlockResponse {
             out.append("\nNothing is broken and nobody has to do anything: a held component is checked\n");
             out.append("again by itself and released as soon as the reason above no longer applies.\n");
         } else if (context.upload()) {
-            // Saying "the artifact is untouched" here would be a lie: the router
-            // retracts what it wrote before it sends this, so the coordinates are
-            // free again and a re-publish is what the developer will try next.
-            out.append("\nNothing was published — what had been written was removed again, so these\n");
-            out.append("coordinates are still free. Publish a version that is not affected, or ask your\n");
-            out.append("MegaRepo administrator to adjust the firewall policy for this repository.\n");
+            out.append("\nNothing was published, and the repository is unchanged. Publish a version that\n");
+            out.append("is not affected, or ask your MegaRepo administrator to adjust the firewall\n");
+            out.append("policy for this repository.\n");
         } else {
             out.append("\nThe artifact itself is untouched — only this download was refused. Use a version\n");
             out.append("that is not affected, or ask your MegaRepo administrator to adjust the firewall\n");

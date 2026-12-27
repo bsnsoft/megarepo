@@ -15,6 +15,11 @@ import de.bsnsoft.megarepo.database.entity.AssetEntity;
 import de.bsnsoft.megarepo.database.entity.ComponentEntity;
 import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
+import de.bsnsoft.megarepo.repository.DownloadTracker;
+import de.bsnsoft.megarepo.repository.RepositoryMetrics;
+import de.bsnsoft.megarepo.repository.firewall.FirewallUploadGate;
+import de.bsnsoft.megarepo.repository.firewall.UploadBlockedException;
+import de.bsnsoft.megarepo.repository.hosted.WritePolicyGuard;
 import de.bsnsoft.megarepo.repository.proxy.ProxyCacheChecker;
 import de.bsnsoft.megarepo.repository.proxy.ProxyFetchService;
 import de.bsnsoft.megarepo.storage.BlobStoreManager;
@@ -32,6 +37,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.Supplier;
 
 @Component
 public class RawRequestHandler implements FormatRequestHandler {
@@ -44,6 +50,7 @@ public class RawRequestHandler implements FormatRequestHandler {
     private final ComponentJpaRepository componentRepository;
     private final BlobStoreManager blobStoreManager;
     private final RawCoordinateExtractor coordinateExtractor;
+    private final FirewallUploadGate firewall;
 
     @Autowired(required = false)
     private ProxyFetchService proxyFetchService;
@@ -51,15 +58,20 @@ public class RawRequestHandler implements FormatRequestHandler {
     @Autowired(required = false)
     private ProxyCacheChecker proxyCacheChecker;
 
+    @Autowired(required = false)
+    private DownloadTracker downloadTracker;
+
     public RawRequestHandler(
             AssetJpaRepository assetRepository,
             ComponentJpaRepository componentRepository,
             BlobStoreManager blobStoreManager,
-            RawCoordinateExtractor coordinateExtractor) {
+            RawCoordinateExtractor coordinateExtractor,
+            FirewallUploadGate firewall) {
         this.assetRepository = assetRepository;
         this.componentRepository = componentRepository;
         this.blobStoreManager = blobStoreManager;
         this.coordinateExtractor = coordinateExtractor;
+        this.firewall = firewall;
     }
 
     @Override
@@ -70,6 +82,11 @@ public class RawRequestHandler implements FormatRequestHandler {
     @Override
     public FormatResponse handleHostedPut(RepositoryConfig repo, String path, HttpServletRequest request) {
         try {
+            Optional<FormatResponse> refusal = refuseStore(repo, path);
+            if (refusal.isPresent()) {
+                WritePolicyGuard.drain(request.getInputStream());
+                return refusal.get();
+            }
             return putContent(
                     repo,
                     path,
@@ -81,6 +98,17 @@ public class RawRequestHandler implements FormatRequestHandler {
         } catch (IOException e) {
             return new ErrorResponse(500, "Failed to read upload: " + e.getMessage());
         }
+    }
+
+    /** The refusal if the write policy does not let this path be stored now. */
+    Optional<FormatResponse> refuseStore(RepositoryConfig repo, String path) {
+        return WritePolicyGuard.refuseStore(repo, assetRepository.findByRepositoryIdAndPath(repo.id(), path));
+    }
+
+    /** Throws if the repository firewall refuses the file, which only its digest identifies. */
+    void askFirewall(RepositoryConfig repo, String path, Supplier<String> sha256) {
+        coordinateExtractor.extractFromPath(path)
+                .ifPresent(coords -> firewall.check(repo, path, coords, sha256));
     }
 
     /**
@@ -96,14 +124,17 @@ public class RawRequestHandler implements FormatRequestHandler {
             String username,
             String clientIp) {
         try {
+            Optional<FormatResponse> refusal = refuseStore(repo, path);
+            if (refusal.isPresent()) {
+                return refusal.get();
+            }
+
             Optional<ComponentCoordinates> coordinates = coordinateExtractor.extractFromPath(path);
             if (coordinates.isEmpty()) {
                 return new ErrorResponse(400, "Invalid path: " + path);
             }
 
             ComponentCoordinates coords = coordinates.get();
-            ComponentEntity component = findOrCreateComponent(repo, coords);
-
             BlobStore blobStore = blobStoreManager.get(repo.blobStoreName());
             Map<String, String> headers = Map.of("Content-Type", contentType);
             BlobRef blobRef;
@@ -119,6 +150,22 @@ public class RawRequestHandler implements FormatRequestHandler {
                 return new ErrorResponse(500, "Failed to store blob");
             }
 
+            // Another upload of the same file may have finished while this one was transferred.
+            refusal = refuseStore(repo, path);
+            if (refusal.isPresent()) {
+                storedBlob.get().close();
+                blobStore.delete(blobRef);
+                return refusal.get();
+            }
+            try {
+                firewall.check(repo, path, coords, () -> storedBlob.get().properties().checksums().get("sha256"));
+            } catch (UploadBlockedException e) {
+                storedBlob.get().close();
+                blobStore.delete(blobRef);
+                throw e;
+            }
+
+            ComponentEntity component = findOrCreateComponent(repo, coords);
             Instant now = Instant.now();
             try (Blob blob = storedBlob.get()) {
                 AssetEntity asset =
@@ -186,36 +233,47 @@ public class RawRequestHandler implements FormatRequestHandler {
             AssetEntity asset = cachedAsset.get();
             boolean expired = proxyCacheChecker != null && proxyCacheChecker.isExpired(asset, repo);
             if (!expired) {
-                log.debug("Proxy cache hit for repo={} path={}", repo.name(), path);
-                return serveCachedAsset(repo, asset);
+                FormatResponse cached = serveCachedAsset(repo, asset);
+                if (!cached.isNotFound()) {
+                    log.debug("Proxy cache hit for repo={} path={}", repo.name(), path);
+                    RepositoryMetrics.countCacheHit();
+                    return cached;
+                }
+                // The row outlived its blob. The upstream still has the artifact.
             }
-            log.debug("Proxy cache expired for repo={} path={}", repo.name(), path);
+            log.debug("Proxy cache expired or unreadable for repo={} path={}", repo.name(), path);
         }
 
         // Delegate to ProxyFetchService for remote fetch
         if (proxyFetchService != null) {
             Optional<FormatResponse> fetched = proxyFetchService.fetchAndCache(repo, path, coordinateExtractor);
             if (fetched.isPresent()) {
-                FormatResponse response = fetched.get();
-                // Stale-while-revalidate: if upstream returned an error but we have stale cache, serve stale
-                if (response instanceof ErrorResponse err
-                        && err.statusCode() >= 500
-                        && cachedAsset.isPresent()
-                        && cachedAsset.get().getBlobRef() != null) {
-                    log.info(
-                            "Upstream error ({}), serving stale cache for repo={} path={}",
-                            err.statusCode(),
-                            repo.name(),
-                            path);
-                    return serveCachedAsset(repo, cachedAsset.get());
-                }
-                return response;
+                return staleOr(repo, cachedAsset, fetched.get());
             }
             return new NotFoundResponse("Asset not found on remote: " + path);
         }
 
         // Fallback: if ProxyFetchService not available, just do local lookup
         return lookupAsset(repo, path);
+    }
+
+    /**
+     * Stale-while-revalidate: if the upstream could not answer but an expired copy is
+     * cached, that copy is served.
+     */
+    private FormatResponse staleOr(
+            RepositoryConfig repo, Optional<AssetEntity> cachedAsset, FormatResponse response) {
+        if (response.isServerError()
+                && cachedAsset.isPresent()
+                && cachedAsset.get().getBlobRef() != null) {
+            FormatResponse stale = serveCachedAsset(repo, cachedAsset.get());
+            if (!stale.isNotFound()) {
+                log.info("Upstream unavailable, serving stale cache for repo={} path={}",
+                        repo.name(), cachedAsset.get().getPath());
+                return stale;
+            }
+        }
+        return response;
     }
 
     @Override
@@ -246,8 +304,9 @@ public class RawRequestHandler implements FormatRequestHandler {
         }
 
         Blob blob = blobOpt.get();
-        asset.setLastDownloaded(Instant.now());
-        assetRepository.save(asset);
+        if (downloadTracker != null) {
+            downloadTracker.recordDownload(asset);
+        }
 
         String contentType = asset.getContentType() != null ? asset.getContentType() : DEFAULT_CONTENT_TYPE;
         long size = asset.getSize() != null ? asset.getSize() : blob.properties().size();
@@ -288,22 +347,8 @@ public class RawRequestHandler implements FormatRequestHandler {
     }
 
     private ComponentEntity findOrCreateComponent(RepositoryConfig repo, ComponentCoordinates coords) {
-        return componentRepository
-                .findByRepositoryIdAndNamespaceAndNameAndVersion(
-                        repo.id(), coords.namespace(), coords.name(), coords.version())
-                .orElseGet(() -> {
-                    var component = new ComponentEntity();
-                    component.setRepositoryId(repo.id());
-                    component.setFormat(FORMAT);
-                    component.setNamespace(coords.namespace());
-                    component.setName(coords.name());
-                    component.setVersion(coords.version());
-
-                    Instant now = Instant.now();
-                    component.setCreatedAt(now);
-                    component.setUpdatedAt(now);
-                    return componentRepository.save(component);
-                });
+        return componentRepository.findOrCreate(
+                repo.id(), FORMAT, coords.namespace(), coords.name(), coords.version());
     }
 
     private String determineContentType(HttpServletRequest request, String path) {

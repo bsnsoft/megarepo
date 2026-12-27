@@ -139,10 +139,10 @@ class JwtSigningSecretTest {
     }
 
     private static JwtTokenProvider provider(String secret) {
-        return new JwtTokenProvider(secret, Duration.ofMinutes(5), Duration.ofDays(1));
+        return new JwtTokenProvider(secret, Duration.ofMinutes(5));
     }
 
     private static JwtTokenProvider provider(JwtSigningSecret secret) {
-        return new JwtTokenProvider(secret, Duration.ofMinutes(5), Duration.ofDays(1));
+        return new JwtTokenProvider(secret, Duration.ofMinutes(5));
     }
 }

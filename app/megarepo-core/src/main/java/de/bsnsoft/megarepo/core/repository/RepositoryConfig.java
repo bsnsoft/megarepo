@@ -12,4 +12,9 @@ public record RepositoryConfig(
         String blobStoreName,
         Map<String, Object> attributes
 ) {
+
+    /** Whether uploads may be made here, and whether they may replace what is stored. */
+    public WritePolicy writePolicy() {
+        return WritePolicy.of(attributes);
+    }
 }

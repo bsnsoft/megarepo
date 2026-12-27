@@ -18,7 +18,7 @@ class JwtTokenProviderTest {
     @BeforeEach
     void setUp() {
         jwtTokenProvider = new JwtTokenProvider(
-                "test-secret-key-for-unit-tests-minimum-32-bytes", Duration.ofMinutes(30), Duration.ofDays(7));
+                "test-secret-key-for-unit-tests-minimum-32-bytes", Duration.ofMinutes(30));
     }
 
     @Test
@@ -49,15 +49,6 @@ class JwtTokenProviderTest {
     }
 
     @Test
-    void generateRefreshToken_createsValidToken() {
-        String token = jwtTokenProvider.generateRefreshToken("admin");
-
-        assertNotNull(token);
-        assertTrue(jwtTokenProvider.validateToken(token));
-        assertEquals("admin", jwtTokenProvider.getUserIdFromToken(token));
-    }
-
-    @Test
     void validateToken_returnsFalseForInvalidToken() {
         assertFalse(jwtTokenProvider.validateToken("invalid.token.here"));
     }
@@ -70,7 +61,7 @@ class JwtTokenProviderTest {
     @Test
     void validateToken_returnsFalseForExpiredToken() {
         JwtTokenProvider shortLived = new JwtTokenProvider(
-                "test-secret-key-for-unit-tests-minimum-32-bytes", Duration.ofMillis(-1), Duration.ofMillis(-1));
+                "test-secret-key-for-unit-tests-minimum-32-bytes", Duration.ofMillis(-1));
 
         String token = shortLived.generateAccessToken("admin", Set.of("nx-admin"));
 
@@ -78,17 +69,8 @@ class JwtTokenProviderTest {
     }
 
     @Test
-    void getRolesFromToken_returnsEmptySetForRefreshToken() {
-        String token = jwtTokenProvider.generateRefreshToken("admin");
-
-        Set<String> roles = jwtTokenProvider.getRolesFromToken(token);
-
-        assertTrue(roles.isEmpty());
-    }
-
-    @Test
     void generateAccessToken_withShortSecret_padsToMinimumLength() {
-        JwtTokenProvider shortSecret = new JwtTokenProvider("short", Duration.ofMinutes(30), Duration.ofDays(7));
+        JwtTokenProvider shortSecret = new JwtTokenProvider("short", Duration.ofMinutes(30));
 
         String token = shortSecret.generateAccessToken("admin", Set.of("nx-admin"));
 

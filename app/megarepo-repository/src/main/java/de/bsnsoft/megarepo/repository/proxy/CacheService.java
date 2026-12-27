@@ -1,18 +1,15 @@
 package de.bsnsoft.megarepo.repository.proxy;
 
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
-import de.bsnsoft.megarepo.core.storage.BlobRef;
-import de.bsnsoft.megarepo.core.storage.BlobStore;
 import de.bsnsoft.megarepo.database.entity.AssetEntity;
 import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.database.repository.NegativeCacheJpaRepository;
-import de.bsnsoft.megarepo.storage.BlobStoreManager;
+import de.bsnsoft.megarepo.repository.UnreferencedBlobs;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.List;
@@ -26,15 +23,15 @@ public class CacheService {
 
     private final AssetJpaRepository assetRepository;
     private final NegativeCacheJpaRepository negativeCacheRepository;
-    private final BlobStoreManager blobStoreManager;
+    private final UnreferencedBlobs unreferencedBlobs;
 
     public CacheService(
             AssetJpaRepository assetRepository,
             NegativeCacheJpaRepository negativeCacheRepository,
-            BlobStoreManager blobStoreManager) {
+            UnreferencedBlobs unreferencedBlobs) {
         this.assetRepository = assetRepository;
         this.negativeCacheRepository = negativeCacheRepository;
-        this.blobStoreManager = blobStoreManager;
+        this.unreferencedBlobs = unreferencedBlobs;
     }
 
     public CacheInfo getCacheInfo(RepositoryConfig repo) {
@@ -53,42 +50,35 @@ public class CacheService {
         return assetRepository.findByRepositoryId(repoId, pageable);
     }
 
-    @Transactional
     public boolean invalidateAsset(RepositoryConfig repo, String path) {
         var maybeAsset = assetRepository.findByRepositoryIdAndPath(repo.id(), path);
         if (maybeAsset.isEmpty()) {
             return false;
         }
         AssetEntity asset = maybeAsset.get();
-        deleteBlob(repo, asset);
         assetRepository.delete(asset);
+        deleteBlobs(List.of(asset));
         log.info("Invalidated cached asset for repo={} path={}", repo.name(), path);
         return true;
     }
 
-    @Transactional
     public int invalidateAll(RepositoryConfig repo) {
         List<AssetEntity> assets = assetRepository.findAllByRepositoryId(repo.id());
         int count = assets.size();
-        for (AssetEntity asset : assets) {
-            deleteBlob(repo, asset);
-        }
         assetRepository.deleteAll(assets);
         negativeCacheRepository.deleteByRepositoryId(repo.id());
+        deleteBlobs(assets);
         log.info("Invalidated all {} cached assets and negative cache entries for repo={}", count, repo.name());
         return count;
     }
 
-    @Transactional
     public int invalidateByPattern(RepositoryConfig repo, String patternStr) {
         Pattern pattern = Pattern.compile(patternStr);
         List<AssetEntity> assets = assetRepository.findAllByRepositoryId(repo.id());
         List<AssetEntity> matching =
                 assets.stream().filter(a -> pattern.matcher(a.getPath()).matches()).toList();
-        for (AssetEntity asset : matching) {
-            deleteBlob(repo, asset);
-        }
         assetRepository.deleteAll(matching);
+        deleteBlobs(matching);
         log.info(
                 "Invalidated {} cached assets matching pattern '{}' for repo={}",
                 matching.size(),
@@ -97,20 +87,13 @@ public class CacheService {
         return matching.size();
     }
 
-    private void deleteBlob(RepositoryConfig repo, AssetEntity asset) {
-        if (asset.getBlobRef() != null) {
-            try {
-                BlobRef blobRef = BlobRef.parse(asset.getBlobRef());
-                BlobStore blobStore = blobStoreManager.get(repo.blobStoreName());
-                blobStore.delete(blobRef);
-            } catch (Exception e) {
-                log.warn(
-                        "Failed to delete blob for repo={} path={}: {}",
-                        repo.name(),
-                        asset.getPath(),
-                        e.getMessage());
-            }
-        }
+    /**
+     * Call this after the assets have been deleted, and outside of a transaction: the
+     * methods of this class have none of their own, so that every deletion above is
+     * committed when it returns.
+     */
+    private void deleteBlobs(List<AssetEntity> assets) {
+        assets.stream().map(AssetEntity::getBlobRef).distinct().forEach(unreferencedBlobs::delete);
     }
 
     public record CacheInfo(

@@ -7,6 +7,7 @@ import de.bsnsoft.megarepo.core.storage.BlobStore;
 import de.bsnsoft.megarepo.database.entity.AssetEntity;
 import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.database.repository.NegativeCacheJpaRepository;
+import de.bsnsoft.megarepo.repository.UnreferencedBlobs;
 import de.bsnsoft.megarepo.repository.proxy.CacheService.CacheInfo;
 import de.bsnsoft.megarepo.storage.BlobStoreManager;
 import org.junit.jupiter.api.BeforeEach;
@@ -51,7 +52,8 @@ class CacheServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new CacheService(assetRepository, negativeCacheRepository, blobStoreManager);
+        service = new CacheService(
+                assetRepository, negativeCacheRepository, new UnreferencedBlobs(assetRepository, blobStoreManager));
     }
 
     @Test

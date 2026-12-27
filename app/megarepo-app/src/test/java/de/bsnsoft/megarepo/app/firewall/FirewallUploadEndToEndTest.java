@@ -87,16 +87,11 @@ import static org.assertj.core.api.Assertions.assertThat;
  * outcome than any vulnerability this feature prevents, and it is the failure
  * mode a reviewer should see asserted before anything else.
  *
- * <h2>The retraction is the part that breaks</h2>
+ * <h2>A 403 is not evidence</h2>
  *
- * A refusal cannot happen before the write: the component only exists once the
- * format handler has extracted its coordinates, and the layout grammar for that
- * lives in the format module. So a refused publish has to be <em>undone</em> —
- * and "the client got a 403" is not evidence that it was. Every refusal below
- * therefore asserts three separate things: the status, that a subsequent GET is a
- * 404, and that no {@code assets} row survives for the path. The last one is the
- * one that would catch a retraction that deleted the blob and left the row, or
- * deleted from the wrong repository.
+ * The format handler asks the firewall before it stores anything, and "the client got a 403"
+ * does not prove that it did. Every refusal below therefore asserts three separate things: the
+ * status, that a subsequent GET is a 404, and that there is no {@code assets} row for the path.
  *
  * <h2>What is real here</h2>
  *
@@ -175,7 +170,6 @@ class FirewallUploadEndToEndTest {
         registry.add("megarepo.security.jwt.secret", () -> "firewall-upload-end-to-end-test-secret");
         registry.add("megarepo.security.default-admin-password", () -> ADMIN_PASSWORD);
         registry.add("megarepo.data-directory", () -> directory(WORK_DIR.resolve("data")));
-        registry.add("megarepo.blob-stores.default-path", () -> directory(WORK_DIR.resolve("blobs")));
         // Longer than this class can run: an assertion about a publish being
         // refused has to mean the API armed it, never that a cache lapsed.
         registry.add("megarepo.firewall.enforcement.settings-refresh-interval", () -> "10m");
@@ -258,7 +252,7 @@ class FirewallUploadEndToEndTest {
 
     @Test
     @DisplayName("an armed repository refuses the publish and keeps nothing behind")
-    void aDeniedPublishIsRefusedAndRetracted() {
+    void aDeniedPublishIsRefused() {
         arm();
         armRepository();
 
@@ -292,8 +286,7 @@ class FirewallUploadEndToEndTest {
                 .contains(CONTACT);
         assertThat(refused.getBody())
                 .as("and it says publish, not download: the developer is holding a failed "
-                        + "release job, and a body telling them 'the artifact itself is "
-                        + "untouched' would be false — it was written and retracted again")
+                        + "release job, and has no use for a body about a download")
                 .contains("MegaRepo repository firewall: this publish was blocked.")
                 .contains("Nothing was published")
                 .doesNotContain("this download was blocked")
@@ -305,10 +298,8 @@ class FirewallUploadEndToEndTest {
                         + "of both: the release job failed and the component went out anyway")
                 .isEqualTo(HttpStatus.NOT_FOUND);
         assertThat(storedAsset(hostedId, REFUSED))
-                .as("the retraction goes through the format handler's own delete, so the asset "
-                        + "row and the blob go the way a real DELETE would take them — asserted "
-                        + "directly, because a status code cannot tell the difference between "
-                        + "'retracted' and 'retracted from the wrong repository'")
+                .as("asserted directly, because the firewall would hide a stored artifact from "
+                        + "the download above as well")
                 .isEmpty();
 
         // ── The refusal is in the log, written while the client waited ───────
@@ -322,14 +313,11 @@ class FirewallUploadEndToEndTest {
                 .containsEntry("method", "PUT");
         assertThat(recorded.getRepositoryId()).isEqualTo(hostedId);
 
-        // ── What the retraction does *not* clean up ──────────────────────────
+        // ── Not even an empty component ──────────────────────────────────────
         assertThat(componentRow(hostedId, REFUSED))
-                .as("the component row the PUT created outlives the asset: handleHostedDelete "
-                        + "removes the asset and its blob and nothing else. Harmless for the "
-                        + "firewall — with no asset there is nothing to serve and nothing to "
-                        + "resolve — but it is a real leftover, asserted here so that a future "
-                        + "change to the retraction is a deliberate one")
-                .isPresent();
+                .as("the upload is judged before anything is stored, so the refusal leaves the "
+                        + "repository exactly as it was")
+                .isEmpty();
     }
 
     @Test
@@ -350,8 +338,8 @@ class FirewallUploadEndToEndTest {
     }
 
     @Test
-    @DisplayName("through a group the writable member's policy decides, and a refusal retracts from the member")
-    void aPublishThroughAGroupIsJudgedAndRetractedInTheMember() {
+    @DisplayName("through a group the writable member's policy decides, and a refusal leaves nothing in it")
+    void aPublishThroughAGroupIsJudgedInTheMember() {
         arm();
         armRepository();
 
@@ -369,9 +357,7 @@ class FirewallUploadEndToEndTest {
                 .contains("log4j-core@" + REFUSED_VIA_GROUP);
 
         assertThat(storedAsset(hostedId, REFUSED_VIA_GROUP))
-                .as("retracted from the member. Retracting from the group would delete nothing "
-                        + "at all, and the artifact would stay servable through the same URL it "
-                        + "was refused on")
+                .as("nothing is stored in the member")
                 .isEmpty();
         assertThat(storedAsset(groupId, REFUSED_VIA_GROUP))
                 .as("and the group never held a row to begin with")

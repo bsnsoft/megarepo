@@ -4,6 +4,8 @@ import de.bsnsoft.megarepo.core.exception.AccessDeniedException;
 import de.bsnsoft.megarepo.core.exception.ConflictException;
 import de.bsnsoft.megarepo.core.exception.NotFoundException;
 import de.bsnsoft.megarepo.core.exception.ValidationException;
+import de.bsnsoft.megarepo.repository.firewall.FirewallBlockResponse;
+import de.bsnsoft.megarepo.repository.firewall.UploadBlockedException;
 import de.bsnsoft.megarepo.rest.dto.common.ErrorResponse;
 import jakarta.validation.ConstraintViolationException;
 import org.slf4j.Logger;
@@ -28,6 +30,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 
 @RestControllerAdvice
 public class GlobalExceptionHandler {
@@ -116,6 +120,18 @@ public class GlobalExceptionHandler {
             org.springframework.security.access.AccessDeniedException ex) {
         log.warn("Spring Security access denied: {}", ex.getMessage());
         return buildResponse(HttpStatus.FORBIDDEN, "Forbidden", "Access denied");
+    }
+
+    /** An upload the repository firewall refuses, answered like one sent to the repository itself. */
+    @ExceptionHandler(UploadBlockedException.class)
+    public ResponseEntity<String> handleUploadBlocked(UploadBlockedException ex) {
+        log.info("Upload blocked: {}", ex.getMessage());
+        var headers = new HttpHeaders();
+        FirewallBlockResponse.headers(ex.evaluation(), ex.context()).forEach(headers::set);
+        return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                .headers(headers)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(FirewallBlockResponse.body(ex.evaluation(), true, ex.context()));
     }
 
     // --- 404 Not Found ---

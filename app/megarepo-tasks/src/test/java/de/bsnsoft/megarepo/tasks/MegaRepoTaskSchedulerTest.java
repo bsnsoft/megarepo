@@ -5,19 +5,22 @@ import de.bsnsoft.megarepo.database.repository.ScheduledTaskJpaRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Captor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.UUID;
 
-import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.doNothing;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
@@ -30,14 +33,20 @@ class MegaRepoTaskSchedulerTest {
     @Mock
     private ScheduledTaskJpaRepository taskRepository;
 
+    @Mock
+    private TaskRunStore store;
+
+    @Captor
+    private ArgumentCaptor<Instant> firstRun;
+
     private TaskRunner taskRunner;
     private MegaRepoTaskScheduler scheduler;
 
     @BeforeEach
     void setUp() {
         // Real runner (its cron arithmetic is under test), spied so runs can be intercepted.
-        taskRunner = spy(new TaskRunner(taskRepository));
-        scheduler = new MegaRepoTaskScheduler(taskRepository, taskRunner);
+        taskRunner = spy(new TaskRunner(taskRepository, store, Duration.ofMinutes(5)));
+        scheduler = new MegaRepoTaskScheduler(taskRepository, taskRunner, store);
     }
 
     /**
@@ -52,9 +61,8 @@ class MegaRepoTaskSchedulerTest {
 
         scheduler.checkAndRunDueTasks();
 
-        assertNotNull(task.getNextRun(), "seeded task must be given a next run");
-        assertTrue(task.getNextRun().isAfter(Instant.now()), "next run must lie in the future");
-        verify(taskRepository).save(task);
+        verify(store).scheduleFirstRun(eq(task.getId()), firstRun.capture());
+        assertTrue(firstRun.getValue().isAfter(Instant.now()), "next run must lie in the future");
     }
 
     @Test
@@ -67,7 +75,7 @@ class MegaRepoTaskSchedulerTest {
 
         // Scheduling, not stampeding: several long-dormant tasks must not all fire at once
         // on the first pass after an upgrade.
-        verify(taskRunner, never()).runTask(any());
+        verify(taskRunner, never()).runIfDue(any());
     }
 
     @Test
@@ -75,11 +83,11 @@ class MegaRepoTaskSchedulerTest {
         var task = createTask("Purge negative cache", "proxy.negative-cache.purge", "0 */15 * * * ?");
         task.setNextRun(Instant.now().minus(1, ChronoUnit.MINUTES));
         when(taskRepository.findAll()).thenReturn(List.of(task));
-        doNothing().when(taskRunner).runTask(any());
+        doReturn(true).when(taskRunner).runIfDue(any());
 
         scheduler.checkAndRunDueTasks();
 
-        verify(taskRunner).runTask(task.getId());
+        verify(taskRunner).runIfDue(task.getId());
     }
 
     @Test
@@ -90,8 +98,8 @@ class MegaRepoTaskSchedulerTest {
 
         scheduler.checkAndRunDueTasks();
 
-        verify(taskRunner, never()).runTask(any());
-        verify(taskRepository, never()).save(any());
+        verify(taskRunner, never()).runIfDue(any());
+        verify(store, never()).scheduleFirstRun(any(), any());
     }
 
     /**
@@ -106,9 +114,8 @@ class MegaRepoTaskSchedulerTest {
 
         scheduler.checkAndRunDueTasks();
 
-        assertNull(task.getNextRun());
-        verify(taskRunner, never()).runTask(any());
-        verify(taskRepository, never()).save(any());
+        verify(taskRunner, never()).runIfDue(any());
+        verify(store, never()).scheduleFirstRun(any(), any());
     }
 
     @Test
@@ -120,9 +127,8 @@ class MegaRepoTaskSchedulerTest {
 
         scheduler.checkAndRunDueTasks();
 
-        assertNull(task.getNextRun());
-        verify(taskRepository, never()).save(any());
-        verify(taskRunner, never()).runTask(any());
+        verify(store, never()).scheduleFirstRun(any(), any());
+        verify(taskRunner, never()).runIfDue(any());
     }
 
     @Test
@@ -134,9 +140,20 @@ class MegaRepoTaskSchedulerTest {
 
         scheduler.checkAndRunDueTasks();
 
-        assertNull(task.getNextRun());
-        verify(taskRepository, never()).save(any());
-        verify(taskRunner, never()).runTask(any());
+        verify(store, never()).scheduleFirstRun(any(), any());
+        verify(taskRunner, never()).runIfDue(any());
+    }
+
+    /** So that a task whose instance has died is seen as free in the same pass. */
+    @Test
+    void everyPassFirstFreesAbandonedTasks() {
+        when(taskRepository.findAll()).thenReturn(List.of());
+
+        scheduler.checkAndRunDueTasks();
+
+        var order = inOrder(store, taskRepository);
+        order.verify(store).releaseAbandoned(any(), any());
+        order.verify(taskRepository).findAll();
     }
 
     @Test
@@ -146,15 +163,15 @@ class MegaRepoTaskSchedulerTest {
         var due = createTask("Due", "proxy.negative-cache.purge", "0 */15 * * * ?");
         due.setNextRun(Instant.now().minus(1, ChronoUnit.MINUTES));
         when(taskRepository.findAll()).thenReturn(List.of(broken, due));
-        doNothing().when(taskRunner).runTask(any());
+        doReturn(true).when(taskRunner).runIfDue(any());
 
         scheduler.checkAndRunDueTasks();
         scheduler.checkAndRunDueTasks();
 
-        assertNull(broken.getNextRun());
+        verify(store, never()).scheduleFirstRun(any(), any());
         // The broken row must not stop the rest of the pass.
-        verify(taskRunner, never()).runTask(broken.getId());
-        verify(taskRunner, times(2)).runTask(due.getId());
+        verify(taskRunner, never()).runIfDue(broken.getId());
+        verify(taskRunner, times(2)).runIfDue(due.getId());
     }
 
     /** All cron expressions seeded by the Flyway migrations must be parseable by Spring. */
@@ -167,7 +184,7 @@ class MegaRepoTaskSchedulerTest {
 
             scheduler.checkAndRunDueTasks();
 
-            assertNotNull(task.getNextRun(), "cron '" + cron + "' must yield a next run");
+            verify(store).scheduleFirstRun(eq(task.getId()), any());
         }
     }
 

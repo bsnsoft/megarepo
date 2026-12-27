@@ -4,7 +4,7 @@ import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
 import de.bsnsoft.megarepo.database.repository.RepositoryJpaRepository;
 import de.bsnsoft.megarepo.database.repository.UserJpaRepository;
-import io.micrometer.core.instrument.Counter;
+import de.bsnsoft.megarepo.repository.RepositoryMetrics;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.springframework.stereotype.Component;
 
@@ -12,15 +12,10 @@ import org.springframework.stereotype.Component;
  * Registers custom MegaRepo metrics with Micrometer for Prometheus scraping.
  *
  * <p>Gauges are polled lazily by the registry and always reflect current DB state.
- * Counters must be incremented by callers via the accessor methods.</p>
+ * The counters are kept in {@link RepositoryMetrics}.</p>
  */
 @Component
 public class MegaRepoMetrics {
-
-    private final Counter artifactDownloads;
-    private final Counter artifactUploads;
-    private final Counter proxyCacheHits;
-    private final Counter proxyCacheMisses;
 
     public MegaRepoMetrics(
             MeterRegistry registry,
@@ -42,37 +37,7 @@ public class MegaRepoMetrics {
                 userJpaRepository,
                 repo -> repo.countByStatus("ACTIVE"));
 
-        // Counters — incremented at runtime by other services
-        artifactDownloads = Counter.builder("megarepo.artifacts.downloads")
-                .description("Total number of artifact downloads")
-                .register(registry);
-
-        artifactUploads = Counter.builder("megarepo.artifacts.uploads")
-                .description("Total number of artifact uploads")
-                .register(registry);
-
-        proxyCacheHits = Counter.builder("megarepo.proxy.cache.hits")
-                .description("Number of proxy cache hits")
-                .register(registry);
-
-        proxyCacheMisses = Counter.builder("megarepo.proxy.cache.misses")
-                .description("Number of proxy cache misses (remote fetches)")
-                .register(registry);
-    }
-
-    public void recordDownload() {
-        artifactDownloads.increment();
-    }
-
-    public void recordUpload() {
-        artifactUploads.increment();
-    }
-
-    public void recordCacheHit() {
-        proxyCacheHits.increment();
-    }
-
-    public void recordCacheMiss() {
-        proxyCacheMisses.increment();
+        // Counters — incremented where the events happen
+        RepositoryMetrics.register();
     }
 }

@@ -40,8 +40,7 @@ class AuthControllerRegenerateTokenTest {
     void setUp() {
         jwtTokenProvider = new JwtTokenProvider(
                 "test-secret-that-is-long-enough-to-sign-hs256",
-                Duration.ofHours(12),
-                Duration.ofDays(7));
+                Duration.ofHours(12));
         var controller = new AuthController(
                 mock(AuthenticationProvider.class), jwtTokenProvider, mock(LoginRateLimiter.class));
         mockMvc = Jackson2MockMvc.standaloneSetup(controller)

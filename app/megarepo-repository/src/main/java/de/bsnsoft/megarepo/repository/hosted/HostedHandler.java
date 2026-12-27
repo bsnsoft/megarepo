@@ -10,7 +10,6 @@ import de.bsnsoft.megarepo.repository.ComponentService;
 import org.springframework.stereotype.Service;
 
 import java.io.InputStream;
-import java.util.Map;
 import java.util.Optional;
 
 @Service
@@ -24,7 +23,6 @@ public class HostedHandler {
         this.componentService = componentService;
     }
 
-    @SuppressWarnings("unchecked")
     public AssetEntity storeAsset(
             RepositoryConfig repo,
             String path,
@@ -33,7 +31,7 @@ public class HostedHandler {
             ComponentCoordinates coords,
             String user,
             String ip) {
-        WritePolicy writePolicy = resolveWritePolicy(repo);
+        WritePolicy writePolicy = repo.writePolicy();
 
         if (writePolicy == WritePolicy.DENY) {
             throw new WriteNotAllowedException("Repository '%s' is read-only".formatted(repo.name()));
@@ -78,21 +76,5 @@ public class HostedHandler {
             return false;
         }
         return assetService.deleteAsset(asset.get().getId());
-    }
-
-    @SuppressWarnings("unchecked")
-    private WritePolicy resolveWritePolicy(RepositoryConfig repo) {
-        Object storageObj = repo.attributes().get("storage");
-        if (storageObj instanceof Map<?, ?> storage) {
-            Object policyObj = storage.get("writePolicy");
-            if (policyObj instanceof String policyStr) {
-                try {
-                    return WritePolicy.valueOf(policyStr);
-                } catch (IllegalArgumentException e) {
-                    return WritePolicy.ALLOW;
-                }
-            }
-        }
-        return WritePolicy.ALLOW;
     }
 }

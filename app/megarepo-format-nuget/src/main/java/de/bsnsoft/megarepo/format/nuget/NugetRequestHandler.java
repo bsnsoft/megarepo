@@ -8,6 +8,7 @@ import de.bsnsoft.megarepo.core.format.FormatRequestHandler;
 import de.bsnsoft.megarepo.core.format.FormatResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.ContentResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.ErrorResponse;
+import de.bsnsoft.megarepo.core.format.FormatResponse.ErrorResponseWithHeaders;
 import de.bsnsoft.megarepo.core.format.FormatResponse.NotFoundResponse;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.core.storage.Blob;
@@ -27,9 +28,13 @@ import de.bsnsoft.megarepo.format.nuget.push.NugetPushHandler;
 import de.bsnsoft.megarepo.format.nuget.search.NugetSearchService;
 import de.bsnsoft.megarepo.format.nuget.index.ServiceIndexGenerator;
 import de.bsnsoft.megarepo.format.nuget.v2.NugetV2FeedGenerator;
+import de.bsnsoft.megarepo.repository.DownloadTracker;
+import de.bsnsoft.megarepo.repository.RepositoryMetrics;
+import de.bsnsoft.megarepo.repository.RepositoryRouter;
 import de.bsnsoft.megarepo.repository.proxy.ProxyCacheChecker;
 import de.bsnsoft.megarepo.repository.proxy.ProxyFetchService;
 import de.bsnsoft.megarepo.repository.proxy.RemoteHttpClient;
+import de.bsnsoft.megarepo.repository.proxy.UpstreamUnavailableException;
 import de.bsnsoft.megarepo.storage.BlobStoreManager;
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
@@ -103,6 +108,9 @@ public class NugetRequestHandler implements FormatRequestHandler {
     private ProxyCacheChecker proxyCacheChecker;
 
     @Autowired(required = false)
+    private DownloadTracker downloadTracker;
+
+    @Autowired(required = false)
     private UpstreamServiceIndexResolver upstreamResolver;
 
     public NugetRequestHandler(
@@ -145,7 +153,7 @@ public class NugetRequestHandler implements FormatRequestHandler {
         }
 
         if (normalized.startsWith(REGISTRATIONS_PREFIX)) {
-            return handleHostedRegistration(repo, normalized, resolveBaseUrl(request));
+            return handleHostedRegistration(repo, normalized, repositoryUrl(repo, request));
         }
 
         if (normalized.equals(SEARCH_PATH)) {
@@ -154,7 +162,7 @@ public class NugetRequestHandler implements FormatRequestHandler {
                     request.getParameter("q"),
                     intParam(request, "skip", 0),
                     intParam(request, "take", 20),
-                    resolveBaseUrl(request));
+                    repositoryUrl(repo, request));
         }
 
         FormatResponse v2 = handleV2(repo, normalized, request);
@@ -193,13 +201,13 @@ public class NugetRequestHandler implements FormatRequestHandler {
             if (id == null || id.isBlank()) {
                 return new ErrorResponse(400, "FindPackagesById requires an 'id' parameter");
             }
-            return v2FeedGenerator.findPackagesById(repo, id, resolveBaseUrl(request));
+            return v2FeedGenerator.findPackagesById(repo, id, repositoryUrl(repo, request));
         }
 
         // Search()  (searchTerm from query string, OData-quoted)
         if (normalized.equals(V2_SEARCH) || normalized.equals(V2_SEARCH + "()")) {
             String term = odataParam(request, "searchTerm");
-            return v2FeedGenerator.search(repo, term, resolveBaseUrl(request));
+            return v2FeedGenerator.search(repo, term, repositoryUrl(repo, request));
         }
 
         // Packages(Id='X',Version='Y')  — id+version embedded in the path segment
@@ -210,7 +218,7 @@ public class NugetRequestHandler implements FormatRequestHandler {
             if (id == null || version == null) {
                 return new ErrorResponse(400, "Expected Packages(Id='…',Version='…')");
             }
-            return v2FeedGenerator.packageEntry(repo, id, version, resolveBaseUrl(request));
+            return v2FeedGenerator.packageEntry(repo, id, version, repositoryUrl(repo, request));
         }
 
         return null;
@@ -266,15 +274,16 @@ public class NugetRequestHandler implements FormatRequestHandler {
         return new NotFoundResponse("Not found: " + normalized);
     }
 
-    private FormatResponse handleHostedRegistration(RepositoryConfig repo, String normalized, String baseUrl) {
+    private FormatResponse handleHostedRegistration(
+            RepositoryConfig repo, String normalized, String repositoryUrl) {
         String rest = normalized.substring(REGISTRATIONS_PREFIX.length()).toLowerCase(Locale.ROOT);
         String[] segments = rest.split("/");
         if (segments.length == 2 && "index.json".equals(segments[1])) {
-            return registrationGenerator.registrationIndex(repo, segments[0], baseUrl);
+            return registrationGenerator.registrationIndex(repo, segments[0], repositoryUrl);
         }
         if (segments.length == 2 && segments[1].endsWith(".json")) {
             String version = segments[1].substring(0, segments[1].length() - ".json".length());
-            return registrationGenerator.registrationLeaf(repo, segments[0], version, baseUrl);
+            return registrationGenerator.registrationLeaf(repo, segments[0], version, repositoryUrl);
         }
         return new NotFoundResponse("Not found: " + normalized);
     }
@@ -359,7 +368,10 @@ public class NugetRequestHandler implements FormatRequestHandler {
         }
 
         if (normalized.startsWith(REGISTRATIONS_PREFIX)) {
-            return handleProxyRegistration(repo, normalized.toLowerCase(Locale.ROOT), resolveBaseUrl(request));
+            return linkToRequested(
+                    handleProxyRegistration(repo, normalized.toLowerCase(Locale.ROOT), resolveBaseUrl(request)),
+                    repo,
+                    request);
         }
 
         if (normalized.equals(SEARCH_PATH)) {
@@ -380,8 +392,13 @@ public class NugetRequestHandler implements FormatRequestHandler {
                             ? proxyCacheChecker.isMetadataExpired(asset, repo)
                             : proxyCacheChecker.isExpired(asset, repo));
             if (!expired) {
-                log.debug("NuGet proxy cache hit for repo={} path={}", repo.name(), path);
-                return serveCachedAsset(repo, asset);
+                FormatResponse cached = serveCachedAsset(repo, asset);
+                if (!cached.isNotFound()) {
+                    log.debug("NuGet proxy cache hit for repo={} path={}", repo.name(), path);
+                    RepositoryMetrics.countCacheHit();
+                    return cached;
+                }
+                // The row outlived its blob. The upstream still has the package.
             }
         }
 
@@ -392,16 +409,13 @@ public class NugetRequestHandler implements FormatRequestHandler {
         Optional<UpstreamResources> upstream = upstreamResolver.resolve(repo);
         if (upstream.isEmpty()) {
             return staleOr(repo, cachedAsset,
-                    new ErrorResponse(502, "Failed to resolve upstream NuGet service index"));
+                    ErrorResponseWithHeaders.readable(502, upstreamResolver.describeFailure(repo)));
         }
 
         String suffix = path.substring(FLAT_CONTAINER_PREFIX.length());
         String upstreamUrl = upstream.get().flatContainerBase() + "/" + suffix;
         FormatResponse fetched = proxyFetchService.fetchFromUrl(repo, path, upstreamUrl, coordinateExtractor);
-        if (fetched instanceof ErrorResponse err && err.statusCode() >= 500) {
-            return staleOr(repo, cachedAsset, fetched);
-        }
-        return fetched;
+        return fetched.isServerError() ? staleOr(repo, cachedAsset, fetched) : fetched;
     }
 
     private FormatResponse handleProxyRegistration(RepositoryConfig repo, String path, String baseUrl) {
@@ -410,8 +424,12 @@ public class NugetRequestHandler implements FormatRequestHandler {
             AssetEntity asset = cachedAsset.get();
             boolean expired = proxyCacheChecker != null && proxyCacheChecker.isMetadataExpired(asset, repo);
             if (!expired) {
-                log.debug("NuGet proxy registration cache hit for repo={} path={}", repo.name(), path);
-                return serveCachedAsset(repo, asset);
+                FormatResponse cached = serveCachedAsset(repo, asset);
+                if (!cached.isNotFound()) {
+                    log.debug("NuGet proxy registration cache hit for repo={} path={}", repo.name(), path);
+                    RepositoryMetrics.countCacheHit();
+                    return cached;
+                }
             }
         }
 
@@ -420,7 +438,10 @@ public class NugetRequestHandler implements FormatRequestHandler {
         }
 
         Optional<UpstreamResources> upstream = upstreamResolver.resolve(repo);
-        if (upstream.isEmpty() || upstream.get().registrationsBase() == null) {
+        if (upstream.isEmpty()) {
+            return staleOr(repo, cachedAsset, ErrorResponseWithHeaders.readable(502, upstreamResolver.describeFailure(repo)));
+        }
+        if (upstream.get().registrationsBase() == null) {
             return staleOr(repo, cachedAsset,
                     new ErrorResponse(502, "Upstream feed exposes no registrations resource"));
         }
@@ -456,6 +477,8 @@ public class NugetRequestHandler implements FormatRequestHandler {
                     rewrittenBytes.length,
                     Map.of(),
                     Map.of());
+        } catch (UpstreamUnavailableException e) {
+            return staleOr(repo, cachedAsset, ErrorResponseWithHeaders.readable(502, e.getMessage()));
         } catch (IOException e) {
             log.warn("Failed to proxy NuGet registration for repo={} path={}: {}",
                     repo.name(), path, e.getMessage());
@@ -469,7 +492,10 @@ public class NugetRequestHandler implements FormatRequestHandler {
             return new ErrorResponse(502, "Proxy support is not available");
         }
         Optional<UpstreamResources> upstream = upstreamResolver.resolve(repo);
-        if (upstream.isEmpty() || upstream.get().searchBase() == null) {
+        if (upstream.isEmpty()) {
+            return ErrorResponseWithHeaders.readable(502, upstreamResolver.describeFailure(repo));
+        }
+        if (upstream.get().searchBase() == null) {
             return new ErrorResponse(502, "Upstream feed exposes no search resource");
         }
 
@@ -488,7 +514,7 @@ public class NugetRequestHandler implements FormatRequestHandler {
             }
             String json = new String(gunzipIfNeeded(raw), StandardCharsets.UTF_8);
             String rewritten = proxyUrlRewriter.rewrite(
-                    json, upstream.get(), resolveBaseUrl(request) + "/repository/" + repo.name());
+                    json, upstream.get(), repositoryUrl(repo, request));
             byte[] rewrittenBytes = rewritten.getBytes(StandardCharsets.UTF_8);
             return new ContentResponse(
                     new ByteArrayInputStream(rewrittenBytes),
@@ -496,6 +522,8 @@ public class NugetRequestHandler implements FormatRequestHandler {
                     rewrittenBytes.length,
                     Map.of(),
                     Map.of());
+        } catch (UpstreamUnavailableException e) {
+            return ErrorResponseWithHeaders.readable(502, e.getMessage());
         } catch (IOException e) {
             return new ErrorResponse(502, "Failed to query upstream search: " + e.getMessage());
         }
@@ -520,6 +548,13 @@ public class NugetRequestHandler implements FormatRequestHandler {
             return true;
         }
         return normalized.startsWith(FLAT_CONTAINER_PREFIX) && normalized.endsWith("/index.json");
+    }
+
+    /** The service index and the version lists are merged; registrations and search are not. */
+    @Override
+    public boolean isFirstHitMetadata(String path) {
+        String normalized = normalize(path);
+        return normalized.startsWith(REGISTRATIONS_PREFIX) || normalized.equals(SEARCH_PATH);
     }
 
     @Override
@@ -615,17 +650,29 @@ public class NugetRequestHandler implements FormatRequestHandler {
     private FormatResponse staleOr(
             RepositoryConfig repo, Optional<AssetEntity> cachedAsset, FormatResponse fallback) {
         if (cachedAsset.isPresent() && cachedAsset.get().getBlobRef() != null) {
-            log.info("Upstream unavailable, serving stale cache for repo={} path={}",
-                    repo.name(), cachedAsset.get().getPath());
-            return serveCachedAsset(repo, cachedAsset.get());
+            FormatResponse stale = serveCachedAsset(repo, cachedAsset.get());
+            if (!stale.isNotFound()) {
+                log.info("Upstream unavailable, serving stale cache for repo={} path={}",
+                        repo.name(), cachedAsset.get().getPath());
+                return stale;
+            }
         }
         return fallback;
     }
 
-    /** Creates or refreshes the cached (rewritten) registration JSON asset. */
+    /**
+     * Creates or refreshes the cached (rewritten) registration JSON asset.
+     *
+     * <p>The replaced blob goes last. Deleting it first would leave a row without
+     * content for as long as storing the new one takes, or for good if that fails.
+     */
     private void cacheMetadataAsset(RepositoryConfig repo, String path, byte[] content) {
+        BlobStore blobStore = blobStoreManager.get(repo.blobStoreName());
+        BlobRef obsolete = null;
         try {
-            BlobStore blobStore = blobStoreManager.get(repo.blobStoreName());
+            BlobRef blobRef = blobStore.store(
+                    new ByteArrayInputStream(content), content.length, Map.of("Content-Type", "application/json"));
+            obsolete = blobRef; // until the row points to it
             Instant now = Instant.now();
             AssetEntity asset = assetRepository
                     .findByRepositoryIdAndPath(repo.id(), path)
@@ -638,21 +685,29 @@ public class NugetRequestHandler implements FormatRequestHandler {
                         newAsset.setCreatedBy("proxy");
                         return newAsset;
                     });
-
-            if (asset.getBlobRef() != null) {
-                blobStore.delete(BlobRef.parse(asset.getBlobRef()));
-            }
-            BlobRef blobRef = blobStore.store(
-                    new ByteArrayInputStream(content), content.length, Map.of("Content-Type", "application/json"));
+            BlobRef replaced = asset.getBlobRef() != null ? BlobRef.parse(asset.getBlobRef()) : null;
             asset.setBlobRef(blobRef.toExternalForm());
             asset.setContentType("application/json");
             asset.setSize((long) content.length);
             asset.setLastModified(now);
             asset.setUpdatedAt(now);
             assetRepository.save(asset);
+            obsolete = replaced;
         } catch (Exception e) {
             log.warn("Failed to cache NuGet registration metadata for repo={} path={}: {}",
                     repo.name(), path, e.getMessage());
+        } finally {
+            if (obsolete != null) {
+                deleteQuietly(blobStore, obsolete);
+            }
+        }
+    }
+
+    private static void deleteQuietly(BlobStore blobStore, BlobRef blobRef) {
+        try {
+            blobStore.delete(blobRef);
+        } catch (RuntimeException e) {
+            log.warn("Failed to delete obsolete blob {}: {}", blobRef, e.getMessage());
         }
     }
 
@@ -677,8 +732,9 @@ public class NugetRequestHandler implements FormatRequestHandler {
         }
 
         Blob blob = blobOpt.get();
-        asset.setLastDownloaded(Instant.now());
-        assetRepository.save(asset);
+        if (downloadTracker != null) {
+            downloadTracker.recordDownload(asset);
+        }
 
         String contentType = asset.getContentType() != null ? asset.getContentType() : DEFAULT_CONTENT_TYPE;
         long size = asset.getSize() != null ? asset.getSize() : blob.properties().size();
@@ -723,6 +779,32 @@ public class NugetRequestHandler implements FormatRequestHandler {
             return scheme + "://" + serverName;
         }
         return scheme + "://" + serverName + ":" + serverPort;
+    }
+
+    /**
+     * The address the client uses. Through a group that is the group's: a client has
+     * credentials for the repository it is configured with, not for the members behind it.
+     */
+    private String repositoryUrl(RepositoryConfig repo, HttpServletRequest request) {
+        return resolveBaseUrl(request) + "/repository/" + RepositoryRouter.requestedRepository(request, repo);
+    }
+
+    /** Registrations are cached with links to the proxy; a client that asked a group stays there. */
+    private static FormatResponse linkToRequested(
+            FormatResponse response, RepositoryConfig repo, HttpServletRequest request) {
+        String requested = RepositoryRouter.requestedRepository(request, repo);
+        if (requested.equals(repo.name()) || !(response instanceof ContentResponse content)) {
+            return response;
+        }
+        try (InputStream in = content.content()) {
+            byte[] json = new String(in.readAllBytes(), StandardCharsets.UTF_8)
+                    .replace("/repository/" + repo.name() + "/", "/repository/" + requested + "/")
+                    .getBytes(StandardCharsets.UTF_8);
+            return new ContentResponse(
+                    new ByteArrayInputStream(json), "application/json", json.length, Map.of(), Map.of());
+        } catch (IOException e) {
+            return new ErrorResponse(500, "Failed to read registration: " + e.getMessage());
+        }
     }
 
     /** Base URL of the current request, for code paths without direct request access (group merge). */

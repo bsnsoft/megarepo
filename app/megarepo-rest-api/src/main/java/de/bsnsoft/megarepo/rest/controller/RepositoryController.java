@@ -3,6 +3,7 @@ package de.bsnsoft.megarepo.rest.controller;
 import de.bsnsoft.megarepo.core.exception.NotFoundException;
 import de.bsnsoft.megarepo.core.exception.ValidationException;
 import de.bsnsoft.megarepo.core.format.FormatRegistry;
+import de.bsnsoft.megarepo.core.repository.WritePolicy;
 import de.bsnsoft.megarepo.core.security.SecretAttributes;
 import de.bsnsoft.megarepo.core.validation.UrlSsrfValidator;
 import de.bsnsoft.megarepo.database.entity.GroupMemberEntity;
@@ -12,6 +13,7 @@ import de.bsnsoft.megarepo.database.repository.BlobStoreJpaRepository;
 import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
 import de.bsnsoft.megarepo.database.repository.GroupMemberJpaRepository;
 import de.bsnsoft.megarepo.database.repository.RepositoryJpaRepository;
+import de.bsnsoft.megarepo.repository.proxy.UpstreamAvailability;
 import de.bsnsoft.megarepo.rest.dto.repository.CreateRepositoryRequest;
 import de.bsnsoft.megarepo.rest.dto.repository.RepositoryXO;
 import de.bsnsoft.megarepo.rest.dto.repository.UpdateRepositoryRequest;
@@ -31,6 +33,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 @RestController
 @RequestMapping("/api/v1/repositories")
@@ -42,6 +45,7 @@ public class RepositoryController {
     private final ComponentJpaRepository componentJpaRepository;
     private final AssetJpaRepository assetJpaRepository;
     private final FormatRegistry formatRegistry;
+    private final UpstreamAvailability upstreamAvailability;
 
     public RepositoryController(
             RepositoryJpaRepository repositoryJpaRepository,
@@ -49,13 +53,15 @@ public class RepositoryController {
             GroupMemberJpaRepository groupMemberJpaRepository,
             ComponentJpaRepository componentJpaRepository,
             AssetJpaRepository assetJpaRepository,
-            FormatRegistry formatRegistry) {
+            FormatRegistry formatRegistry,
+            UpstreamAvailability upstreamAvailability) {
         this.repositoryJpaRepository = repositoryJpaRepository;
         this.blobStoreJpaRepository = blobStoreJpaRepository;
         this.groupMemberJpaRepository = groupMemberJpaRepository;
         this.componentJpaRepository = componentJpaRepository;
         this.assetJpaRepository = assetJpaRepository;
         this.formatRegistry = formatRegistry;
+        this.upstreamAvailability = upstreamAvailability;
     }
 
     @GetMapping
@@ -90,6 +96,11 @@ public class RepositoryController {
 
         var attributes = UpstreamCredentials.clean(
                 normalizeAndValidateAttributes(request.type(), request.attributes()));
+        if (isHosted(request.type())) {
+            attributes = requestedWritePolicy(attributes)
+                    .orElse(WritePolicy.defaultFor(request.format(), attributes))
+                    .storeIn(attributes);
+        }
 
         var entity = new RepositoryEntity();
         entity.setName(request.name());
@@ -120,9 +131,15 @@ public class RepositoryController {
         var entity = repositoryJpaRepository
                 .findByName(name)
                 .orElseThrow(() -> new NotFoundException("Repository not found: " + name));
+        var attributes = normalizeAndValidateAttributes(entity.getType(), request.attributes());
+        if (isHosted(entity.getType())) {
+            // A client that does not know the setting must not change it by leaving it out.
+            attributes = requestedWritePolicy(attributes)
+                    .orElse(WritePolicy.of(entity.getAttributes()))
+                    .storeIn(attributes);
+        }
         entity.setOnline(request.online());
-        entity.setAttributes(UpstreamCredentials.merge(
-                entity.getAttributes(), normalizeAndValidateAttributes(entity.getType(), request.attributes())));
+        entity.setAttributes(UpstreamCredentials.merge(entity.getAttributes(), attributes));
         entity.setUpdatedAt(Instant.now());
         repositoryJpaRepository.save(entity);
         if ("GROUP".equalsIgnoreCase(entity.getType())) {
@@ -156,9 +173,7 @@ public class RepositoryController {
         }
 
         // Update attributes
-        var attrs = new java.util.HashMap<>(entity.getAttributes());
-        attrs.put("group", Map.of("memberNames", memberNames));
-        entity.setAttributes(attrs);
+        entity.setAttributes(withMemberNames(entity.getAttributes(), memberNames));
         entity.setUpdatedAt(Instant.now());
         repositoryJpaRepository.save(entity);
 
@@ -189,6 +204,30 @@ public class RepositoryController {
                 .orElseThrow(() -> new NotFoundException("Repository not found: " + name));
         repositoryJpaRepository.delete(entity);
         return ResponseEntity.noContent().build();
+    }
+
+    private static boolean isHosted(String type) {
+        return "HOSTED".equalsIgnoreCase(type);
+    }
+
+    /**
+     * The write policy a request names, as {@code storage.writePolicy} or in the flat form
+     * {@code writePolicy}; empty if it names none.
+     */
+    private static Optional<WritePolicy> requestedWritePolicy(Map<String, Object> attributes) {
+        Object nested = WritePolicy.nestedValue(attributes);
+        Object flat = WritePolicy.flatValue(attributes);
+        if (nested == null && flat == null) {
+            return Optional.empty();
+        }
+        var policy = WritePolicy.parse(nested != null ? nested : flat);
+        if (policy.isEmpty() || (flat != null && !WritePolicy.parse(flat).equals(policy))) {
+            throw new ValidationException(policy.isEmpty()
+                    ? "Unknown write policy '%s': use ALLOW, ALLOW_ONCE or DENY".formatted(nested != null ? nested : flat)
+                    : "Two different write policies: 'writePolicy' is %s and 'storage.writePolicy' is %s"
+                            .formatted(flat, nested));
+        }
+        return policy;
     }
 
     /**
@@ -285,6 +324,18 @@ public class RepositoryController {
         }
     }
 
+    /** Replaces the member list and keeps the other settings of the group, such as {@code writableMember}. */
+    private static Map<String, Object> withMemberNames(Map<String, Object> attributes, List<String> memberNames) {
+        var group = new java.util.HashMap<String, Object>();
+        if (attributes.get("group") instanceof Map<?, ?> existing) {
+            existing.forEach((key, value) -> group.put(String.valueOf(key), value));
+        }
+        group.put("memberNames", memberNames);
+        var result = new java.util.HashMap<>(attributes);
+        result.put("group", group);
+        return result;
+    }
+
     private RepositoryXO toXO(RepositoryEntity entity) {
         String url = "/repository/" + entity.getName();
 
@@ -296,8 +347,7 @@ public class RepositoryController {
                     .map(m -> repositoryJpaRepository.findById(m.getMemberRepoId())
                             .map(RepositoryEntity::getName).orElse("unknown"))
                     .toList();
-            attrs = new java.util.HashMap<>(attrs);
-            attrs.put("group", Map.of("memberNames", memberNames));
+            attrs = withMemberNames(attrs, memberNames);
         }
 
         long componentCount = componentJpaRepository.countByRepositoryId(entity.getId());
@@ -314,6 +364,7 @@ public class RepositoryController {
                 SecretAttributes.redact(attrs),
                 componentCount,
                 assetCount,
-                totalSize);
+                totalSize,
+                upstreamAvailability.outageOf(entity.getName()).orElse(null));
     }
 }

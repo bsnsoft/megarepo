@@ -2,25 +2,22 @@ package de.bsnsoft.megarepo.format.docker;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import de.bsnsoft.megarepo.core.format.ComponentCoordinates;
 import de.bsnsoft.megarepo.core.format.FormatRequestHandler;
 import de.bsnsoft.megarepo.core.format.FormatResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.ContentResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.CreatedResponse;
+import de.bsnsoft.megarepo.core.format.FormatResponse.EmptyResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.ErrorResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.ErrorResponseWithHeaders;
 import de.bsnsoft.megarepo.core.format.FormatResponse.NotFoundResponse;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
-import de.bsnsoft.megarepo.core.security.SecretAttributes;
+import de.bsnsoft.megarepo.core.repository.WritePolicy;
 import de.bsnsoft.megarepo.core.storage.Blob;
 import de.bsnsoft.megarepo.core.storage.BlobRef;
-import de.bsnsoft.megarepo.core.storage.BlobStore;
 import de.bsnsoft.megarepo.database.entity.AssetEntity;
-import de.bsnsoft.megarepo.database.entity.ComponentEntity;
 import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
-import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
 import de.bsnsoft.megarepo.format.docker.model.DockerManifestList;
-import de.bsnsoft.megarepo.repository.proxy.ProxyCacheChecker;
+import de.bsnsoft.megarepo.repository.DownloadTracker;
 import de.bsnsoft.megarepo.security.auth.DockerTokenChallenge;
 import de.bsnsoft.megarepo.security.auth.GuestAuthenticationToken;
 import de.bsnsoft.megarepo.security.auth.JwtTokenProvider;
@@ -28,7 +25,6 @@ import de.bsnsoft.megarepo.storage.BlobStoreManager;
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.authentication.AuthenticationProvider;
 import org.springframework.security.authentication.AuthenticationTrustResolver;
 import org.springframework.security.authentication.AuthenticationTrustResolverImpl;
@@ -40,32 +36,26 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
 import org.springframework.web.util.UriComponentsBuilder;
 
-import java.util.Base64;
-import java.io.BufferedInputStream;
 import java.io.ByteArrayInputStream;
-import java.io.FileInputStream;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.OutputStream;
 import java.net.URLDecoder;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.Comparator;
 import java.util.HashMap;
-import java.util.HexFormat;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
-import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.BiFunction;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -102,43 +92,41 @@ public class DockerRequestHandler implements FormatRequestHandler {
     private static final Pattern V2_BLOB_UPLOAD_INIT = Pattern.compile("^v2/(.+)/blobs/uploads/?$");
     private static final Pattern V2_BLOB_UPLOAD = Pattern.compile("^v2/(.+)/blobs/uploads/([a-f0-9\\-]+)$");
 
+    private static final Pattern CONTENT_RANGE = Pattern.compile("(?:bytes[ =])?(\\d{1,18})-\\d{1,18}(?:/.*)?");
+
+    static final String DEFAULT_MANIFEST_TYPE = "application/vnd.docker.distribution.manifest.v2+json";
+    private static final String BLOB_TYPE = "application/octet-stream";
+
     private final AssetJpaRepository assetRepository;
-    private final ComponentJpaRepository componentRepository;
+    private final DockerComponents components;
+    private final DockerAssets assets;
+    private final DockerUploads uploads;
+    private final DockerProxy proxy;
     private final BlobStoreManager blobStoreManager;
-    private final DockerCoordinateExtractor coordinateExtractor;
     private final ObjectMapper objectMapper;
     private final JwtTokenProvider jwtTokenProvider;
     private final AuthenticationProvider authenticationProvider;
-
-    @Autowired(required = false)
-    private DockerProxyClient dockerProxyClient;
-
-    @Autowired(required = false)
-    private ProxyCacheChecker proxyCacheChecker;
-
-    /**
-     * In-memory tracking of in-progress blob uploads. Maps upload UUID to the temp file
-     * holding partial data. Abandoned uploads are cleaned up after {@link #UPLOAD_TTL}.
-     */
-    private final ConcurrentHashMap<String, UploadState> activeUploads = new ConcurrentHashMap<>();
-
-    private static final Duration UPLOAD_TTL = Duration.ofHours(1);
-
-    private record UploadState(UUID repositoryId, String imageName, Path tempFile, long bytesReceived, Instant createdAt) {}
+    private final DownloadTracker downloadTracker;
 
     public DockerRequestHandler(
             AssetJpaRepository assetRepository,
-            ComponentJpaRepository componentRepository,
+            DockerComponents components,
+            DockerAssets assets,
+            DockerUploads uploads,
+            DockerProxy proxy,
             BlobStoreManager blobStoreManager,
-            DockerCoordinateExtractor coordinateExtractor,
             JwtTokenProvider jwtTokenProvider,
-            AuthenticationProvider authenticationProvider) {
+            AuthenticationProvider authenticationProvider,
+            DownloadTracker downloadTracker) {
         this.assetRepository = assetRepository;
-        this.componentRepository = componentRepository;
+        this.components = components;
+        this.assets = assets;
+        this.uploads = uploads;
+        this.proxy = proxy;
         this.blobStoreManager = blobStoreManager;
-        this.coordinateExtractor = coordinateExtractor;
         this.jwtTokenProvider = jwtTokenProvider;
         this.authenticationProvider = authenticationProvider;
+        this.downloadTracker = downloadTracker;
         this.objectMapper = new ObjectMapper();
     }
 
@@ -162,14 +150,15 @@ public class DockerRequestHandler implements FormatRequestHandler {
         // GET /v2/_catalog - list repositories
         Matcher catalogMatcher = V2_CATALOG.matcher(path);
         if (catalogMatcher.matches()) {
-            return listRepositories(repo);
+            return listRepositories(repo, request);
         }
 
         // GET /v2/{name}/tags/list
         Matcher tagsMatcher = V2_TAGS_LIST.matcher(path);
         if (tagsMatcher.matches()) {
             String imageName = tagsMatcher.group(1);
-            return listTags(repo, imageName);
+            return listTags(repo, imageName, request)
+                    .orElseGet(() -> DockerErrors.error(404, "NAME_UNKNOWN", "repository name not known to registry"));
         }
 
         // GET/HEAD /v2/{name}/manifests/{reference}
@@ -177,7 +166,7 @@ public class DockerRequestHandler implements FormatRequestHandler {
         if (manifestMatcher.matches()) {
             String imageName = manifestMatcher.group(1);
             String reference = manifestMatcher.group(2);
-            return getManifest(repo, imageName, reference, isHead);
+            return getManifest(repo, imageName, reference);
         }
 
         // GET/HEAD /v2/{name}/blobs/{digest}
@@ -185,7 +174,15 @@ public class DockerRequestHandler implements FormatRequestHandler {
         if (blobMatcher.matches()) {
             String imageName = blobMatcher.group(1);
             String digest = blobMatcher.group(2);
-            return getBlob(repo, imageName, digest, isHead);
+            return isHead ? headBlob(repo, imageName, digest) : getBlob(repo, imageName, digest);
+        }
+
+        // GET /v2/{name}/blobs/uploads/{uuid} - how much of an upload has arrived
+        Matcher uploadMatcher = V2_BLOB_UPLOAD.matcher(path);
+        if (uploadMatcher.matches()) {
+            return uploads.find(uploadMatcher.group(2), repo.id(), uploadMatcher.group(1))
+                    .<FormatResponse>map(upload -> new EmptyResponse(204, uploadHeaders(repo, uploadMatcher.group(1), upload)))
+                    .orElseGet(DockerRequestHandler::uploadUnknown);
         }
 
         return new NotFoundResponse("Unknown Docker registry endpoint: " + path);
@@ -194,6 +191,10 @@ public class DockerRequestHandler implements FormatRequestHandler {
     @Override
     public FormatResponse handleHostedPut(RepositoryConfig repo, String path, HttpServletRequest request) {
         log.debug("Docker PUT: repo={} path={}", repo.name(), path);
+
+        if (repo.writePolicy() == WritePolicy.DENY) {
+            return writeRefused("Repository is read only: " + repo.name());
+        }
 
         // PUT /v2/{name}/manifests/{reference} - push manifest
         Matcher manifestMatcher = V2_MANIFESTS.matcher(path);
@@ -234,14 +235,22 @@ public class DockerRequestHandler implements FormatRequestHandler {
         if (manifestMatcher.matches()) {
             String imageName = manifestMatcher.group(1);
             String reference = manifestMatcher.group(2);
-            return deleteManifest(repo, imageName, reference);
+            return deleted(assets.deleteManifest(repo.id(), imageName, reference), "MANIFEST_UNKNOWN", "manifest unknown");
         }
 
         // DELETE /v2/{name}/blobs/{digest}
         Matcher blobMatcher = V2_BLOBS.matcher(path);
         if (blobMatcher.matches()) {
             String digest = blobMatcher.group(2);
-            return deleteBlob(repo, digest);
+            return deleted(assets.deleteBlob(repo.id(), blobMatcher.group(1), digest), "BLOB_UNKNOWN", "blob unknown to registry");
+        }
+
+        // DELETE /v2/{name}/blobs/uploads/{uuid} - give up an upload
+        Matcher uploadMatcher = V2_BLOB_UPLOAD.matcher(path);
+        if (uploadMatcher.matches()) {
+            var upload = uploads.find(uploadMatcher.group(2), repo.id(), uploadMatcher.group(1));
+            upload.ifPresent(uploads::discard);
+            return upload.isPresent() ? new EmptyResponse(204, DockerErrors.VERSION_HEADER) : uploadUnknown();
         }
 
         return new ErrorResponse(405, "Method not allowed for path: " + path);
@@ -265,14 +274,15 @@ public class DockerRequestHandler implements FormatRequestHandler {
 
         // GET /v2/_catalog — list locally cached images
         if (V2_CATALOG.matcher(path).matches()) {
-            return listRepositories(repo);
+            return listRepositories(repo, request);
         }
 
         // GET /v2/{name}/tags/list — proxy to upstream for tag listing
         Matcher tagsMatcher = V2_TAGS_LIST.matcher(path);
         if (tagsMatcher.matches()) {
             String imageName = tagsMatcher.group(1);
-            return proxyTagsList(repo, imageName);
+            return proxy.listTags(repo, imageName, request.getQueryString(), tagsPath(repo, imageName),
+                    () -> listTags(repo, imageName, request));
         }
 
         // GET/HEAD /v2/{name}/manifests/{reference}
@@ -280,7 +290,8 @@ public class DockerRequestHandler implements FormatRequestHandler {
         if (manifestMatcher.matches()) {
             String imageName = manifestMatcher.group(1);
             String reference = manifestMatcher.group(2);
-            return proxyManifest(repo, imageName, reference, isHead);
+            return proxy.fetchManifest(repo, imageName, reference)
+                    .orElseGet(() -> getManifest(repo, imageName, reference));
         }
 
         // GET/HEAD /v2/{name}/blobs/{digest}
@@ -288,7 +299,12 @@ public class DockerRequestHandler implements FormatRequestHandler {
         if (blobMatcher.matches()) {
             String imageName = blobMatcher.group(1);
             String digest = blobMatcher.group(2);
-            return proxyBlob(repo, imageName, digest, isHead);
+            if (isHead) {
+                return proxy.hasBlob(repo, digest)
+                        ? headBlob(repo, imageName, digest)
+                        : proxy.describeBlob(repo, imageName, digest, blobHeaders(digest));
+            }
+            return proxy.fetchBlob(repo, imageName, digest).orElseGet(() -> getBlob(repo, imageName, digest));
         }
 
         return new NotFoundResponse("Unknown Docker registry endpoint: " + path);
@@ -431,198 +447,232 @@ public class DockerRequestHandler implements FormatRequestHandler {
                 DockerTokenChallenge.BODY);
     }
 
-    private FormatResponse listRepositories(RepositoryConfig repo) {
-        // Find all distinct image names by looking at manifest assets
-        List<AssetEntity> manifests = assetRepository.findByRepositoryIdAndPathStartingWith(
-                repo.id(), "v2/");
+    private FormatResponse listRepositories(RepositoryConfig repo, HttpServletRequest request) {
+        return listNames(
+                request,
+                "/repository/" + repo.name() + "/v2/_catalog",
+                "repositories",
+                Map.of(),
+                (limit, after) -> assets.images(repo.id(), limit, after));
+    }
 
-        List<String> repositories = manifests.stream()
-                .map(AssetEntity::getPath)
-                .filter(p -> p.contains("/manifests/"))
-                .map(p -> {
-                    // Extract image name from path: v2/{name}/manifests/{ref}
-                    String withoutV2 = p.substring(3); // remove "v2/"
-                    int manifestsIdx = withoutV2.indexOf("/manifests/");
-                    return manifestsIdx > 0 ? withoutV2.substring(0, manifestsIdx) : null;
-                })
-                .filter(n -> n != null)
-                .distinct()
-                .sorted()
-                .toList();
+    /** @return empty if there is no such image */
+    private Optional<FormatResponse> listTags(RepositoryConfig repo, String imageName, HttpServletRequest request) {
+        if (!assets.hasImage(repo.id(), imageName)) {
+            return Optional.empty();
+        }
+        return Optional.of(listNames(
+                request,
+                tagsPath(repo, imageName),
+                "tags",
+                Map.of("name", imageName),
+                (limit, after) -> assets.tags(repo.id(), imageName, limit, after)));
+    }
 
-        String json = formatJson(Map.of("repositories", repositories));
-        byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
-        Map<String, String> headers = Map.of("Docker-Distribution-API-Version", "registry/2.0");
+    private static String tagsPath(RepositoryConfig repo, String imageName) {
+        return "/repository/" + repo.name() + "/v2/" + imageName + "/tags/list";
+    }
+
+    /**
+     * Answers with a list of names, or the page of it that {@code n} and {@code last} ask for.
+     * If there are more, the {@code Link} header points to the next page.
+     */
+    private FormatResponse listNames(
+            HttpServletRequest request,
+            String self,
+            String field,
+            Map<String, Object> otherFields,
+            BiFunction<Integer, String, DockerAssets.Names> query) {
+        Integer limit = null;
+        String requested = queryParameter(request, "n");
+        if (requested != null) {
+            if (!requested.matches("\\d{1,9}")) {
+                return DockerErrors.error(400, "PAGINATION_NUMBER_INVALID", "invalid number of results requested");
+            }
+            limit = Integer.valueOf(requested);
+        }
+        DockerAssets.Names page = query.apply(limit, queryParameter(request, "last"));
+
+        Map<String, Object> document = new HashMap<>(otherFields);
+        document.put(field, page.names());
+        byte[] bytes = formatJson(document).getBytes(StandardCharsets.UTF_8);
+        Map<String, String> headers = new HashMap<>(DockerErrors.VERSION_HEADER);
+        if (page.more() && !page.names().isEmpty()) {
+            headers.put("Link", "<" + self + "?n=" + limit + "&last="
+                    + URLEncoder.encode(page.names().getLast(), StandardCharsets.UTF_8) + ">; rel=\"next\"");
+        }
         return new ContentResponse(
                 new ByteArrayInputStream(bytes), "application/json", bytes.length, headers, Map.of());
     }
 
-    private FormatResponse listTags(RepositoryConfig repo, String imageName) {
-        String pathPrefix = "v2/" + imageName + "/manifests/";
-        List<AssetEntity> manifests = assetRepository.findByRepositoryIdAndPathStartingWith(
-                repo.id(), pathPrefix);
+    private FormatResponse getManifest(RepositoryConfig repo, String imageName, String reference) {
+        AssetEntity asset = assetRepository
+                .findByRepositoryIdAndPath(repo.id(), DockerAssets.manifestPath(imageName, reference))
+                .orElse(null);
+        if (asset == null) {
+            return DockerErrors.error(404, "MANIFEST_UNKNOWN", "manifest unknown");
+        }
+        String contentType = asset.getContentType() != null ? asset.getContentType() : DEFAULT_MANIFEST_TYPE;
 
-        List<String> tags = manifests.stream()
-                .map(a -> a.getPath().substring(pathPrefix.length()))
-                .filter(ref -> !ref.startsWith("sha256:")) // exclude digest references, show tags only
-                .sorted()
+        // Older versions could delete the content of one row together with another. The same
+        // manifest is usually stored under a tag and under its digest.
+        Optional<Blob> stored = open(asset).or(() -> openFirst(copies(repo, asset.getChecksumSha256(), "/manifests/")));
+        if (stored.isEmpty()) {
+            log.error("Manifest {} in '{}' has no content: blob {} is missing",
+                    asset.getPath(), repo.name(), asset.getBlobRef());
+            return DockerErrors.error(404, "MANIFEST_UNKNOWN", "manifest has no content, push the image again");
+        }
+        try (Blob blob = stored.get()) {
+            byte[] manifest = blob.inputStream().readAllBytes();
+            String digest = asset.getChecksumSha256() != null
+                    ? DockerDigest.PREFIX + asset.getChecksumSha256()
+                    : DockerDigest.of(manifest);
+            Map<String, String> headers = new HashMap<>(DockerErrors.VERSION_HEADER);
+            headers.put("Docker-Content-Digest", digest);
+            headers.put("Content-Type", contentType);
+            recordDownload(repo, imageName, asset);
+            return new ContentResponse(
+                    new ByteArrayInputStream(manifest), contentType, manifest.length, headers, Map.of());
+        } catch (IOException e) {
+            log.error("Failed to read manifest {} of {}", reference, imageName, e);
+            return DockerErrors.error(500, "UNKNOWN", "Failed to read manifest");
+        }
+    }
+
+    /**
+     * Notes the use of a manifest, for the cleanup policies.
+     *
+     * <p>It counts for all names of the manifest. Which one a client asks for depends on the
+     * client: containerd looks up the tag with a HEAD request and then downloads by digest,
+     * if it does not have the image yet. So the HEAD counts as well; often it is all that is
+     * seen of an image that is in use every day.
+     */
+    private void recordDownload(RepositoryConfig repo, String imageName, AssetEntity asset) {
+        Instant last = asset.getLastDownloaded();
+        if (last != null && last.isAfter(Instant.now().minus(DownloadTracker.RESOLUTION))) {
+            return;
+        }
+        List<AssetEntity> names = copies(repo, asset.getChecksumSha256(), DockerAssets.manifestPath(imageName, ""));
+        (names.isEmpty() ? List.of(asset) : names).forEach(downloadTracker::recordDownload);
+    }
+
+    private Optional<Blob> open(AssetEntity asset) {
+        if (asset.getBlobRef() == null) {
+            return Optional.empty();
+        }
+        BlobRef blobRef = BlobRef.parse(asset.getBlobRef());
+        return blobStoreManager.get(blobRef.blobStoreName()).get(blobRef);
+    }
+
+    private Optional<Blob> openFirst(List<AssetEntity> copies) {
+        return copies.stream().map(this::open).flatMap(Optional::stream).findFirst();
+    }
+
+    /** All manifests, or all blobs, of the repository with this content. */
+    private List<AssetEntity> copies(RepositoryConfig repo, String checksum, String kind) {
+        if (checksum == null) {
+            return List.of();
+        }
+        return assetRepository.findByRepositoryIdAndChecksumSha256(repo.id(), checksum).stream()
+                .filter(asset -> asset.getPath().contains(kind))
                 .toList();
-
-        String json = formatJson(Map.of("name", imageName, "tags", tags));
-        byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
-        Map<String, String> headers = Map.of("Docker-Distribution-API-Version", "registry/2.0");
-        return new ContentResponse(
-                new ByteArrayInputStream(bytes), "application/json", bytes.length, headers, Map.of());
     }
 
-    private FormatResponse getManifest(RepositoryConfig repo, String imageName, String reference, boolean headOnly) {
-        String path = "v2/" + imageName + "/manifests/" + reference;
-        Optional<AssetEntity> assetOpt = assetRepository.findByRepositoryIdAndPath(repo.id(), path);
-
-        // If reference is a tag, try to resolve to a digest-based asset
-        if (assetOpt.isEmpty() && !reference.startsWith("sha256:")) {
-            // Tag not found
-            return dockerError("MANIFEST_UNKNOWN", "manifest unknown", 404);
-        }
-
-        if (assetOpt.isEmpty()) {
-            return dockerError("MANIFEST_UNKNOWN", "manifest unknown", 404);
-        }
-
-        AssetEntity asset = assetOpt.get();
-        if (asset.getBlobRef() == null) {
-            return dockerError("MANIFEST_UNKNOWN", "manifest has no content", 404);
-        }
-
-        BlobRef blobRef = BlobRef.parse(asset.getBlobRef());
-        BlobStore blobStore = blobStoreManager.get(repo.blobStoreName());
-        Optional<Blob> blobOpt = blobStore.get(blobRef);
-
-        if (blobOpt.isEmpty()) {
-            return dockerError("MANIFEST_UNKNOWN", "manifest blob not found", 404);
-        }
-
-        Blob blob = blobOpt.get();
-        String contentType = asset.getContentType() != null ? asset.getContentType()
-                : "application/vnd.docker.distribution.manifest.v2+json";
-        long size = asset.getSize() != null ? asset.getSize() : blob.properties().size();
-
-        Map<String, String> headers = new HashMap<>();
-        headers.put("Docker-Distribution-API-Version", "registry/2.0");
-        headers.put("Docker-Content-Digest", asset.getChecksumSha256() != null
-                ? "sha256:" + asset.getChecksumSha256()
-                : "");
-        headers.put("Content-Type", contentType);
-
-        if (headOnly) {
-            try {
-                blob.close();
-            } catch (IOException e) {
-                // ignore
-            }
-            return new ContentResponse(InputStream.nullInputStream(), contentType, size, headers, Map.of());
-        }
-
-        asset.setLastDownloaded(Instant.now());
-        assetRepository.save(asset);
-
-        return new ContentResponse(blob.inputStream(), contentType, size, headers, Map.of());
+    private FormatResponse getBlob(RepositoryConfig repo, String imageName, String digest) {
+        return openFirst(findBlob(repo, imageName, digest))
+                .<FormatResponse>map(blob -> new ContentResponse(
+                        blob.inputStream(), BLOB_TYPE, blob.properties().size(), blobHeaders(digest), Map.of()))
+                .orElseGet(DockerRequestHandler::blobUnknown);
     }
 
-    private FormatResponse getBlob(RepositoryConfig repo, String imageName, String digest, boolean headOnly) {
-        // Blobs are stored with path: v2/{imageName}/blobs/{digest}
-        // But they're content-addressable, so check by digest across the repo
-        String path = "v2/" + imageName + "/blobs/" + digest;
-        Optional<AssetEntity> assetOpt = assetRepository.findByRepositoryIdAndPath(repo.id(), path);
-
-        if (assetOpt.isEmpty()) {
-            // Try finding the blob in any image path within this repo (content-addressable)
-            String digestHash = digest.startsWith("sha256:") ? digest.substring(7) : digest;
-            List<AssetEntity> blobAssets = assetRepository.findByRepositoryIdAndChecksumSha256(
-                    repo.id(), digestHash);
-            if (!blobAssets.isEmpty()) {
-                assetOpt = Optional.of(blobAssets.getFirst());
-            }
+    /**
+     * Answers whether a blob is there. That is what a client asks before it uploads a layer,
+     * and after a yes it does not, so the layer has to stay from now on.
+     */
+    private FormatResponse headBlob(RepositoryConfig repo, String imageName, String digest) {
+        AssetEntity asset = findBlob(repo, imageName, digest).stream()
+                .filter(candidate -> assets.hasContent(candidate.getBlobRef()))
+                .findFirst()
+                .orElse(null);
+        if (asset == null) {
+            return blobUnknown();
         }
+        assets.announced(asset.getId());
+        long size = asset.getSize() == null ? -1 : asset.getSize();
+        return new ContentResponse(InputStream.nullInputStream(), BLOB_TYPE, size, blobHeaders(digest), Map.of());
+    }
 
-        if (assetOpt.isEmpty()) {
-            return dockerError("BLOB_UNKNOWN", "blob unknown to registry", 404);
-        }
+    /**
+     * The rows of the repository that have this blob, the one of the image itself first. The
+     * others count as well: images pushed to an older version can rely on the layer of
+     * another image without having a row of their own.
+     */
+    private List<AssetEntity> findBlob(RepositoryConfig repo, String imageName, String digest) {
+        String ownPath = DockerAssets.blobPath(imageName, digest);
+        return copies(repo, DockerDigest.hex(digest).orElse(null), "/blobs/").stream()
+                .sorted(Comparator.comparing((AssetEntity asset) -> !asset.getPath().equals(ownPath)))
+                .toList();
+    }
 
-        AssetEntity asset = assetOpt.get();
-        if (asset.getBlobRef() == null) {
-            return dockerError("BLOB_UNKNOWN", "blob has no content", 404);
-        }
+    private static FormatResponse blobUnknown() {
+        return DockerErrors.error(404, "BLOB_UNKNOWN", "blob unknown to registry");
+    }
 
-        BlobRef blobRef = BlobRef.parse(asset.getBlobRef());
-        BlobStore blobStore = blobStoreManager.get(repo.blobStoreName());
-        Optional<Blob> blobOpt = blobStore.get(blobRef);
-
-        if (blobOpt.isEmpty()) {
-            return dockerError("BLOB_UNKNOWN", "blob data not found", 404);
-        }
-
-        Blob blob = blobOpt.get();
-        String contentType = "application/octet-stream";
-        long size = asset.getSize() != null ? asset.getSize() : blob.properties().size();
-
-        Map<String, String> headers = new HashMap<>();
-        headers.put("Docker-Distribution-API-Version", "registry/2.0");
+    /** A blob never changes, so a client may continue an interrupted download. */
+    private static Map<String, String> blobHeaders(String digest) {
+        Map<String, String> headers = new HashMap<>(DockerErrors.VERSION_HEADER);
         headers.put("Docker-Content-Digest", digest);
-
-        if (headOnly) {
-            try {
-                blob.close();
-            } catch (IOException e) {
-                // ignore
-            }
-            return new ContentResponse(InputStream.nullInputStream(), contentType, size, headers, Map.of());
-        }
-
-        return new ContentResponse(blob.inputStream(), contentType, size, headers, Map.of());
+        headers.put("ETag", "\"" + digest + "\"");
+        headers.put("Accept-Ranges", "bytes");
+        return headers;
     }
 
     private FormatResponse putManifest(
             RepositoryConfig repo, String imageName, String reference, HttpServletRequest request) {
         try {
-            byte[] manifestBytes = request.getInputStream().readAllBytes();
-            String contentType = request.getContentType();
-            if (contentType == null || contentType.isBlank()) {
-                contentType = "application/vnd.docker.distribution.manifest.v2+json";
+            byte[] manifestBytes = request.getInputStream().readNBytes(DockerProxy.MAX_DOCUMENT_BYTES + 1);
+            if (manifestBytes.length > DockerProxy.MAX_DOCUMENT_BYTES) {
+                return DockerErrors.error(413, "MANIFEST_INVALID", "manifest is larger than 4 MiB");
+            }
+            String digestString = DockerDigest.of(manifestBytes);
+            boolean byDigest = reference.startsWith(DockerDigest.PREFIX);
+            if (byDigest && !reference.equals(digestString)) {
+                return DockerErrors.error(400, "DIGEST_INVALID", "provided digest does not match uploaded content");
+            }
+            DockerManifestContent content;
+            try {
+                content = DockerManifestContent.parse(manifestBytes);
+            } catch (IOException e) {
+                return DockerErrors.error(400, "MANIFEST_INVALID", "manifest invalid: not a Docker or OCI manifest");
             }
 
+            String contentType = request.getContentType();
+            if (contentType == null || contentType.isBlank()) {
+                contentType = DEFAULT_MANIFEST_TYPE;
+            }
             // Detect manifest list / OCI index from the body if content type is generic
             contentType = resolveManifestContentType(contentType, manifestBytes);
 
             boolean isManifestList = DockerManifestList.isManifestListMediaType(contentType);
 
-            // Compute digest of manifest content
-            String digest = computeSha256(manifestBytes);
-            String digestString = "sha256:" + digest;
+            if (movesExistingTag(repo, imageName, reference, digestString)) {
+                return writeRefused("Repository does not allow updating assets: " + repo.name()
+                        + " (the tag " + imageName + ":" + reference + " already exists)");
+            }
 
-            // Store manifest blob
-            BlobStore blobStore = blobStoreManager.get(repo.blobStoreName());
-            Map<String, String> blobHeaders = Map.of("Content-Type", contentType);
-            BlobRef blobRef = blobStore.store(
-                    new ByteArrayInputStream(manifestBytes), manifestBytes.length, blobHeaders);
-
-            Instant now = Instant.now();
-
-            // Store asset by tag reference (e.g., v2/library/nginx/manifests/latest)
-            String tagPath = "v2/" + imageName + "/manifests/" + reference;
-            storeManifestAsset(repo, tagPath, blobRef, contentType, manifestBytes.length, digest, now, request);
-
-            // Also store asset by digest reference for content-addressable lookup
-            if (!reference.equals(digestString)) {
-                String digestPath = "v2/" + imageName + "/manifests/" + digestString;
-                storeManifestAsset(repo, digestPath, blobRef, contentType, manifestBytes.length, digest, now, request);
+            Set<String> missing = assets.storeManifest(
+                    repo, imageName, byDigest ? null : reference, digestString, contentType, manifestBytes, content,
+                    origin(request));
+            if (!missing.isEmpty()) {
+                log.warn("Rejected manifest {}:{} in '{}': the repository does not have {}",
+                        imageName, reference, repo.name(), missing);
+                return DockerErrors.error(400, "MANIFEST_BLOB_UNKNOWN",
+                        "blob unknown to registry: " + String.join(", ", missing));
             }
 
             // Create/update component for this image:tag
-            Optional<ComponentCoordinates> coords = coordinateExtractor.extractFromPath(tagPath);
-            if (coords.isPresent()) {
-                findOrCreateComponent(repo, coords.get());
-            }
+            String tagPath = DockerAssets.manifestPath(imageName, reference);
+            components.register(repo, tagPath);
 
             // Parse manifest to log layer/platform info (best-effort)
             parseManifestInfo(manifestBytes, imageName, reference, isManifestList);
@@ -636,8 +686,33 @@ public class DockerRequestHandler implements FormatRequestHandler {
 
         } catch (IOException e) {
             log.error("Failed to read manifest upload for {}/{}", imageName, reference, e);
-            return new ErrorResponse(500, "Failed to read manifest: " + e.getMessage());
+            return DockerErrors.error(500, "UNKNOWN", "Failed to read manifest");
         }
+    }
+
+    private static DockerAssets.Origin origin(HttpServletRequest request) {
+        return new DockerAssets.Origin(request.getRemoteUser(), request.getRemoteAddr());
+    }
+
+    /**
+     * Whether a push would point a tag at another image although the repository never replaces
+     * what it holds. Pushing the same image again changes nothing, and neither does a manifest
+     * addressed by its digest: images for several platforms are pushed that way before their tag.
+     */
+    private boolean movesExistingTag(RepositoryConfig repo, String imageName, String reference, String digest) {
+        String checksum = DockerDigest.hex(digest).orElse(null);
+        return repo.writePolicy() == WritePolicy.ALLOW_ONCE
+                && !reference.startsWith("sha256:")
+                && assetRepository
+                        .findByRepositoryIdAndPath(repo.id(), "v2/" + imageName + "/manifests/" + reference)
+                        .filter(tag -> !Objects.equals(checksum, tag.getChecksumSha256()))
+                        .isPresent();
+    }
+
+    /** Docker clients print the message of the first error in the body. */
+    private FormatResponse writeRefused(String message) {
+        return new ErrorResponseWithHeaders(400, message, Map.of(), formatJson(Map.of(
+                "errors", List.of(Map.of("code", "DENIED", "message", message, "detail", message)))));
     }
 
     /**
@@ -658,763 +733,137 @@ public class DockerRequestHandler implements FormatRequestHandler {
     }
 
     private FormatResponse initiateBlobUpload(RepositoryConfig repo, String imageName, HttpServletRequest request) {
-        String uploadUuid = UUID.randomUUID().toString();
-
-        // Check for monolithic upload (POST with digest parameter)
-        String digest = queryParameter(request, "digest");
-        if (digest != null) {
-            return monolithicBlobUpload(repo, imageName, digest, request);
-        }
-
-        // Check for cross-repo mount
-        String mount = queryParameter(request, "mount");
-        String from = queryParameter(request, "from");
-        if (mount != null && from != null) {
-            return mountBlob(repo, imageName, mount, from, uploadUuid, request);
-        }
-
-        // Evict abandoned uploads before creating a new one
-        evictExpiredUploads();
-
-        // Standard chunked upload initiation — create a temp file for streaming chunks
         try {
-            Path tempFile = Files.createTempFile("docker-upload-" + uploadUuid + "-", ".tmp");
-            activeUploads.put(uploadUuid, new UploadState(repo.id(), imageName, tempFile, 0, Instant.now()));
+            // Check for monolithic upload (POST with digest parameter)
+            String digest = queryParameter(request, "digest");
+            if (digest != null) {
+                if (!DockerDigest.isValid(digest)) {
+                    return invalidDigest();
+                }
+                DockerUploads.Upload upload = uploads.start(repo.id(), imageName);
+                return completeBlobUpload(repo, imageName, upload, digest, request);
+            }
 
-            Map<String, String> headers = Map.of(
-                    "Docker-Upload-UUID", uploadUuid,
-                    "Docker-Distribution-API-Version", "registry/2.0",
-                    "Location",
-                            "/repository/" + repo.name() + "/v2/" + imageName + "/blobs/uploads/" + uploadUuid,
-                    "Range", "0-0");
+            // Mount: the client knows that another image has this layer
+            String mount = queryParameter(request, "mount");
+            if (DockerDigest.isValid(mount) && assets.mountBlob(repo, imageName, mount, origin(request))) {
+                return blobCreated(repo, imageName, mount);
+            }
 
-            return new CreatedResponse("v2/" + imageName + "/blobs/uploads/" + uploadUuid, headers);
+            DockerUploads.Upload upload = uploads.start(repo.id(), imageName);
+            return new EmptyResponse(202, uploadHeaders(repo, imageName, upload));
         } catch (IOException e) {
-            log.error("Failed to create temp file for upload {}", uploadUuid, e);
-            return new ErrorResponse(500, "Failed to initiate upload: " + e.getMessage());
+            log.error("Failed to start an upload for {}", imageName, e);
+            return DockerErrors.error(500, "UNKNOWN", "Failed to initiate upload");
         }
     }
 
     private FormatResponse uploadBlobChunk(
             RepositoryConfig repo, String imageName, String uploadUuid, HttpServletRequest request) {
+        DockerUploads.Upload upload = uploads.find(uploadUuid, repo.id(), imageName).orElse(null);
+        if (upload == null) {
+            return uploadUnknown();
+        }
         try {
-            UploadState current = activeUploads.get(uploadUuid);
-
-            if (current == null) {
-                return dockerError("BLOB_UPLOAD_UNKNOWN", "upload not found", 404);
+            if (!upload.append(request.getInputStream(), chunkStart(request))) {
+                return outOfOrder(repo, imageName, upload);
             }
-
-            // Stream the chunk directly to the temp file (append mode) — no memory buffering
-            long chunkBytes = 0;
-            try (InputStream in = request.getInputStream();
-                    OutputStream out = new FileOutputStream(current.tempFile().toFile(), true)) {
-                byte[] buf = new byte[8192];
-                int n;
-                while ((n = in.read(buf)) != -1) {
-                    out.write(buf, 0, n);
-                    chunkBytes += n;
-                }
-            }
-
-            long totalBytes = current.bytesReceived() + chunkBytes;
-            activeUploads.put(uploadUuid,
-                    new UploadState(repo.id(), imageName, current.tempFile(), totalBytes, current.createdAt()));
-
-            Map<String, String> headers = Map.of(
-                    "Docker-Upload-UUID", uploadUuid,
-                    "Docker-Distribution-API-Version", "registry/2.0",
-                    "Location",
-                            "/repository/" + repo.name() + "/v2/" + imageName + "/blobs/uploads/" + uploadUuid,
-                    "Range", "0-" + (totalBytes > 0 ? totalBytes - 1 : 0));
-
-            return new CreatedResponse("v2/" + imageName + "/blobs/uploads/" + uploadUuid, headers);
-
+            return new EmptyResponse(202, uploadHeaders(repo, imageName, upload));
         } catch (IOException e) {
-            log.error("Failed to process blob chunk for upload {}", uploadUuid, e);
-            return new ErrorResponse(500, "Failed to process blob chunk: " + e.getMessage());
+            log.warn("Blob chunk for upload {} broke off: {}", uploadUuid, e.getMessage());
+            return DockerErrors.error(500, "UNKNOWN", "Failed to process blob chunk");
         }
     }
 
     private FormatResponse completeBlobUpload(
+            RepositoryConfig repo, String imageName, String uploadUuid, String digest, HttpServletRequest request) {
+        DockerUploads.Upload upload = uploads.find(uploadUuid, repo.id(), imageName).orElse(null);
+        if (upload == null) {
+            return uploadUnknown();
+        }
+        if (!DockerDigest.isValid(digest)) {
+            return invalidDigest();
+        }
+        return completeBlobUpload(repo, imageName, upload, digest, request);
+    }
+
+    /** Adds the body of the request, which is the last chunk or the whole blob, and stores the result. */
+    private FormatResponse completeBlobUpload(
             RepositoryConfig repo,
             String imageName,
-            String uploadUuid,
+            DockerUploads.Upload upload,
             String digest,
             HttpServletRequest request) {
         try {
-            BlobStore blobStore = blobStoreManager.get(repo.blobStoreName());
-            UploadState state = activeUploads.remove(uploadUuid);
-
-            // Determine the temp file — create one if this is a single-PUT upload without prior PATCH
-            Path tempFile;
-            if (state != null && state.tempFile() != null) {
-                tempFile = state.tempFile();
-            } else {
-                tempFile = Files.createTempFile("docker-upload-" + uploadUuid + "-", ".tmp");
+            if (!upload.append(request.getInputStream(), chunkStart(request))) {
+                return outOfOrder(repo, imageName, upload);
             }
-
-            // Append any final chunk sent with the PUT to the temp file
-            try (InputStream in = request.getInputStream();
-                    OutputStream out = new FileOutputStream(tempFile.toFile(), true)) {
-                byte[] buf = new byte[8192];
-                int n;
-                while ((n = in.read(buf)) != -1) {
-                    out.write(buf, 0, n);
-                }
-            }
-
-            long totalSize = Files.size(tempFile);
-
-            // Compute digest incrementally by streaming from temp file
-            String computedDigest = "sha256:" + computeSha256FromFile(tempFile);
+        } catch (IOException e) {
+            log.warn("Last chunk for upload {} broke off: {}", upload.id(), e.getMessage());
+            return DockerErrors.error(500, "UNKNOWN", "Failed to complete blob upload");
+        }
+        try {
+            String computedDigest = computeDigest(upload.file());
             if (!computedDigest.equals(digest)) {
                 log.warn("Blob digest mismatch: expected={} computed={}", digest, computedDigest);
-                Files.deleteIfExists(tempFile);
-                return dockerError("DIGEST_INVALID", "provided digest does not match uploaded content", 400);
+                return DockerErrors.error(400, "DIGEST_INVALID", "provided digest does not match uploaded content");
             }
-
-            // Stream from temp file into blob store — no full read into memory
-            BlobRef blobRef;
-            try (InputStream fileIn = new BufferedInputStream(new FileInputStream(tempFile.toFile()))) {
-                blobRef = blobStore.store(fileIn, totalSize, Map.of("Content-Type", "application/octet-stream"));
-            } finally {
-                Files.deleteIfExists(tempFile);
-            }
-
-            // Create asset for this blob
-            String blobPath = "v2/" + imageName + "/blobs/" + digest;
-            Instant now = Instant.now();
-            String digestHash = digest.startsWith("sha256:") ? digest.substring(7) : digest;
-
-            AssetEntity asset = assetRepository
-                    .findByRepositoryIdAndPath(repo.id(), blobPath)
-                    .orElseGet(() -> {
-                        var newAsset = new AssetEntity();
-                        newAsset.setRepositoryId(repo.id());
-                        newAsset.setPath(blobPath);
-                        newAsset.setFormat(FORMAT);
-                        newAsset.setCreatedAt(now);
-                        return newAsset;
-                    });
-
-            asset.setBlobRef(blobRef.toExternalForm());
-            asset.setContentType("application/octet-stream");
-            asset.setSize(totalSize);
-            asset.setLastModified(now);
-            asset.setUpdatedAt(now);
-            asset.setChecksumSha256(digestHash);
-            asset.setCreatedBy(request.getRemoteUser());
-            asset.setCreatedByIp(request.getRemoteAddr());
-            assetRepository.save(asset);
-
+            assets.storeBlob(repo, imageName, digest, upload.file(), origin(request));
             log.info("Docker blob upload complete: repo={} image={} digest={} size={}",
-                    repo.name(), imageName, digest, totalSize);
-
-            Map<String, String> headers = Map.of(
-                    "Docker-Content-Digest", digest,
-                    "Docker-Distribution-API-Version", "registry/2.0",
-                    "Location", "/repository/" + repo.name() + "/v2/" + imageName + "/blobs/" + digest);
-
-            return new CreatedResponse(blobPath, headers);
-
+                    repo.name(), imageName, digest, upload.length());
+            return blobCreated(repo, imageName, digest);
         } catch (IOException e) {
-            log.error("Failed to complete blob upload {}", uploadUuid, e);
-            return new ErrorResponse(500, "Failed to complete blob upload: " + e.getMessage());
-        }
-    }
-
-    private FormatResponse monolithicBlobUpload(
-            RepositoryConfig repo, String imageName, String digest, HttpServletRequest request) {
-        Path tempFile = null;
-        try {
-            // Stream upload to temp file with incremental digest computation
-            tempFile = Files.createTempFile("docker-monolithic-", ".tmp");
-            MessageDigest sha256 = MessageDigest.getInstance("SHA-256");
-            long totalSize;
-
-            try (InputStream in = request.getInputStream();
-                    OutputStream out = new FileOutputStream(tempFile.toFile())) {
-                byte[] buf = new byte[8192];
-                int n;
-                long written = 0;
-                while ((n = in.read(buf)) != -1) {
-                    out.write(buf, 0, n);
-                    sha256.update(buf, 0, n);
-                    written += n;
-                }
-                totalSize = written;
-            }
-
-            String computedDigest = "sha256:" + HexFormat.of().formatHex(sha256.digest());
-            if (!computedDigest.equals(digest)) {
-                return dockerError("DIGEST_INVALID", "provided digest does not match uploaded content", 400);
-            }
-
-            BlobStore blobStore = blobStoreManager.get(repo.blobStoreName());
-            BlobRef blobRef;
-            try (InputStream fileIn = new BufferedInputStream(new FileInputStream(tempFile.toFile()))) {
-                blobRef = blobStore.store(fileIn, totalSize, Map.of("Content-Type", "application/octet-stream"));
-            }
-
-            String blobPath = "v2/" + imageName + "/blobs/" + digest;
-            String digestHash = digest.startsWith("sha256:") ? digest.substring(7) : digest;
-            Instant now = Instant.now();
-
-            AssetEntity asset = assetRepository
-                    .findByRepositoryIdAndPath(repo.id(), blobPath)
-                    .orElseGet(() -> {
-                        var newAsset = new AssetEntity();
-                        newAsset.setRepositoryId(repo.id());
-                        newAsset.setPath(blobPath);
-                        newAsset.setFormat(FORMAT);
-                        newAsset.setCreatedAt(now);
-                        return newAsset;
-                    });
-
-            asset.setBlobRef(blobRef.toExternalForm());
-            asset.setContentType("application/octet-stream");
-            asset.setSize(totalSize);
-            asset.setLastModified(now);
-            asset.setUpdatedAt(now);
-            asset.setChecksumSha256(digestHash);
-            asset.setCreatedBy(request.getRemoteUser());
-            asset.setCreatedByIp(request.getRemoteAddr());
-            assetRepository.save(asset);
-
-            Map<String, String> headers = Map.of(
-                    "Docker-Content-Digest", digest,
-                    "Docker-Distribution-API-Version", "registry/2.0",
-                    "Location", "/repository/" + repo.name() + "/v2/" + imageName + "/blobs/" + digest);
-
-            return new CreatedResponse(blobPath, headers);
-
-        } catch (IOException | NoSuchAlgorithmException e) {
-            return new ErrorResponse(500, "Failed to process monolithic upload: " + e.getMessage());
+            log.error("Failed to complete blob upload {}", upload.id(), e);
+            return DockerErrors.error(500, "UNKNOWN", "Failed to complete blob upload");
         } finally {
-            if (tempFile != null) {
-                try {
-                    Files.deleteIfExists(tempFile);
-                } catch (IOException ignored) {
-                    // best-effort cleanup
-                }
-            }
+            uploads.discard(upload);
         }
     }
 
-    private FormatResponse mountBlob(
-            RepositoryConfig repo,
-            String imageName,
-            String digest,
-            String fromImage,
-            String uploadUuid,
-            HttpServletRequest request) {
-        // Try to find existing blob by digest in this repository
-        String digestHash = digest.startsWith("sha256:") ? digest.substring(7) : digest;
-        List<AssetEntity> existingBlobs = assetRepository.findByRepositoryIdAndChecksumSha256(
-                repo.id(), digestHash);
-
-        if (!existingBlobs.isEmpty()) {
-            // Blob exists, create a new path reference for the target image
-            AssetEntity sourceAsset = existingBlobs.getFirst();
-            String blobPath = "v2/" + imageName + "/blobs/" + digest;
-
-            Instant now = Instant.now();
-            AssetEntity asset = assetRepository
-                    .findByRepositoryIdAndPath(repo.id(), blobPath)
-                    .orElseGet(() -> {
-                        var newAsset = new AssetEntity();
-                        newAsset.setRepositoryId(repo.id());
-                        newAsset.setPath(blobPath);
-                        newAsset.setFormat(FORMAT);
-                        newAsset.setCreatedAt(now);
-                        return newAsset;
-                    });
-
-            asset.setBlobRef(sourceAsset.getBlobRef());
-            asset.setContentType(sourceAsset.getContentType());
-            asset.setSize(sourceAsset.getSize());
-            asset.setLastModified(now);
-            asset.setUpdatedAt(now);
-            asset.setChecksumSha256(digestHash);
-            assetRepository.save(asset);
-
-            Map<String, String> headers = Map.of(
-                    "Docker-Content-Digest", digest,
-                    "Docker-Distribution-API-Version", "registry/2.0",
-                    "Location", "/repository/" + repo.name() + "/v2/" + imageName + "/blobs/" + digest);
-
-            return new CreatedResponse(blobPath, headers);
-        }
-
-        // Mount failed, fall back to initiating regular upload
-        try {
-            Path tempFile = Files.createTempFile("docker-upload-" + uploadUuid + "-", ".tmp");
-            activeUploads.put(uploadUuid, new UploadState(repo.id(), imageName, tempFile, 0, Instant.now()));
-        } catch (IOException e) {
-            log.error("Failed to create temp file for mount fallback upload {}", uploadUuid, e);
-            return new ErrorResponse(500, "Failed to initiate upload: " + e.getMessage());
-        }
-
-        Map<String, String> headers = Map.of(
-                "Docker-Upload-UUID", uploadUuid,
+    private static FormatResponse blobCreated(RepositoryConfig repo, String imageName, String digest) {
+        String blobPath = DockerAssets.blobPath(imageName, digest);
+        return new CreatedResponse(blobPath, Map.of(
+                "Docker-Content-Digest", digest,
                 "Docker-Distribution-API-Version", "registry/2.0",
-                "Location",
-                        "/repository/" + repo.name() + "/v2/" + imageName + "/blobs/uploads/" + uploadUuid,
-                "Range", "0-0");
-
-        return new CreatedResponse("v2/" + imageName + "/blobs/uploads/" + uploadUuid, headers);
+                "Location", "/repository/" + repo.name() + "/" + blobPath));
     }
 
-    private FormatResponse deleteManifest(RepositoryConfig repo, String imageName, String reference) {
-        String path = "v2/" + imageName + "/manifests/" + reference;
-        Optional<AssetEntity> assetOpt = assetRepository.findByRepositoryIdAndPath(repo.id(), path);
-
-        if (assetOpt.isEmpty()) {
-            return dockerError("MANIFEST_UNKNOWN", "manifest unknown", 404);
-        }
-
-        AssetEntity asset = assetOpt.get();
-        if (asset.getBlobRef() != null) {
-            BlobRef blobRef = BlobRef.parse(asset.getBlobRef());
-            BlobStore blobStore = blobStoreManager.get(repo.blobStoreName());
-            blobStore.delete(blobRef);
-        }
-        assetRepository.delete(asset);
-
-        return new ContentResponse(InputStream.nullInputStream(), "application/json", 0,
-                Map.of("Docker-Distribution-API-Version", "registry/2.0"), Map.of());
+    private static Map<String, String> uploadHeaders(
+            RepositoryConfig repo, String imageName, DockerUploads.Upload upload) {
+        return Map.of(
+                "Docker-Upload-UUID", upload.id(),
+                "Docker-Distribution-API-Version", "registry/2.0",
+                "Location", "/repository/" + repo.name() + "/v2/" + imageName + "/blobs/uploads/" + upload.id(),
+                "Range", "0-" + Math.max(0, upload.length() - 1));
     }
 
-    private FormatResponse deleteBlob(RepositoryConfig repo, String digest) {
-        String digestHash = digest.startsWith("sha256:") ? digest.substring(7) : digest;
-        List<AssetEntity> blobs = assetRepository.findByRepositoryIdAndChecksumSha256(repo.id(), digestHash);
-
-        if (blobs.isEmpty()) {
-            return dockerError("BLOB_UNKNOWN", "blob unknown to registry", 404);
-        }
-
-        BlobStore blobStore = blobStoreManager.get(repo.blobStoreName());
-        for (AssetEntity asset : blobs) {
-            if (asset.getBlobRef() != null) {
-                blobStore.delete(BlobRef.parse(asset.getBlobRef()));
-            }
-            assetRepository.delete(asset);
-        }
-
-        return new ContentResponse(InputStream.nullInputStream(), "application/json", 0,
-                Map.of("Docker-Distribution-API-Version", "registry/2.0"), Map.of());
+    /** Where the client believes this chunk to start: {@code Content-Range: 0-1023}. */
+    private static Optional<Long> chunkStart(HttpServletRequest request) {
+        String header = request.getHeader("Content-Range");
+        Matcher range = CONTENT_RANGE.matcher(header == null ? "" : header.trim());
+        return range.matches() ? Optional.of(Long.valueOf(range.group(1))) : Optional.empty();
     }
 
-    // ---- Docker proxy methods ----
-
-    private String getUpstreamRegistryUrl(RepositoryConfig repo) {
-        Object proxyObj = repo.attributes().get("proxy");
-        if (proxyObj instanceof Map<?, ?> proxyMap) {
-            Object url = proxyMap.get("remoteUrl");
-            if (url instanceof String configured) {
-                String s = SecretAttributes.withoutUserInfo(configured);
-                return s.endsWith("/") ? s.substring(0, s.length() - 1) : s;
-            }
-        }
-        return "https://registry-1.docker.io";
+    private static FormatResponse outOfOrder(RepositoryConfig repo, String imageName, DockerUploads.Upload upload) {
+        return DockerErrors.error(416, "BLOB_UPLOAD_INVALID", "chunk does not continue the upload",
+                uploadHeaders(repo, imageName, upload));
     }
 
-    /**
-     * Proxy a manifest request: check local cache first, then fetch from upstream.
-     * Manifests referenced by tag are always revalidated (tags are mutable), while
-     * manifests referenced by digest are immutable and can be served from cache indefinitely.
-     */
-    private FormatResponse proxyManifest(
-            RepositoryConfig repo, String imageName, String reference, boolean headOnly) {
-        String path = "v2/" + imageName + "/manifests/" + reference;
-        boolean isDigestRef = reference.startsWith("sha256:");
-
-        // Check local cache
-        Optional<AssetEntity> cachedAsset = assetRepository.findByRepositoryIdAndPath(repo.id(), path);
-        if (cachedAsset.isPresent() && cachedAsset.get().getBlobRef() != null) {
-            AssetEntity asset = cachedAsset.get();
-            // Digest references are immutable — always serve from cache
-            // Tag references need revalidation based on TTL
-            if (isDigestRef) {
-                log.debug("Docker proxy cache hit (digest ref) for repo={} path={}", repo.name(), path);
-                return serveDockerCachedManifest(repo, asset, headOnly);
-            }
-            boolean expired = proxyCacheChecker != null && proxyCacheChecker.isMetadataExpired(asset, repo);
-            if (!expired) {
-                log.debug("Docker proxy cache hit for repo={} path={}", repo.name(), path);
-                return serveDockerCachedManifest(repo, asset, headOnly);
-            }
-            log.debug("Docker proxy cache expired for repo={} path={}", repo.name(), path);
-        }
-
-        // Fetch from upstream
-        if (dockerProxyClient == null) {
-            return dockerError("MANIFEST_UNKNOWN", "Docker proxy client not available", 500);
-        }
-
-        String registryUrl = getUpstreamRegistryUrl(repo);
-        String upstreamUrl = registryUrl + "/v2/" + imageName + "/manifests/" + reference;
-
-        // Docker clients send Accept headers to indicate which manifest types they support
-        Map<String, String> headers = new HashMap<>();
-        String accept = "application/vnd.docker.distribution.manifest.v2+json, "
-                + "application/vnd.docker.distribution.manifest.list.v2+json, "
-                + "application/vnd.oci.image.manifest.v1+json, "
-                + "application/vnd.oci.image.index.v1+json";
-        headers.put("Accept", accept);
-
-        try {
-            String scope = "repository:" + imageName + ":pull";
-            DockerProxyClient.UpstreamResponse upstream =
-                    dockerProxyClient.fetchWithScope(upstreamUrl, registryUrl, scope, headers);
-
-            if (upstream.statusCode() == 404) {
-                upstream.body().close();
-                return dockerError("MANIFEST_UNKNOWN", "manifest unknown", 404);
-            }
-            if (upstream.statusCode() != 200) {
-                upstream.body().close();
-                log.warn("Upstream returned {} for manifest {}/{}", upstream.statusCode(), imageName, reference);
-                return dockerError("MANIFEST_UNKNOWN",
-                        "upstream returned status " + upstream.statusCode(), 502);
-            }
-
-            // Read and cache the manifest
-            byte[] manifestBytes = upstream.body().readAllBytes();
-            String contentType = upstream.contentType();
-            String digest = computeSha256(manifestBytes);
-            String digestString = "sha256:" + digest;
-
-            // Use upstream's Docker-Content-Digest if available
-            if (upstream.dockerContentDigest() != null && upstream.dockerContentDigest().startsWith("sha256:")) {
-                digestString = upstream.dockerContentDigest();
-                digest = digestString.substring(7);
-            }
-
-            BlobStore blobStore = blobStoreManager.get(repo.blobStoreName());
-            BlobRef blobRef = blobStore.store(
-                    new ByteArrayInputStream(manifestBytes), manifestBytes.length,
-                    Map.of("Content-Type", contentType));
-
-            Instant now = Instant.now();
-
-            // Cache by the requested path (tag or digest)
-            cacheProxyManifestAsset(repo, path, blobRef, contentType, manifestBytes.length, digest, now);
-
-            // Also cache by digest path for content-addressable lookup
-            if (!reference.equals(digestString)) {
-                String digestPath = "v2/" + imageName + "/manifests/" + digestString;
-                cacheProxyManifestAsset(repo, digestPath, blobRef, contentType, manifestBytes.length, digest, now);
-            }
-
-            // Create component
-            Optional<ComponentCoordinates> coords = coordinateExtractor.extractFromPath(path);
-            if (coords.isPresent()) {
-                findOrCreateComponent(repo, coords.get());
-            }
-
-            log.info("Docker proxy cached manifest: repo={} image={} ref={} size={}",
-                    repo.name(), imageName, reference, manifestBytes.length);
-
-            Map<String, String> responseHeaders = new HashMap<>();
-            responseHeaders.put("Docker-Distribution-API-Version", "registry/2.0");
-            responseHeaders.put("Docker-Content-Digest", digestString);
-            responseHeaders.put("Content-Type", contentType);
-
-            if (headOnly) {
-                return new ContentResponse(
-                        InputStream.nullInputStream(), contentType, manifestBytes.length, responseHeaders, Map.of());
-            }
-
-            return new ContentResponse(
-                    new ByteArrayInputStream(manifestBytes), contentType, manifestBytes.length,
-                    responseHeaders, Map.of());
-
-        } catch (IOException e) {
-            log.error("Failed to proxy manifest for {}/{}: {}", imageName, reference, e.getMessage());
-            // Try to serve stale cache on upstream failure
-            if (cachedAsset.isPresent() && cachedAsset.get().getBlobRef() != null) {
-                log.info("Serving stale cached manifest after upstream failure for {}/{}", imageName, reference);
-                return serveDockerCachedManifest(repo, cachedAsset.get(), headOnly);
-            }
-            return dockerError("MANIFEST_UNKNOWN", "Failed to fetch manifest from upstream", 502);
-        }
+    private static FormatResponse uploadUnknown() {
+        return DockerErrors.error(404, "BLOB_UPLOAD_UNKNOWN", "blob upload unknown to registry");
     }
 
-    /**
-     * Proxy a blob request: check local cache, then fetch from upstream.
-     * Blobs are content-addressable (keyed by digest) and immutable, so a cached blob
-     * never needs revalidation.
-     */
-    private FormatResponse proxyBlob(RepositoryConfig repo, String imageName, String digest, boolean headOnly) {
-        String path = "v2/" + imageName + "/blobs/" + digest;
-
-        // Check local cache — blobs are immutable, so any cached copy is valid
-        Optional<AssetEntity> cachedAsset = assetRepository.findByRepositoryIdAndPath(repo.id(), path);
-        if (cachedAsset.isEmpty()) {
-            // Also check by digest across the repo (content-addressable)
-            String digestHash = digest.startsWith("sha256:") ? digest.substring(7) : digest;
-            List<AssetEntity> blobAssets = assetRepository.findByRepositoryIdAndChecksumSha256(repo.id(), digestHash);
-            if (!blobAssets.isEmpty()) {
-                cachedAsset = Optional.of(blobAssets.getFirst());
-            }
-        }
-
-        if (cachedAsset.isPresent() && cachedAsset.get().getBlobRef() != null) {
-            log.debug("Docker proxy cache hit for blob repo={} digest={}", repo.name(), digest);
-            return getBlob(repo, imageName, digest, headOnly);
-        }
-
-        // Fetch from upstream
-        if (dockerProxyClient == null) {
-            return dockerError("BLOB_UNKNOWN", "Docker proxy client not available", 500);
-        }
-
-        String registryUrl = getUpstreamRegistryUrl(repo);
-        String upstreamUrl = registryUrl + "/v2/" + imageName + "/blobs/" + digest;
-
-        try {
-            String scope = "repository:" + imageName + ":pull";
-            DockerProxyClient.UpstreamResponse upstream =
-                    dockerProxyClient.fetchWithScope(upstreamUrl, registryUrl, scope, Map.of());
-
-            if (upstream.statusCode() == 404) {
-                upstream.body().close();
-                return dockerError("BLOB_UNKNOWN", "blob unknown to registry", 404);
-            }
-            if (upstream.statusCode() != 200) {
-                upstream.body().close();
-                log.warn("Upstream returned {} for blob {}", upstream.statusCode(), digest);
-                return dockerError("BLOB_UNKNOWN",
-                        "upstream returned status " + upstream.statusCode(), 502);
-            }
-
-            // Stream from upstream to temp file, then into blob store — avoids holding blob in memory
-            String digestHash = digest.startsWith("sha256:") ? digest.substring(7) : digest;
-            Path tempFile = Files.createTempFile("docker-proxy-blob-", ".tmp");
-            long totalSize;
-            try {
-                try (InputStream upstreamIn = upstream.body();
-                        OutputStream out = new FileOutputStream(tempFile.toFile())) {
-                    byte[] buf = new byte[8192];
-                    int n;
-                    long written = 0;
-                    while ((n = upstreamIn.read(buf)) != -1) {
-                        out.write(buf, 0, n);
-                        written += n;
-                    }
-                    totalSize = written;
-                }
-
-                BlobStore blobStore = blobStoreManager.get(repo.blobStoreName());
-                BlobRef blobRef;
-                try (InputStream fileIn = new BufferedInputStream(new FileInputStream(tempFile.toFile()))) {
-                    blobRef = blobStore.store(fileIn, totalSize, Map.of("Content-Type", "application/octet-stream"));
-                }
-
-                Instant now = Instant.now();
-                AssetEntity asset = assetRepository
-                        .findByRepositoryIdAndPath(repo.id(), path)
-                        .orElseGet(() -> {
-                            var newAsset = new AssetEntity();
-                            newAsset.setRepositoryId(repo.id());
-                            newAsset.setPath(path);
-                            newAsset.setFormat(FORMAT);
-                            newAsset.setCreatedAt(now);
-                            return newAsset;
-                        });
-
-                asset.setBlobRef(blobRef.toExternalForm());
-                asset.setContentType("application/octet-stream");
-                asset.setSize(totalSize);
-                asset.setLastModified(now);
-                asset.setUpdatedAt(now);
-                asset.setChecksumSha256(digestHash);
-                asset.setCreatedBy("proxy");
-                assetRepository.save(asset);
-
-                log.info("Docker proxy cached blob: repo={} image={} digest={} size={}",
-                        repo.name(), imageName, digest, totalSize);
-            } finally {
-                Files.deleteIfExists(tempFile);
-            }
-
-            Map<String, String> responseHeaders = new HashMap<>();
-            responseHeaders.put("Docker-Distribution-API-Version", "registry/2.0");
-            responseHeaders.put("Docker-Content-Digest", digest);
-
-            if (headOnly) {
-                return new ContentResponse(
-                        InputStream.nullInputStream(), "application/octet-stream", totalSize,
-                        responseHeaders, Map.of());
-            }
-
-            // Serve from blob store (temp file is deleted, data is in blob store now)
-            return getBlob(repo, imageName, digest, false);
-
-        } catch (IOException e) {
-            log.error("Failed to proxy blob {} for image {}: {}", digest, imageName, e.getMessage());
-            return dockerError("BLOB_UNKNOWN", "Failed to fetch blob from upstream", 502);
-        }
+    private static FormatResponse invalidDigest() {
+        return DockerErrors.error(400, "DIGEST_INVALID", "expected a digest of the form sha256:<64 hex digits>");
     }
 
-    /**
-     * Proxy a tags list request to the upstream registry.
-     */
-    private FormatResponse proxyTagsList(RepositoryConfig repo, String imageName) {
-        if (dockerProxyClient == null) {
-            // Fall back to locally cached tags
-            return listTags(repo, imageName);
-        }
-
-        String registryUrl = getUpstreamRegistryUrl(repo);
-        String upstreamUrl = registryUrl + "/v2/" + imageName + "/tags/list";
-
-        try {
-            String scope = "repository:" + imageName + ":pull";
-            DockerProxyClient.UpstreamResponse upstream =
-                    dockerProxyClient.fetchWithScope(upstreamUrl, registryUrl, scope, Map.of());
-
-            if (upstream.statusCode() == 404) {
-                upstream.body().close();
-                return dockerError("NAME_UNKNOWN", "repository name not known to registry", 404);
-            }
-            if (upstream.statusCode() != 200) {
-                upstream.body().close();
-                // Fall back to local cache
-                log.warn("Upstream returned {} for tags of {}, falling back to local cache",
-                        upstream.statusCode(), imageName);
-                return listTags(repo, imageName);
-            }
-
-            byte[] body = upstream.body().readAllBytes();
-            Map<String, String> headers = Map.of("Docker-Distribution-API-Version", "registry/2.0");
-            return new ContentResponse(
-                    new ByteArrayInputStream(body), "application/json", body.length, headers, Map.of());
-
-        } catch (IOException e) {
-            log.warn("Failed to proxy tags for {}, falling back to local cache: {}", imageName, e.getMessage());
-            return listTags(repo, imageName);
-        }
-    }
-
-    private void cacheProxyManifestAsset(
-            RepositoryConfig repo, String path, BlobRef blobRef, String contentType,
-            long size, String sha256, Instant now) {
-        AssetEntity asset = assetRepository
-                .findByRepositoryIdAndPath(repo.id(), path)
-                .orElseGet(() -> {
-                    var newAsset = new AssetEntity();
-                    newAsset.setRepositoryId(repo.id());
-                    newAsset.setPath(path);
-                    newAsset.setFormat(FORMAT);
-                    newAsset.setCreatedAt(now);
-                    return newAsset;
-                });
-
-        asset.setBlobRef(blobRef.toExternalForm());
-        asset.setContentType(contentType);
-        asset.setSize(size);
-        asset.setLastModified(now);
-        asset.setUpdatedAt(now);
-        asset.setChecksumSha256(sha256);
-        asset.setCreatedBy("proxy");
-        assetRepository.save(asset);
-    }
-
-    private FormatResponse serveDockerCachedManifest(RepositoryConfig repo, AssetEntity asset, boolean headOnly) {
-        BlobRef blobRef = BlobRef.parse(asset.getBlobRef());
-        BlobStore blobStore = blobStoreManager.get(repo.blobStoreName());
-        Optional<Blob> blobOpt = blobStore.get(blobRef);
-
-        if (blobOpt.isEmpty()) {
-            return dockerError("MANIFEST_UNKNOWN", "cached manifest blob not found", 404);
-        }
-
-        Blob blob = blobOpt.get();
-        String contentType = asset.getContentType() != null ? asset.getContentType()
-                : "application/vnd.docker.distribution.manifest.v2+json";
-        long size = asset.getSize() != null ? asset.getSize() : blob.properties().size();
-
-        Map<String, String> headers = new HashMap<>();
-        headers.put("Docker-Distribution-API-Version", "registry/2.0");
-        headers.put("Docker-Content-Digest", asset.getChecksumSha256() != null
-                ? "sha256:" + asset.getChecksumSha256()
-                : "");
-        headers.put("Content-Type", contentType);
-
-        if (headOnly) {
-            try {
-                blob.close();
-            } catch (IOException e) {
-                // ignore
-            }
-            return new ContentResponse(InputStream.nullInputStream(), contentType, size, headers, Map.of());
-        }
-
-        asset.setLastDownloaded(Instant.now());
-        assetRepository.save(asset);
-
-        return new ContentResponse(blob.inputStream(), contentType, size, headers, Map.of());
+    private static FormatResponse deleted(boolean found, String errorCode, String errorMessage) {
+        return found
+                ? new EmptyResponse(202, DockerErrors.VERSION_HEADER)
+                : DockerErrors.error(404, errorCode, errorMessage);
     }
 
     // ---- Helper methods ----
-
-    private void storeManifestAsset(
-            RepositoryConfig repo,
-            String path,
-            BlobRef blobRef,
-            String contentType,
-            long size,
-            String sha256,
-            Instant now,
-            HttpServletRequest request) {
-        AssetEntity asset = assetRepository
-                .findByRepositoryIdAndPath(repo.id(), path)
-                .orElseGet(() -> {
-                    var newAsset = new AssetEntity();
-                    newAsset.setRepositoryId(repo.id());
-                    newAsset.setPath(path);
-                    newAsset.setFormat(FORMAT);
-                    newAsset.setCreatedAt(now);
-                    return newAsset;
-                });
-
-        asset.setBlobRef(blobRef.toExternalForm());
-        asset.setContentType(contentType);
-        asset.setSize(size);
-        asset.setLastModified(now);
-        asset.setUpdatedAt(now);
-        asset.setChecksumSha256(sha256);
-        asset.setCreatedBy(request.getRemoteUser());
-        asset.setCreatedByIp(request.getRemoteAddr());
-        assetRepository.save(asset);
-    }
-
-    private ComponentEntity findOrCreateComponent(RepositoryConfig repo, ComponentCoordinates coords) {
-        return componentRepository
-                .findByRepositoryIdAndNamespaceAndNameAndVersion(
-                        repo.id(), coords.namespace(), coords.name(), coords.version())
-                .orElseGet(() -> {
-                    try {
-                        var component = new ComponentEntity();
-                        component.setRepositoryId(repo.id());
-                        component.setFormat(FORMAT);
-                        component.setNamespace(coords.namespace());
-                        component.setName(coords.name());
-                        component.setVersion(coords.version());
-                        Instant now = Instant.now();
-                        component.setCreatedAt(now);
-                        component.setUpdatedAt(now);
-                        return componentRepository.save(component);
-                    } catch (org.springframework.dao.DataIntegrityViolationException e) {
-                        return componentRepository
-                                .findByRepositoryIdAndNamespaceAndNameAndVersion(
-                                        repo.id(), coords.namespace(), coords.name(), coords.version())
-                                .orElseThrow(() -> e);
-                    }
-                });
-    }
 
     private void parseManifestInfo(byte[] manifestBytes, String imageName, String reference, boolean isManifestList) {
         try {
@@ -1487,71 +936,19 @@ public class DockerRequestHandler implements FormatRequestHandler {
         return headerContentType;
     }
 
-    private String computeSha256(byte[] data) {
-        try {
-            MessageDigest md = MessageDigest.getInstance("SHA-256");
-            byte[] hash = md.digest(data);
-            return HexFormat.of().formatHex(hash);
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException("SHA-256 not available", e);
-        }
-    }
-
     /**
-     * Computes SHA-256 digest by streaming from a file — never loads the full file into memory.
+     * Computes the digest by streaming from a file — never loads the full file into memory.
      */
-    private String computeSha256FromFile(Path file) throws IOException {
-        try {
-            MessageDigest md = MessageDigest.getInstance("SHA-256");
-            try (InputStream in = new BufferedInputStream(new FileInputStream(file.toFile()))) {
-                byte[] buf = new byte[8192];
-                int n;
-                while ((n = in.read(buf)) != -1) {
-                    md.update(buf, 0, n);
-                }
-            }
-            return HexFormat.of().formatHex(md.digest());
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException("SHA-256 not available", e);
-        }
-    }
-
-    /**
-     * Evicts upload sessions that have been idle longer than {@link #UPLOAD_TTL},
-     * deleting their temp files to prevent disk and memory leaks from abandoned uploads.
-     */
-    private void evictExpiredUploads() {
-        Instant cutoff = Instant.now().minus(UPLOAD_TTL);
-        Iterator<Map.Entry<String, UploadState>> it = activeUploads.entrySet().iterator();
-        while (it.hasNext()) {
-            Map.Entry<String, UploadState> entry = it.next();
-            UploadState state = entry.getValue();
-            if (state.createdAt().isBefore(cutoff)) {
-                log.info("Evicting expired Docker upload session: uuid={} age={}min",
-                        entry.getKey(), Duration.between(state.createdAt(), Instant.now()).toMinutes());
-                if (state.tempFile() != null) {
-                    try {
-                        Files.deleteIfExists(state.tempFile());
-                    } catch (IOException e) {
-                        log.warn("Failed to delete temp file for expired upload {}: {}",
-                                entry.getKey(), e.getMessage());
-                    }
-                }
-                it.remove();
+    private static String computeDigest(Path file) throws IOException {
+        MessageDigest digest = DockerDigest.newMessageDigest();
+        try (InputStream in = Files.newInputStream(file)) {
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) != -1) {
+                digest.update(buf, 0, n);
             }
         }
-    }
-
-    private FormatResponse dockerError(String code, String message, int statusCode) {
-        String json = formatJson(Map.of("errors", List.of(Map.of(
-                "code", code,
-                "message", message,
-                "detail", Map.of()))));
-        byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
-        if (statusCode == 404) {
-            return new NotFoundResponse(json);
-        }
-        return new ErrorResponse(statusCode, json);
+        return DockerDigest.of(digest);
     }
 
     private String formatJson(Map<String, ?> map) {

@@ -3,102 +3,97 @@
 ## How Upgrades Work
 
 MegaRepo uses [Flyway](https://flywaydb.org/) for database schema management.
-When the application starts, Flyway automatically compares the current database
-state against the migrations bundled in the Docker image and applies any pending
-ones. This means:
+When the application starts, Flyway compares the database with the migrations that
+belong to the version and applies the missing ones, in order. There is no manual
+migration step and no separate tool. The downtime is the restart itself.
 
-**To upgrade: pull the new image, restart, done.** Flyway handles the rest.
+**To upgrade: back up, change the version, restart.**
 
-There is no manual migration step, no separate migration tool, and no downtime
-window beyond the restart itself (typically a few seconds).
+The way back needs the backup: migrations only go forward. Since 0.11.0, a version of
+MegaRepo refuses to start on a database that a newer one has migrated.
 
 ## Upgrade Procedure
 
-### 1. Back Up the Database
-
-Always take a backup before upgrading. This is your safety net.
+The examples use the Compose file for production. For Kubernetes and bare metal see
+[admin-guide.md](admin-guide.md#8-upgrading).
 
 ```bash
-# Using docker compose (recommended)
-docker compose exec db pg_dump -U megarepo megarepo > megarepo-backup-$(date +%Y%m%d-%H%M%S).sql
-
-# Or with a standalone PostgreSQL client
-pg_dump -h localhost -U megarepo megarepo > megarepo-backup-$(date +%Y%m%d-%H%M%S).sql
+export COMPOSE_FILE=docker-compose.prod.yml
 ```
 
-Also back up the blob store volume if you want a complete snapshot:
+### 1. Read What Changes
+
+Look at [Breaking Changes](#breaking-changes) below for every version between yours and
+the new one. To see which one is running: `docker compose images megarepo`.
+
+### 2. Back Up
+
+Always, and both the database and the artifacts. Without a backup there is no way back.
 
 ```bash
-# Find the volume mount path (default: /opt/megarepo/data)
-docker compose exec megarepo ls -la /opt/megarepo/data
-
-# Copy it out (while the container is stopped to avoid inconsistency)
 docker compose stop megarepo
-docker cp $(docker compose ps -q megarepo):/opt/megarepo/data ./megarepo-data-backup
+./tools/backup.sh -c docker-compose.prod.yml -d ./backup-before-upgrade
 ```
 
-### 2. Pull the New Image
+[backup-restore.md](backup-restore.md) explains what the script does and how to do the
+same by hand.
+
+### 3. Change the Version and Start
+
+Set the version in `.env`, then:
 
 ```bash
-# Docker Hub (public)
-docker pull bsnsoft/megarepo:latest
-
-# Or pin a specific version
-docker pull bsnsoft/megarepo:0.2.42
-```
-
-### 3. Restart
-
-```bash
+# .env: MEGAREPO_VERSION=<new version>
+docker compose pull megarepo
 docker compose up -d megarepo
 ```
 
-Flyway runs on startup. Check the logs to confirm migrations applied:
+**Run a fixed version, not `latest`.** With `latest`, every `docker compose pull`
+installs whatever is newest and migrates the database, whether or not you have a backup.
+If your Compose file still uses that tag, replace it with a
+[released version](https://hub.docker.com/r/bsnsoft/megarepo/tags), or take the
+current `docker-compose.prod.yml`.
 
-```bash
-docker compose logs megarepo | grep -i flyway
-```
-
-You should see output like:
-
-```
-Successfully applied N migration(s) to schema "public"
-```
+A fixed version does not change any more, and that includes the Alpine packages in the
+image. Follow the releases to get security fixes.
 
 ### 4. Verify
 
 ```bash
-# Check the application is running
-curl -s http://localhost:8080/api/v1/status | jq .
-
-# Check Flyway migration status via the database
-docker compose exec db psql -U megarepo -c "SELECT version, description, success FROM flyway_schema_history ORDER BY installed_rank;"
+docker compose logs megarepo | grep -iE "migrat|blob store|warn"
+curl -f http://localhost:8080/actuator/health
 ```
 
-## Rollback Procedure
+The log names the migrations that were applied and the directory of every blob store.
+Then log in, and download an artifact that you have published yourself.
 
-Flyway migrations are forward-only. If an upgrade causes problems:
+## Rollback Procedure
 
 1. **Stop the new version:**
    ```bash
    docker compose stop megarepo
    ```
 
-2. **Restore the database from backup:**
-   ```bash
-   docker compose exec -T db psql -U megarepo -c "DROP SCHEMA public CASCADE; CREATE SCHEMA public;"
-   docker compose exec -T db psql -U megarepo < megarepo-backup-YYYYMMDD-HHMMSS.sql
-   ```
+2. **Restore the database** from the backup made before the upgrade:
+   [backup-restore.md, step 2](backup-restore.md#2-restore). What was published since is
+   not listed afterwards.
 
-3. **Run the old image:**
-   ```bash
-   # Pin the old version explicitly
-   docker compose up -d megarepo
-   ```
+3. **Restore the artifacts** as well (step 3 there) if any were deleted or overwritten
+   since the upgrade. Otherwise the data directory can stay as it is.
 
-Do not run an older version of MegaRepo against a database that has been
-migrated to a newer schema -- the application will either fail or produce
-undefined behavior. Always restore the backup first.
+4. **Start the old version:** set `MEGAREPO_VERSION` back in `.env` and run
+   `docker compose up -d megarepo`.
+
+If you skip step 2, MegaRepo does not start and says so:
+
+```
+The database was last used by a newer version of MegaRepo. Its schema has version 26 (...),
+but MegaRepo 0.11.0 knows only up to version 24. Nothing has been changed.
+```
+
+Versions before 0.11.0 do not check this. They start on the newer database, log
+`Schema "public" has a version ... that is newer than the latest available migration`
+and work with tables whose rules they do not know. Stop them and restore the backup.
 
 ## Migration History
 
@@ -110,32 +105,141 @@ undefined behavior. Always restore the backup first.
 | V4 | Audit log table with indexes on timestamp, repository, user, action | 0.1 |
 | V5 | LDAP server configuration table | 0.2 |
 | V6 | SSL/TLS certificate store | 0.2 |
+| V7 | Role `nx-viewer`, the default for LDAP users without a mapped group | 0.9.0-beta |
+| V8 | NVD firewall: settings, CVE mirror, whitelist, blocked downloads, sync task | 0.10.0-beta |
+| V9 | **Changes data:** stored format `maven` becomes `maven2`. Requests to the default Maven repositories failed because of it | 0.11.0 |
+| V10 | Settings of the outbound proxy (System → HTTP) | 0.11.0 |
+| V11 | Repository firewall: policies, rules, mode per repository | 0.11.0 |
+| V12 | Repository firewall: advisories of OSV and GitHub | 0.11.0 |
+| V13 | Repository firewall: recorded violations | 0.11.0 |
+| V14 | Index for looking up advisories by package name | 0.11.0 |
+| V15 | Daily task for the advisory sync, 02:30 | 0.11.0 |
+| V16 | Repository firewall: master switch (off) and the policy `Default` | 0.11.0 |
+| V17 | Repository firewall: quarantine, exemptions, facts about components | 0.11.0 |
+| V18 | **Changes data:** copies the whitelist of the NVD firewall (V8) into approved exemptions that do not expire. The whitelist itself stays | 0.11.0 |
+| V19 | Tasks for quarantine, exemption expiry and component facts | 0.11.0 |
 | V20 | Table for generated secrets (JWT signing secret) | 0.11.0 |
 | V21 | Retire the published password hashes of V2/V3: `anonymous` can no longer log in with a password; `admin` is unchanged on existing installations | 0.11.0 |
+| V22 | Unique component coordinates also without a namespace; merges duplicate components created by concurrent downloads (assets are kept) | 0.11.0 |
+| V23 | npm dist-tags; write policy of existing hosted repositories set to what they do today | 0.11.0 |
+| V24 | Lock for background tasks; task that deletes old audit log entries; index on `assets.blob_ref`; repair of user accounts with a status the login does not understand | 0.11.0 |
 
-All migrations are additive (new tables, new columns, data fixes). No migration
-drops tables or removes columns.
+Most migrations add tables, columns or default data. V3, V9, V18 and V21 change data that
+is already there. None of the above drops a table or a column. "Introduced" is the first
+release with the migration; if you ran `latest` in between, you may have it already.
+
+A migration never changes once it is released: Flyway compares checksums and refuses to
+start if one differs.
+
+V22 rebuilds the unique index of the `components` table. That takes about ten seconds
+per million components, during which MegaRepo is still starting up.
 
 ## Version Compatibility
 
-MegaRepo supports upgrading from any previous version to any newer version.
-Flyway applies all intermediate migrations in order, so you can skip versions
-safely (e.g., upgrade directly from 0.1 to 0.2 without intermediate stops).
-
-**Supported upgrade paths:**
-
-- Any 0.1.x to any 0.2.x -- automatic
-- Any 0.2.x to any later 0.2.x -- automatic
-- Future: any version to any later version (Flyway guarantees sequential migration)
+You can upgrade from any version to any newer one directly, without the versions in
+between: Flyway applies all missing migrations in order. Every build is tested against
+the data of an installation of the previous release.
 
 **Not supported:**
 
-- Downgrading (run old image against newer schema) -- restore from backup instead
-- Skipping major versions once 1.0+ ships -- check release notes
+- Downgrading, that is, running an older version on a newer database. Restore the backup
+  instead.
+- Skipping major versions once there are several. Check the release notes then.
 
 ## Breaking Changes
 
 Breaking changes are listed here and flagged in the release notes.
+
+### Audit Log Entries Are Deleted After 180 Days
+
+*Since 0.11.0.* The audit log used to grow forever. A daily task now deletes entries that
+are older than 180 days, **including those written before the upgrade. They cannot be
+restored except from a backup.**
+
+The task runs for the first time 24 hours after the upgrade at the earliest. If you need the
+older entries, do one of these before then, ideally together with the upgrade:
+
+- Keep everything: set `MEGAREPO_AUDIT_RETENTION_DAYS=0` (`megarepo.audit.retention-days`)
+  and restart.
+- Keep more: set the number of days you need, for instance `730`.
+- Export what will be deleted, and let the task do its work:
+
+  ```bash
+  docker compose exec -T db psql -U megarepo -c "\copy (SELECT * FROM audit_log WHERE timestamp < now() - INTERVAL '180 days') TO STDOUT CSV HEADER" > audit-log.csv
+  ```
+
+If you use `docker-compose.prod.yml`, take over the line `MEGAREPO_AUDIT_RETENTION_DAYS`
+from the current version; without it, a value in `.env` does not reach the container.
+The disk space is reused by new entries, but PostgreSQL gives it back to the system only
+after `VACUUM FULL audit_log`, which locks the table while it runs.
+
+### Background Tasks Answer Before They Have Finished
+
+*Since 0.11.0.* `POST /api/v1/tasks/{id}/run` used to answer when the task had ended. It now
+starts the task and answers at once, still with `204`, or with `409` if the task is already
+running. A script that needs the result has to ask `GET /api/v1/tasks/{id}` until
+`currentState` is `WAITING` again, and then look at `lastRunResult`. `POST
+/api/v1/tasks/{id}/stop` really stops the task now; before, it only changed the state shown.
+
+### Docker: Images That Earlier Versions Have Damaged
+
+*Since 0.11.0.* Until now, deleting a tag or a layer could delete content that other images
+still used, and the Docker garbage collection could delete layers of a push that was still
+running. Both are fixed, but what is gone stays gone: such an image is still listed and
+cannot be pulled. Find out after the upgrade whether you have any. This only reads, and it
+covers the repositories of all formats:
+
+```bash
+MEGAREPO=http://localhost:8080
+token=
+while :; do
+  page=$(curl -sf -H "Authorization: Bearer $TOKEN" \
+    "$MEGAREPO/api/v1/admin/missing-blobs?continuationToken=$token") || { echo "failed" >&2; break; }
+  jq -r '.items[] | [.repository, .path, (.missingParts | join(" "))] | @tsv' <<<"$page"
+  token=$(jq -r '.continuationToken // empty' <<<"$page")
+  [ -n "$token" ] || break
+done
+```
+
+Each line is an artifact without content, or a Docker image followed by the digests it lacks.
+No output means there is nothing to do. Otherwise:
+
+- **Docker images:** push them again. That restores everything that is missing. If you do not
+  need an image any more, delete it by its digest:
+  `curl -X DELETE $MEGAREPO/repository/docker-hosted/v2/<image>/manifests/sha256:<digest>`.
+  Until then, the garbage collection (`docker.gc`) may leave the repository alone and show
+  `ERROR`, because it cannot tell which layers a manifest without content needs.
+- **Other hosted repositories:** publish the artifact again.
+- **Proxy repositories:** Docker images are fetched again by themselves. For other formats
+  [empty the cache](#helm-artifacts-were-not-stored-on-the-volume), as described there.
+
+### Docker: Cleanup Policies Do Not Delete Layers
+
+*Since 0.11.0.* A cleanup policy used to look at every layer on its own. Downloads of layers
+were never noted, so "last downloaded" deleted layers of images in daily use. Policies now
+decide about tags and manifests only. **If you use one for a Docker repository, create a task
+of the type "Docker Garbage Collection"** (System → Tasks), scheduled after the cleanup;
+without it, layers are no longer deleted and no disk space is freed.
+
+The garbage collection leaves layers alone for 24 hours after their upload. More about both in
+the [admin guide](admin-guide.md#docker).
+
+Deleting a tag now deletes just the tag, as the registry protocol says. The image behind it
+stays until it is deleted by its digest or by a policy.
+
+### Docker: Stricter Answers
+
+*Since 0.11.0.* The registry follows the OCI Distribution Specification, which is what Docker,
+containerd, Helm and others expect. Scripts that talk to it with `curl` may notice:
+
+- Starting an upload and sending a chunk is answered with `202` instead of `201`, deleting
+  with `202` instead of `200`.
+- A manifest whose layers are not in the repository is refused with `400`
+  (`MANIFEST_BLOB_UNKNOWN`). It used to be stored and could not be pulled.
+- `tags/list` of an unknown image is a `404` instead of an empty list.
+
+Passwords of Docker proxy repositories were ignored so far and are used now. If the password
+stored there is wrong, images that are not cached fail with `502` and a message that says so.
 
 ### Default Credentials Removed
 
@@ -166,6 +270,46 @@ What to do after the upgrade:
 A new password must differ from the current one, and `admin123` is refused. This also
 applies to `PUT /api/v1/security/users/{userId}/change-password`: a script that sets the
 same password on every run now gets `400` when there is nothing to change.
+
+### The Data Directory Setting Takes Effect
+
+*Since 0.11.0.* `megarepo.data-directory` (`MEGAREPO_DATA_DIRECTORY`) was documented as the
+place for the artifacts, but MegaRepo wrote them to `data/blobs` below its working
+directory, whatever the setting said. Now the setting decides.
+
+**You do not have to do anything. Files that are already there are found and used where
+they are.** The log says where that is:
+
+| Your installation | After the upgrade |
+|---|---|
+| Docker Compose, with the documented volume at `/opt/megarepo/data` | Nothing changes, both are the same directory |
+| Bare metal, setting not changed or left out | Nothing changes |
+| The setting names another directory | Existing blob stores stay in the working directory, and a warning lists them. New ones are created in the configured directory |
+| A blob store of your own with a relative path, for example `team` | It stays where it is. New ones with a relative path are created in the data directory, no longer in the working directory |
+
+If you get the warning, check that your backup includes the directories it names. To
+move them, stop MegaRepo, move each directory to the place the warning gives for it, and
+start again. If a blob store exists in both places, MegaRepo uses the one that has the
+files the database lists.
+
+`megarepo.blob-stores.default-path` (`MEGAREPO_BLOB_STORES_DEFAULT_PATH`) is gone. It was
+in every Compose file, but nothing except the health check ever read it. Remove it; if it
+names a place where the files are not, a warning says so.
+
+The health check now looks at the directories of all blob stores that a hosted or proxy
+repository uses. If one of them is missing or not writable, `/actuator/health` reports
+`DOWN`, where only the default blob store counted before.
+
+`megarepo.security.jwt.refresh-token-expiry` is gone as well: MegaRepo issues no refresh
+tokens. How long a login lasts is set with `megarepo.security.jwt.access-token-expiry`.
+
+Two settings of the Helm chart change their effect:
+
+- `externalDatabase.password` is used. So far you had to create the Secret
+  `<release>-megarepo-db-secret` yourself, and the chart keeps using it as long as
+  `externalDatabase.password` is empty.
+- `image.tag` is empty by default and means the release the chart belongs to, instead of
+  `latest`.
 
 ### Anonymous Access Only Reads
 
@@ -204,6 +348,94 @@ WHERE action IN ('UPLOAD', 'DELETE') AND user_id IN ('anonymous', 'anonymousUser
 ORDER BY timestamp;
 ```
 
+**Run it before the upgrade, or within 24 hours after it.** From then on, audit log
+entries older than 180 days are deleted, and with them the traces this query looks for;
+see [above](#audit-log-entries-are-deleted-after-180-days).
+
+### Hosted Repositories First in Groups
+
+*Since 0.11.0.* The first member of a group that has a package delivers it. MegaRepo used
+to create its default groups (`maven-public`, `npm-public`, `pypi-public`, `nuget-public`,
+`docker-public`) with the proxy in front. In that order, somebody who publishes a package to
+npmjs.org or pypi.org under the name of one of your internal packages gets it into your
+builds. This is known as dependency confusion.
+
+New installations have the hosted repositories first. **Your existing groups are not
+changed**, because the order also decides what builds get today. Instead every start logs
+one warning per group:
+
+```
+Group 'npm-public' asks a proxy before the hosted npm-hosted: a public package with the name of an internal one is delivered instead of it. …
+```
+
+To switch a group, open it in the web UI, choose *Edit Members*, then *Move hosted
+repositories to the top*, and save. Or through the API, with all members in the new order:
+
+```bash
+curl -u admin:PASSWORD -X PUT -H 'Content-Type: application/json' \
+  -d '["npm-hosted", "npm-proxy"]' \
+  http://megarepo.example.com:8080/api/v1/repositories/npm-public/members
+```
+
+It takes effect with the next request; clients keep their URL. Before you switch, find out
+which packages exist on both sides, because for these the answer changes:
+
+```sql
+SELECT DISTINCT h.format, h.namespace, h.name
+FROM components h JOIN repositories hr ON hr.id = h.repository_id AND hr.type = 'HOSTED'
+JOIN components p ON p.format = h.format AND p.name = h.name
+  AND p.namespace IS NOT DISTINCT FROM h.namespace
+JOIN repositories pr ON pr.id = p.repository_id AND pr.type = 'PROXY';
+```
+
+The query knows the public packages that somebody has already downloaded through a proxy.
+A hit is either a name that is taken in the public registry, which is the very case the new
+order protects against, or a copy of a public package in your hosted repository. In the
+second case npm, pip and NuGet clients see
+[only the versions of the hosted repository](#the-same-package-in-two-members-of-a-group)
+after the switch: upload the missing versions there, or remove the copy.
+
+### The Same Package in Two Members of a Group
+
+What a client sees if two members have the same package under different versions:
+
+| Document | Contains |
+|---|---|
+| `maven-metadata.xml`, NuGet version lists | the versions of all members |
+| npm packument, PyPI index page, NuGet registrations and search | the versions of the first member that has the package |
+
+That has not changed in 0.11.0: npm, PyPI and NuGet registrations were never merged, the
+documents of the later members were fetched and then discarded. With all members reachable,
+a group with an unchanged order gives the same versions as before. Two cases differ:
+
+- **An earlier member does not have the package.** The first request for it used to get a
+  404 from the group, and the package of the later member only appeared with the second
+  request. Now the first request gets it.
+- **An earlier member is a proxy that cannot be asked.** The group used to answer with an
+  error. Now it delivers the document of the next member that has the package. If the proxy
+  would have had it as well, a build sees other versions than usual until the upstream is
+  back, or a version it needs is missing. Such a response carries
+  `X-MegaRepo-Incomplete: <members>`, is not cached, and the log has a warning. Lock files
+  (`package-lock.json`, hashes in `requirements.txt`) keep a build from silently taking
+  another version.
+
+### Upstream Logins Stay With the Upstream
+
+*Since 0.11.0.* The login of a proxy repository is sent to the server in its remote URL only.
+Before, every server that a PyPI index or a NuGet service index linked to received it as well.
+So did servers the upstream redirected to, such as a CDN, if MegaRepo ran on an older Java 21.
+
+You notice this only if the upstream knows itself under another address than the one you
+configured, for example a remote URL `http://nexus.internal:8081/…` and links to
+`https://nexus.example.com/…`. Downloads then fail with 502, and the log says:
+
+```
+https://nexus.example.com refuses access. The login of proxy repository 'nuget-private' was not sent there, because it is for the server in its remote URL. …
+```
+
+Set the remote URL to the address the upstream uses. If you suspect that a password has
+reached a server that should not know it, change it.
+
 ### Helm: Artifacts Were Not Stored on the Volume
 
 *Since 0.11.0.* The chart mounted its volume at `/data`, but MegaRepo writes to
@@ -235,9 +467,13 @@ MegaRepo creates itself are all below `data/blobs/`, whatever
 | Volume mounted at | Blob stores | What to do |
 |---|---|---|
 | `/data`, the old default | below `data/` | Steps 2 to 4 |
-| another path you have set | below `data/` | Steps 2 to 4, with `--set persistence.mountPath=/opt/megarepo/data` in step 3. Remove the two variables above if you have set them; the health check looks at the path they name |
+| another path you have set | below `data/` | Steps 2 to 4, with `--set persistence.mountPath=/opt/megarepo/data` in step 3 |
 | `/opt/megarepo/data`, set by you | below `data/` | Nothing, they are on the volume |
 | `/data` or another path | some below that path, created by you | Those are on the volume. Follow steps 2 to 4 for the others, then see "Blob stores of your own" |
+
+If you have set `MEGAREPO_DATA_DIRECTORY` under `env`, remove it with the upgrade. It had no
+effect so far, but [now decides](#the-data-directory-setting-takes-effect) where the
+artifacts are stored.
 
 **2. Save the artifacts.** Stop publishing first; what arrives after this copy is lost.
 The two numbers must be the same.
@@ -312,6 +548,96 @@ docker compose cp ./megarepo-blobs/. megarepo:/opt/megarepo/data/blobs
 docker compose exec -u root megarepo chown -R megarepo:megarepo /opt/megarepo/data
 docker compose restart megarepo
 ```
+
+### Write Policy Is Applied
+
+*Since 0.11.0.* A hosted repository could be given a write policy (`ALLOW`, `ALLOW_ONCE`,
+`DENY`), but nothing ever checked it: a second `mvn deploy` of a release silently replaced the
+first. The policy is applied now. **Existing repositories keep accepting everything they accept
+today**, so no build starts to fail:
+
+| Your hosted repository | After the upgrade |
+|---|---|
+| No write policy stored. This is every repository created by MegaRepo itself, the web UI, a preset or the Nexus import. | Set to `ALLOW`: uploads keep replacing. |
+| A policy was set through the API | **It takes effect now.** |
+| Created after the upgrade | Maven, npm, PyPI and NuGet: `ALLOW_ONCE`. Raw and Docker: `ALLOW`. |
+
+If you provision repositories with scripts, check before the upgrade whether one of them asked
+for a policy that now takes effect:
+
+```bash
+docker compose exec db psql -U megarepo -c \
+  "SELECT name, attributes FROM repositories WHERE type = 'HOSTED' AND attributes::text ILIKE '%writePolicy%';"
+```
+
+**Protecting your releases.** We recommend switching release repositories to `ALLOW_ONCE`. Make
+sure first that no build publishes the same version twice. Then choose **Repositories → your
+repository → Edit → Write Policy → Disable redeploy**; it applies at once, without a restart, and
+can be switched back the same way. The admin guide describes the
+[policies and how to set them through the API](admin-guide.md#write-policy).
+
+Scripts that create a repository and then upload the same file twice need `ALLOW` in the request:
+`"attributes": {"storage": {"writePolicy": "ALLOW"}}`.
+
+### Repository Firewall: Every Upload Is Judged
+
+*Since 0.11.0.* Only relevant if you use enforcement, that is, the master switch is on and a
+hosted repository is in `QUARANTINE` mode. The firewall was meant to judge uploads there, but only
+did for `mvn deploy` and `PUT`s to raw repositories. Now it judges every one: `npm publish`,
+`twine upload`, NuGet pushes, the Upload page and `POST /api/v1/components/upload`.
+
+**Uploads that were accepted until now can be refused with `403`.** The rules are the ones that
+already decided about the downloads, so a component refused now is one that could be uploaded but
+not downloaded. If a publishing job fails after the upgrade, its log names the component, the rule
+and the advisory. Request an exemption for the component, or set the repository to `AUDIT` until
+the policy fits. Versions stored before you switched enforcement on can still be published again
+where the write policy allows it.
+
+A refused upload now leaves the repository unchanged. Before, it removed an artifact of the same
+name that was already there.
+
+### npm Packages Are Served With Their Dependencies
+
+*Since 0.11.0.* Packages in hosted npm repositories were served without `dependencies`, `bin`,
+`engines` and the rest of their manifest, so `npm install` left the dependencies out. Nothing has
+to be published again: after the start MegaRepo reads the manifests from the stored tarballs in
+the background and writes one line to the log when it is done:
+
+```
+Read the manifests of npm versions published before this release from their tarballs: 411 stored, 2 with an unreadable tarball, 0 with a tarball that could not be loaded
+```
+
+A version whose tarball is damaged is named in a warning and served as before.
+
+What you may notice:
+
+- `npm install` brings in dependencies that were missing until now. A lock file written with an
+  earlier version does not list them; run `npm install <package>` again to update it.
+- `latest` is no longer the version published last. For packages that already exist it is the
+  highest version that is not a prerelease, until the next publish or `npm dist-tag add` sets it.
+- Deleting the tarball of a version also removes the version from **Browse**.
+
+### npm and NuGet Groups Link to Themselves
+
+*Since 0.11.0.* The metadata of a group named the member that has the package as the download
+address: a client configured for `npm-public` was sent to `/repository/npm-hosted/…`. Clients
+that send their credentials only to the repository they are configured with, pnpm among them, got a
+401 there once anonymous access was off. The addresses point to the group now. NuGet registrations,
+search results and the V2 feed had the same mistake. Checksums do not change, and the members can
+still be used directly. The audit log lists these downloads under the group, like those of the
+other formats.
+
+Lock files written before contain the old addresses. They stay valid, so nothing has to be done
+**while anonymous access is on**. With anonymous access off, `pnpm install` still fails with a 401
+for an old `pnpm-lock.yaml` if the client only has credentials for the group. Either replace the
+names of the members in the lock file with the name of the group
+
+```bash
+sed -E 's#/repository/(npm-hosted|npm-proxy)/#/repository/npm-public/#' pnpm-lock.yaml > new.yaml && mv new.yaml pnpm-lock.yaml
+```
+
+or give the client credentials for all repositories in `.npmrc`:
+`//megarepo.example.com/repository/:_auth=…`
 
 ## Tips
 

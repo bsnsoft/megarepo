@@ -137,4 +137,9 @@ public class AuditLogEntity {
     public void setDurationMs(Long durationMs) {
         this.durationMs = durationMs;
     }
+
+    @Override
+    public String toString() {
+        return "%s of %s/%s by %s at %s".formatted(action, repository, path, userId, timestamp);
+    }
 }

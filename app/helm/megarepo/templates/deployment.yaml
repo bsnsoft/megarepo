@@ -20,6 +20,9 @@ spec:
     metadata:
       annotations:
         checksum/configmap: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        {{- if and (not .Values.postgresql.enabled) .Values.externalDatabase.password }}
+        checksum/external-db: {{ include (print $.Template.BasePath "/external-db-secret.yaml") . | sha256sum }}
+        {{- end }}
         {{- if eq (.Values.image.tag | toString) "latest" }}
         # "latest" is mutable: without a spec change a `helm upgrade` would
         # neither restart the pod nor re-pull the image. The revision bump
@@ -40,8 +43,10 @@ spec:
       {{- end }}
       containers:
         - name: {{ .Chart.Name }}
-          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
-          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          {{- with .Values.image.pullPolicy }}
+          imagePullPolicy: {{ . }}
+          {{- end }}
           ports:
             - name: http
               containerPort: {{ .Values.containerPort }}
@@ -56,6 +61,9 @@ spec:
                 secretKeyRef:
                   {{- if .Values.postgresql.enabled }}
                   name: {{ include "megarepo.fullname" . }}-postgresql
+                  key: password
+                  {{- else if .Values.externalDatabase.password }}
+                  name: {{ include "megarepo.fullname" . }}-external-db
                   key: password
                   {{- else }}
                   name: {{ include "megarepo.fullname" . }}-db-secret
@@ -94,10 +102,6 @@ spec:
             {{- if (.Values.auth).accessTokenExpiry }}
             - name: MEGAREPO_SECURITY_JWT_ACCESS_TOKEN_EXPIRY
               value: {{ .Values.auth.accessTokenExpiry | quote }}
-            {{- end }}
-            {{- if (.Values.auth).refreshTokenExpiry }}
-            - name: MEGAREPO_SECURITY_JWT_REFRESH_TOKEN_EXPIRY
-              value: {{ .Values.auth.refreshTokenExpiry | quote }}
             {{- end }}
             {{- range $key, $value := .Values.env }}
             - name: {{ $key }}

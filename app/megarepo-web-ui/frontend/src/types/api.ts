@@ -10,6 +10,8 @@ export interface Repository {
   componentCount: number;
   assetCount: number;
   totalSize: number;
+  /** Why the server currently skips the upstream of a proxy repository, null if it does not. */
+  upstreamOutage?: string | null;
 }
 
 export interface CreateRepositoryRequest {
@@ -52,13 +54,15 @@ export interface PageResponse<T> {
   continuationToken: string | null;
 }
 
+export type UserStatus = 'ACTIVE' | 'CHANGE_PASSWORD' | 'LOCKED' | 'DISABLED';
+
 export interface ApiUser {
   userId: string;
   firstName: string;
   lastName: string;
   emailAddress: string;
   source: string;
-  status: string;
+  status: UserStatus;
   readOnly: boolean;
   roles: string[];
 }
@@ -89,7 +93,7 @@ export interface TaskXO {
   cronExpression: string;
   config: Record<string, unknown>;
   enabled: boolean;
-  currentState: string;
+  currentState: 'WAITING' | 'RUNNING' | 'STOPPING';
   lastRun: string | null;
   lastRunResult: string | null;
   nextRun: string | null;
@@ -396,4 +400,5 @@ export interface FirewallViolation {
 export type RepositoryFormat = 'maven2' | 'pypi' | 'npm' | 'nuget' | 'raw' | 'docker';
 
 /** Supported repository types */
+export type WritePolicy = 'ALLOW' | 'ALLOW_ONCE' | 'DENY';
 export type RepositoryType = 'hosted' | 'proxy' | 'group';

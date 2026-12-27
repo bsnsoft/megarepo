@@ -11,7 +11,6 @@ megarepo:
     jwt:
       secret: test-secret-key-for-integration-tests-only
       access-token-expiry: 30m
-      refresh-token-expiry: 7d
   proxy:
     user-agent: MegaRepo-Test/1.0
     connect-timeout: 10s

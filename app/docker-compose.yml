@@ -12,7 +12,6 @@ services:
       MEGAREPO_SECURITY_JWT_SECRET: ${MEGAREPO_JWT_SECRET:-}
       MEGAREPO_SECURITY_DEFAULT_ADMIN_PASSWORD: ${MEGAREPO_ADMIN_PASSWORD:-}
       MEGAREPO_DATA_DIRECTORY: /opt/megarepo/data
-      MEGAREPO_BLOB_STORES_DEFAULT_PATH: /opt/megarepo/data/blobs/default
     volumes:
       - megarepo-data:/opt/megarepo/data
     depends_on:

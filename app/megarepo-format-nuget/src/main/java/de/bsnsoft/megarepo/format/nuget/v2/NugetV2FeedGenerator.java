@@ -103,18 +103,16 @@ public class NugetV2FeedGenerator {
     }
 
     /** {@code GET {feed}/FindPackagesById()?id='X'} — all versions of a package as an Atom feed. */
-    public FormatResponse findPackagesById(RepositoryConfig repo, String id, String baseUrl) {
+    public FormatResponse findPackagesById(RepositoryConfig repo, String id, String repoBase) {
         String idLower = NugetNames.lowerId(id);
         List<ComponentEntity> components = sortedComponents(repo, idLower);
-        String repoBase = baseUrl + "/repository/" + repo.name();
         return feed(repo, "FindPackagesById", repoBase, components);
     }
 
     /** {@code GET {feed}/Packages(Id='X',Version='Y')} — a single package version as an Atom entry. */
-    public FormatResponse packageEntry(RepositoryConfig repo, String id, String version, String baseUrl) {
+    public FormatResponse packageEntry(RepositoryConfig repo, String id, String version, String repoBase) {
         String idLower = NugetNames.lowerId(id);
         String versionLower = NugetNames.lowerVersion(version);
-        String repoBase = baseUrl + "/repository/" + repo.name();
         List<ComponentEntity> components = sortedComponents(repo, idLower);
         for (ComponentEntity component : components) {
             if (component.getVersion().toLowerCase(Locale.ROOT).equals(versionLower)) {
@@ -128,7 +126,7 @@ public class NugetV2FeedGenerator {
     }
 
     /** {@code GET {feed}/Search()?searchTerm='X'} — search as an Atom feed (latest version per id). */
-    public FormatResponse search(RepositoryConfig repo, String searchTerm, String baseUrl) {
+    public FormatResponse search(RepositoryConfig repo, String searchTerm, String repoBase) {
         List<ComponentEntity> components = (searchTerm == null || searchTerm.isBlank())
                 ? componentRepository.findByRepositoryId(repo.id(), Pageable.unpaged()).getContent()
                 : componentRepository
@@ -142,7 +140,6 @@ public class NugetV2FeedGenerator {
                     NugetNames.versionOrder().compare(a.getVersion(), b.getVersion()) >= 0 ? a : b);
         }
 
-        String repoBase = baseUrl + "/repository/" + repo.name();
         return feed(repo, "Search", repoBase, List.copyOf(latestById.values()));
     }
 

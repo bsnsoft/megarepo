@@ -9,7 +9,7 @@ Create a `docker-compose.yml`:
 ```yaml
 services:
   megarepo:
-    image: bsnsoft/megarepo:latest
+    image: bsnsoft/megarepo:0.11.0
     ports:
       - "8080:8080"
     environment:
@@ -17,7 +17,6 @@ services:
       SPRING_DATASOURCE_USERNAME: megarepo
       SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-megarepo}
       MEGAREPO_DATA_DIRECTORY: /opt/megarepo/data
-      MEGAREPO_BLOB_STORES_DEFAULT_PATH: /opt/megarepo/data/blobs/default
     volumes:
       - megarepo-data:/opt/megarepo/data
     depends_on:
@@ -88,8 +87,8 @@ Key values in `values.yaml`:
 | Value | Default | Description |
 |---|---|---|
 | `image.repository` | `bsnsoft/megarepo` | Container image |
-| `image.tag` | `latest` | Image tag — pin a release tag for reproducible deployments |
-| `image.pullPolicy` | `Always` | Keep `Always` when using the mutable `latest` tag |
+| `image.tag` | `""` | Image tag. Empty: the release the chart belongs to. Avoid `latest`, see [Upgrading](#8-upgrading) |
+| `image.pullPolicy` | `""` | Empty: the default of Kubernetes, `Always` for `latest` and `IfNotPresent` otherwise |
 | `persistence.enabled` | `true` | Enable PVC for blob storage |
 | `persistence.size` | `20Gi` | Blob store PVC size |
 | `persistence.mountPath` | `/opt/megarepo/data` | Mount path inside the container. With any other path the artifacts are not on the volume |
@@ -97,6 +96,7 @@ Key values in `values.yaml`:
 | `postgresql.enabled` | `true` | Deploy bundled PostgreSQL |
 | `postgresql.auth.password` | `megarepo` | DB password (change this!) |
 | `externalDatabase.host` | `""` | External DB when subchart disabled |
+| `externalDatabase.password` | `""` | Its password. Empty: read from the Secret `<release>-megarepo-db-secret`, key `password`, which you create |
 | `ingress.enabled` | `false` | Enable Ingress resource |
 | `resources.requests.memory` | `256Mi` | Memory request |
 | `resources.limits.memory` | `1Gi` | Memory limit |
@@ -144,12 +144,11 @@ Requirements: Java 21+, PostgreSQL 16+.
 3. Run (JDK 21.0.13.1 or newer; on an older JDK add `-XX:-UseBASE64Intrinsics`
    to mitigate CVE-2026-114938):
    ```bash
-   java --enable-preview -jar megarepo-app.jar \
-     --spring.datasource.url=jdbc:postgresql://localhost:5432/megarepo?stringtype=unspecified \
+   java -jar megarepo.jar \
+     --spring.datasource.url='jdbc:postgresql://localhost:5432/megarepo?stringtype=unspecified' \
      --spring.datasource.username=megarepo \
      --spring.datasource.password=<password> \
-     --megarepo.data-directory=/var/lib/megarepo/data \
-     --megarepo.blob-stores.default-path=/var/lib/megarepo/data/blobs/default
+     --megarepo.data-directory=/var/lib/megarepo/data
    ```
 
 4. Read the initial password of `admin` from
@@ -211,7 +210,6 @@ megarepo:
     jwt:
       secret: ""                        # Empty: generate one and keep it in the database
       access-token-expiry: 12h          # UI session token lifetime (work-day friendly)
-      refresh-token-expiry: 7d          # Refresh token lifetime
 ```
 
 **Signing secret**: whoever knows it can issue an administrator token, so there is
@@ -240,17 +238,72 @@ screen — the `WWW-Authenticate: Basic` challenge (and with it the browser's
 native credentials popup) is only sent on the repository endpoints
 (`/repository/**`, `/v2/**`), where Maven, npm, pip and Docker clients need it.
 
-In the Helm chart both lifetimes are exposed as `auth.accessTokenExpiry` and
-`auth.refreshTokenExpiry`.
+In the Helm chart the lifetime is exposed as `auth.accessTokenExpiry`.
 
-### Blob Store
+### Data Directory and Blob Stores
+
+The data directory holds the artifacts and, on a new installation, `admin.password`. Each
+default repository has a blob store of its own, `blobs/<repository>` in the data
+directory.
+
+The path of a blob store is stored in the database, not in the configuration. When you
+create one:
+
+- A **relative path** belongs to the data directory. A leading `data/` stands for the data
+  directory itself, so `data/blobs/team` and `blobs/team` are the same place.
+- An **absolute path** is used as it is. In a container it has to be on a volume.
+
+At startup the log names the absolute path of every blob store:
+
+```
+Initialized blob store 'maven-releases' (type=File, directory=/opt/megarepo/data/blobs/maven-releases)
+```
+
+It also warns when a blob store is empty although the database lists artifacts in it,
+which usually means that the data directory or its volume is not the one it was before.
+Installations from before 0.11.0 may have blob stores in the working directory instead,
+see the [upgrade guide](upgrade-guide.md#the-data-directory-setting-takes-effect).
 
 ```yaml
 megarepo:
-  data-directory: ./data
-  blob-stores:
-    default-path: ./data/blobs/default  # File system path for the default blob store
+  data-directory: ./data     # Relative to the working directory; better use an absolute path
 ```
+
+### Audit Log
+
+```yaml
+megarepo:
+  audit:
+    retention-days: 180   # 0 keeps all entries
+    queue-capacity: 10000 # entries that may wait to be written
+```
+
+Downloads, uploads, deletions and proxy fetches are recorded in the table `audit_log`. The
+task "Purge old audit log entries" deletes entries older than `retention-days`
+(`MEGAREPO_AUDIT_RETENTION_DAYS`) every day at 04:00 UTC, and not before 24 hours have
+passed since the installation or upgrade that introduced it.
+
+Entries are written in the background, so they appear a moment after the request. When the
+queue is full, requests wait for their entry to be written instead; entries are not
+dropped. An orderly shutdown writes what is waiting. If the process is killed, the entries
+of the last moment are lost.
+
+### Background Tasks
+
+```yaml
+megarepo:
+  tasks:
+    lease-duration: 5m  # at least 10s
+```
+
+A task runs in one instance at a time, also if several instances share the database. While
+it runs, its state is `RUNNING`. If the instance dies, the task stays locked for up to
+`lease-duration` and then starts again; a longer task extends its lock itself.
+
+A task that fails shows `ERROR` with the reason, and runs again at its next scheduled time.
+Tasks of the same type exclude each other. "Run" and `POST /api/v1/tasks/{id}/run` start a
+task in the background and answer at once, with `409` if it is running already. "Stop" asks
+the task to end; until it has, its state is `STOPPING`.
 
 ### Proxy Settings
 
@@ -258,9 +311,12 @@ megarepo:
 megarepo:
   proxy:
     user-agent: MegaRepo/1.0
-    connect-timeout: 10s
-    read-timeout: 30s
+    connect-timeout: 5s
+    read-timeout: 30s            # longest silence, before and during the download
     retry-on-timeout: 1
+    coalesced-wait-timeout: 5m   # wait for an artifact another request is fetching
+    unreachable-pause: 30s       # skip an unreachable upstream, then one request tries again
+    group-wait-timeout: 10s      # how long a group waits for one proxy to start answering
 ```
 
 ### Running Behind a Corporate Proxy
@@ -320,9 +376,9 @@ Notes:
 
 - **Proxy auth for HTTPS upstreams**: the JDK disables Basic authentication for
   CONNECT tunneling by default (`jdk.http.auth.tunneling.disabledSchemes=Basic`).
-  When `megarepo.outbound-proxy` is enabled with credentials, MegaRepo clears
-  this property programmatically at startup so authenticated proxies also work
-  for `https://` upstreams. If you set the property yourself (e.g. via
+  MegaRepo clears this property when it starts, so authenticated proxies also work
+  for `https://` upstreams, whether they are configured here, in the UI or for a single
+  repository. If you set the property yourself (e.g. via
   `JAVA_TOOL_OPTIONS`), your value wins and is left untouched.
 - **UI configuration takes precedence.** The values above are the
   *deployment-side defaults*. An administrator can override them at runtime under
@@ -339,6 +395,10 @@ Notes:
   never logged.
 - Per-repository HTTP proxy settings (repository attribute `proxy.httpProxy`)
   take precedence over the global outbound proxy for that repository.
+- **Two logins.** A repository can log in at its upstream while the forward proxy wants a
+  login of its own. The proxy password goes to the proxy only and the upstream password to
+  the upstream only. For `http://` upstreams the proxy can read the whole request, the
+  upstream login included; use `https://` upstreams.
 
 #### Configuring the proxy in the UI (System → HTTP)
 
@@ -402,29 +462,29 @@ megarepo:
 
 On first run (empty database), MegaRepo automatically creates:
 
-**Blob store:** `default` (file-based, at the configured `blob-stores.default-path`)
+**Blob stores:** `default`, and one per repository with the same name (file-based, in the [data directory](#data-directory-and-blob-stores))
 
 **Repositories (18 total):**
 
 | Name | Format | Type | Remote URL |
 |---|---|---|---|
-| `maven-releases` | maven | hosted | -- |
-| `maven-snapshots` | maven | hosted | -- |
-| `maven-central` | maven | proxy | https://repo1.maven.org/maven2/ |
-| `maven-public` | maven | group | maven-central, maven-releases, maven-snapshots |
+| `maven-releases` | maven2 | hosted | -- |
+| `maven-snapshots` | maven2 | hosted | -- |
+| `maven-central` | maven2 | proxy | https://repo1.maven.org/maven2/ |
+| `maven-public` | maven2 | group | maven-releases, maven-snapshots, maven-central |
 | `npm-hosted` | npm | hosted | -- |
 | `npm-proxy` | npm | proxy | https://registry.npmjs.org/ |
-| `npm-public` | npm | group | npm-proxy, npm-hosted |
+| `npm-public` | npm | group | npm-hosted, npm-proxy |
 | `pypi-hosted` | pypi | hosted | -- |
 | `pypi-proxy` | pypi | proxy | https://pypi.org/simple/ |
-| `pypi-public` | pypi | group | pypi-proxy, pypi-hosted |
+| `pypi-public` | pypi | group | pypi-hosted, pypi-proxy |
 | `nuget-hosted` | nuget | hosted | -- |
 | `nuget-proxy` | nuget | proxy | https://api.nuget.org/v3/index.json |
-| `nuget-public` | nuget | group | nuget-proxy, nuget-hosted |
+| `nuget-public` | nuget | group | nuget-hosted, nuget-proxy |
 | `raw-hosted` | raw | hosted | -- |
 | `docker-hosted` | docker | hosted | -- |
 | `docker-hub-proxy` | docker | proxy | https://registry-1.docker.io/ |
-| `docker-public` | docker | group | docker-hub-proxy, docker-hosted |
+| `docker-public` | docker | group | docker-hosted, docker-hub-proxy |
 
 **Users:**
 
@@ -437,6 +497,9 @@ On first run (empty database), MegaRepo automatically creates:
 - Cleanup repositories: daily at 01:00
 - Compact blob store: daily at 02:00
 - Purge negative cache: every 15 minutes
+- Purge old audit log entries: daily at 04:00, see [Audit Log](#audit-log)
+
+All times are UTC.
 
 ---
 
@@ -449,6 +512,11 @@ MegaRepo uses a role-based access control model with three layers:
 - **Privileges** define fine-grained permissions: an action (`read`, `browse`, `*`), a format (`maven`, `*`), and a repository pattern (`maven-central`, `*`).
 - **Roles** bundle one or more privileges. Roles can nest other roles.
 - **Users** are assigned one or more roles.
+
+> **Privileges per repository are not enforced yet.** They can be managed and assigned,
+> but what counts today is whether somebody is an administrator (`nx-admin`), has an
+> account, or has none. Every account can read and publish in every repository, whatever
+> its roles say. Do not rely on a role to keep a team out of a repository.
 
 Built-in (read-only) roles:
 
@@ -473,12 +541,16 @@ curl -X POST http://localhost:8080/api/v1/security/users \
     "userId": "deployer",
     "firstName": "CI",
     "lastName": "Deployer",
-    "email": "deployer@example.com",
+    "emailAddress": "deployer@example.com",
     "password": "s3curePassw0rd",
     "status": "ACTIVE",
     "roles": ["nx-anonymous"]
   }'
 ```
+
+The status is one of `ACTIVE`, `CHANGE_PASSWORD` (has to choose a new password in the web
+UI), `LOCKED` and `DISABLED` (both cannot log in). Upper and lower case do not matter; an
+unknown status is refused with `400`.
 
 ### Creating Custom Roles
 
@@ -494,7 +566,7 @@ curl -X POST http://localhost:8080/api/v1/security/roles \
       "nx-repository-view-*-*-read",
       "nx-repository-view-*-*-browse"
     ],
-    "nestedRoles": []
+    "roles": []
   }'
 ```
 
@@ -525,7 +597,39 @@ Docker clients can pull without `docker login` while anonymous access is on. `do
 
 - **Hosted**: stores artifacts uploaded directly (deploys, uploads).
 - **Proxy**: caches artifacts fetched from a remote repository (Maven Central, npmjs.org, etc.). Subsequent requests are served from the local cache.
-- **Group**: merges multiple hosted and proxy repositories under one URL. Clients configure one URL; MegaRepo searches member repos in order.
+- **Group**: merges multiple hosted and proxy repositories under one URL. Clients configure one URL; MegaRepo searches member repos in order. The metadata links to the group as well, so a client needs credentials for the group only.
+
+### How a Group Resolves a Request
+
+Members are asked in their configured order, and the first one that has the artifact
+answers. What happens at the others depends on why they do not:
+
+| A member … | The group … |
+|---|---|
+| does not have the artifact (404) | asks the next member |
+| is a proxy whose upstream fails, times out or is unreachable | asks the next member |
+| is a proxy whose upstream does not start to answer within `megarepo.proxy.group-wait-timeout` (10 seconds) | asks the next members, and returns to the proxy if none of them has the artifact. It then gets the full read timeout |
+| refuses it (repository firewall, proxy blacklist: 403) | stops and answers 403 |
+
+If no member has the artifact, the answer is **404** when every member could be asked and
+**502** when one could not. Build tools remember a 404, some of them for a day, so a group
+only sends it when it is certain.
+
+- **Order hosted repositories before proxies.** Otherwise a package that somebody publishes
+  to a public registry under the name of an internal one is delivered instead of it
+  (dependency confusion). It also means that internal artifacts are found without asking
+  the upstream: faster, also while the upstream is down, and without telling a public
+  registry the names of internal packages. The groups of a new installation are set up
+  this way. For others, MegaRepo logs a warning at every start, and the web UI points it
+  out while you edit the members. See the
+  [upgrade guide](upgrade-guide.md#hosted-repositories-first-in-groups) for how to switch.
+- **Metadata.** `maven-metadata.xml` and NuGet version lists are merged from all members. npm
+  packuments, PyPI index pages, NuGet registrations and NuGet search come from the first
+  member that has them. If a proxy could not be asked, the document is still served, with
+  the header `X-MegaRepo-Incomplete: <members>` and `Cache-Control: no-store`, and MegaRepo
+  logs a warning: it may be missing versions.
+- **Groups in groups** are resolved. An inner group stands for its members at its position,
+  a repository reachable twice is asked once, and groups that contain each other do no harm.
 
 ### Format-Native Endpoints
 
@@ -574,6 +678,60 @@ curl -X POST "http://localhost:8080/api/v1/components/upload?repository=nuget-ho
 
 Per-file attributes for Maven use the `<field>.<attribute>` convention, e.g. `-F "asset1=@my-lib-1.0.0-sources.jar" -F "asset1.classifier=sources" -F "asset1.extension=jar"`.
 
+### npm Tags, Deprecation and Unpublishing
+
+Hosted npm repositories answer `npm dist-tag add|rm|ls`, `npm deprecate` and `npm unpublish`.
+`latest` follows npm: a publish moves it unless you pass `--tag`, and the first version of a
+package always gets it. It can be moved (`npm dist-tag add pkg@1.2.3 latest`) but not removed.
+A tarball uploaded through the web UI or REST carries no tag; it moves `latest` only to a higher
+release version. When the version tagged `latest` is deleted, the highest remaining release
+takes its place.
+
+### Write Policy
+
+The write policy of a hosted repository decides what an upload may do. It applies to every way
+in: the native upload of the format, the Upload page and `POST /api/v1/components/upload`. Set
+it when you create the repository or later under **Repositories → Edit**.
+
+| Web UI | API value | Effect |
+|---|---|---|
+| Disable redeploy | `ALLOW_ONCE` | A stored artifact is never replaced. |
+| Allow redeploy | `ALLOW` | An upload replaces what is stored. |
+| Read-only | `DENY` | Uploads are refused. |
+
+New Maven, npm, PyPI and NuGet repositories start with `ALLOW_ONCE`, raw and Docker
+repositories and Maven repositories with `versionPolicy: SNAPSHOT` with `ALLOW`.
+
+What `ALLOW_ONCE` means in detail:
+
+- **Maven**: SNAPSHOT versions, `maven-metadata.xml` and checksums can always be written again.
+  A file that a release does not have yet, such as a signature or a sources JAR, can be added.
+- **npm**: dist-tags and deprecations can change, a published version cannot.
+- **PyPI**: per file, so another wheel of the same version can be added.
+- **Docker**: a tag cannot be moved to another image. Pushing the same image again is fine.
+- **NuGet**: a version is never replaced, whatever the policy (`409`, which
+  `dotnet nuget push --skip-duplicate` handles).
+
+A refused upload gets `400` with the reason in the body, worded as in Nexus: `Repository does not
+allow updating assets: <name>` or `Repository is read only: <name>`. npm and Maven 3.9 print it,
+and `twine upload --skip-existing` recognizes it.
+
+**Repeating an interrupted deployment.** A file whose transfer broke off is not stored and can
+simply be sent again. If some files of a release had already arrived, the next `mvn deploy` stops
+at the first of them, as it does with Nexus: delete the version (**Browse**, or
+`DELETE /api/v1/components/{id}`) and deploy again. Deleting is not subject to the write policy.
+
+```bash
+# Change the policy of an existing repository. The request replaces all attributes,
+# so read them first and send them back with the change.
+curl -s http://localhost:8080/api/v1/repositories/maven-releases -H "Authorization: Bearer $TOKEN" \
+  | jq '{online, attributes: (.attributes * {storage: {writePolicy: "ALLOW_ONCE"}})}' \
+  | curl -X PUT http://localhost:8080/api/v1/repositories/maven-releases \
+      -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d @-
+```
+
+An update that does not mention the write policy leaves it as it is.
+
 ### Creating a Repository via API
 
 ```bash
@@ -582,7 +740,7 @@ curl -X POST http://localhost:8080/api/v1/repositories \
   -H 'Content-Type: application/json' \
   -d '{
     "name": "maven-internal",
-    "format": "maven",
+    "format": "maven2",
     "type": "HOSTED",
     "online": true,
     "blobStoreName": "default",
@@ -598,7 +756,7 @@ curl -X POST http://localhost:8080/api/v1/repositories \
   -H 'Content-Type: application/json' \
   -d '{
     "name": "jcenter-proxy",
-    "format": "maven",
+    "format": "maven2",
     "type": "PROXY",
     "online": true,
     "blobStoreName": "default",
@@ -609,6 +767,13 @@ curl -X POST http://localhost:8080/api/v1/repositories \
 ```
 
 #### Upstream credentials
+
+The login is sent to the server in `remoteUrl` and to no other: same scheme, host and port,
+or `https` on port 443 instead of `http` on port 80. If the upstream redirects to another
+server, or its metadata links to one, as PyPI indexes and NuGet service indexes may, that
+request goes without the login. If such a server refuses access, the log names it. If it is
+the same server under another name, use that address as `remoteUrl`.
+
 
 If the upstream needs a login, add `username` and `password` to `attributes.proxy`
 (or fill in **Upstream Authentication** when you edit the repository in the web UI).
@@ -708,7 +873,7 @@ Notes:
 
 - All flat-container paths are **lowercase** (`v3-flatcontainer/{id}/{version}/…`), matching the dotnet client's URL construction. Mixed-case requests are tolerated and normalized.
 - Proxy repositories are configured with the upstream **service index URL** as remote URL (default `https://api.nuget.org/v3/index.json`). The upstream resource map is cached using the repository's metadata TTL; packages and version lists are cached like every other proxy format.
-- Group repositories serve their own service index and merge member version lists; package downloads are answered by the first member that has the package.
+- Group repositories serve their own service index and merge member version lists; package downloads, registrations and search are answered by the first member that has the package.
 
 #### Legacy NuGet V2 (OData) clients
 
@@ -737,13 +902,123 @@ functions clients actually call rather than the full OData query grammar
 (`$filter` / `$orderby` / `$top` / `$skip` are not interpreted). For new setups,
 prefer the V3 endpoints.
 
+### Docker
+
+#### Deleting images
+
+| Request | Effect |
+|---|---|
+| `DELETE /v2/<image>/manifests/<tag>` | Deletes the tag. The image can still be pulled by its digest and by other tags. |
+| `DELETE /v2/<image>/manifests/<digest>` | Deletes the image and all its tags. |
+
+Neither deletes layers, because other images can use them. That is what the task type
+`docker.gc` (**System → Tasks**, "Docker Garbage Collection") is for: it deletes layers and
+configs no manifest of the repository refers to. It is not set up by default. Create it with
+a schedule if you delete images or use cleanup policies; otherwise no disk space is freed.
+
+- An image without a tag, for instance the previous `latest`, still counts as an image and
+  keeps its layers until it is deleted by its digest or by a cleanup policy.
+- A push uploads the layers first and the manifest last, so layers without a manifest are
+  left alone for `megarepo.docker.gc.grace-period` (`MEGAREPO_DOCKER_GC_GRACEPERIOD`,
+  default `24h`). Set it to more than your longest push takes. An upload that has received
+  nothing for that long is given up.
+- If a manifest cannot be read, the task deletes nothing from that repository and shows
+  `ERROR` with the name of the manifest. Push that image again or delete the manifest.
+
+#### Cleanup policies
+
+Policies apply to tags and manifests, never to layers. A manifest stays while a tag that
+stays points to it, while an index (multi-platform image) lists it, or while it is attached
+to an image, as signatures are. "Last downloaded" counts every request for a tag or its
+digest, also from a client that has the image already and only checks for a new version. An
+index and its platforms may take two runs to go. The disk space is freed by `docker.gc`.
+
+#### Proxy repositories
+
+- **Upstream login.** With `proxy.username` and `proxy.password`, MegaRepo logs in at the
+  registry. Use it for private images, and for Docker Hub also because its pull limit is
+  lower without an account.
+- **Where the password goes.** Only to the host of the remote URL and, for Docker Hub, to its
+  token server `auth.docker.io`. Some registries let another host issue the tokens. MegaRepo
+  then asks that host for a token without the password and logs a warning with both names.
+  If the host is the right one, allow it:
+
+  ```yaml
+  megarepo:
+    docker:
+      proxy:
+        token-servers:
+          - registry.gitlab.com=gitlab.com
+  ```
+
+  or `MEGAREPO_DOCKER_PROXY_TOKENSERVERS=registry.gitlab.com=gitlab.com`. The token server
+  has to use `https`.
+- **Tags** are checked again when they are older than `proxy.metadataMaxAge` (default 5
+  minutes), with a request that Docker Hub does not count as a pull. If the upstream does not
+  answer, has reached its limit or refuses the login, the cached tag is served and the log
+  says so. An image that is not cached is answered with `429` or `502` then.
+- **Official images** of Docker Hub can be pulled by their short name (`nginx` instead of
+  `library/nginx`).
+
+#### Finding damaged images
+
+```bash
+curl -s http://localhost:8080/api/v1/admin/missing-blobs?repository=docker-hosted \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+lists artifacts whose content is missing from the blob store, for repositories of every
+format, and Docker images that lack a layer (`missingParts`). It only reads. A response covers
+as many artifacts as can be checked in 20 seconds; `continuationToken` leads to the next. See the
+[upgrade guide](upgrade-guide.md#docker-images-that-earlier-versions-have-damaged) for a
+script and for what to do about the results.
+
 ### Proxy Cache Behavior
 
 Proxy repositories cache remote artifacts locally. Cached artifacts are stored in the configured blob store. MegaRepo includes a scheduled task to purge negative cache entries every 15 minutes (configurable). The proxy connects with:
 
-- Connect timeout: 10s (configurable via `megarepo.proxy.connect-timeout`)
-- Read timeout: 30s (configurable via `megarepo.proxy.read-timeout`)
-- 1 retry on timeout (configurable via `megarepo.proxy.retry-on-timeout`)
+- Connect timeout: 5s (configurable via `megarepo.proxy.connect-timeout`). A connection
+  attempt that times out is not repeated.
+- Read timeout: 30s (configurable via `megarepo.proxy.read-timeout`). This is the longest
+  silence MegaRepo accepts from an upstream, until the response starts and between any two
+  pieces of the body. It does not limit how long a large download takes.
+- 1 retry on timeout (configurable via `megarepo.proxy.retry-on-timeout`), for the time until
+  the response starts
+
+Artifacts are streamed from the upstream into the blob store and served from there; they are
+never held in memory. A transfer that breaks off is not cached. An S3 blob store needs the
+size of an object before the upload, so the content passes through a temporary file: provide
+enough space for the largest artifacts in the JVM's temporary directory
+(`-Djava.io.tmpdir`, `/tmp` by default).
+
+#### When an Upstream Cannot Be Reached
+
+After a failed connection or a timeout, MegaRepo skips that upstream for
+`megarepo.proxy.unreachable-pause` (30 seconds) instead of letting every request wait for the
+same timeout. After that, a single request tries it again while the others go on skipping it.
+Any answer ends the outage, including 401, 403, 404, 429 and 5xx: the upstream is there.
+
+During an outage
+
+- cached artifacts and metadata are served, also after they have expired;
+- a group goes straight to its next member;
+- everything else gets **502** at once, with the reason and the time of the next try in the
+  body: `The upstream of proxy repository 'maven-central' is unavailable: it does not accept
+  connections (timeout). Next try in 21 s.`
+
+The log has a warning when an outage begins and an entry when it ends. The page of the
+repository in the web UI shows the reason next to the status, and there are
+[metrics](monitoring.md#custom-megarepo-metrics). Each instance finds out for itself, and a
+restart or a change of the repository's proxy settings starts from scratch.
+
+For a single repository, set `attributes.proxy.unreachablePauseSeconds` through the REST API;
+`0` turns the pause off. Docker proxies use their own connection and are not covered.
+
+#### Requests for the Same Artifact
+
+Requests for an artifact that is already being fetched wait for that fetch instead of
+starting their own. After `megarepo.proxy.coalesced-wait-timeout` (5 minutes) they are
+answered with 503 and `Retry-After`.
 
 ### Repository Firewall — CPE vs. purl comparison report
 
@@ -824,13 +1099,21 @@ matches derived from a CPE product name are recorded but never block on their
 own, because two unrelated packages can share a product name. Set
 `"minConfidence": "HEURISTIC"` in a rule's `config` to change that. Rules with
 action `WARN` record and never block. The rule types `LICENSE`, `MIN_AGE`,
-`UNKNOWN_COMPONENT`, `TYPOSQUAT` and `NAMESPACE_CONFUSION` exist in the schema
-but are not implemented yet; a rule row of those types is ignored.
+`UNKNOWN_COMPONENT`, `TYPOSQUAT` and `NAMESPACE_CONFUSION` are not part of the default
+policy; the policy editor explains each of them.
 
 **A blocked download** answers `403` with a readable body naming the component,
 the rule and the advisory ids, so the reason is visible in a Maven/npm build log
 rather than only in MegaRepo. The same facts are repeated in the
 `X-MegaRepo-Firewall-*` response headers for clients that hide error bodies.
+
+**An upload is judged like a download**, whichever way it takes into a hosted
+repository in `QUARANTINE` mode: the native client, the Upload page or
+`POST /api/v1/components/upload`. Through a group, the writable member's mode and
+policy decide. A refused upload answers the same `403` and changes nothing; an
+artifact it would have replaced stays. Exemptions and releases from quarantine count
+for uploads as well. `maven-metadata.xml` and checksums are not judged, and neither
+are Docker images, which no advisory names by package.
 
 **If the firewall cannot answer in time** (`megarepo.firewall.enforcement.evaluation-timeout`,
 default 2s), the repository's `fail_mode` decides: `FAIL_OPEN` (the default)
@@ -845,35 +1128,18 @@ database — no advisory feed is contacted on the download path.
 
 Two things to back up:
 
-1. **PostgreSQL database** (metadata, users, roles, repository config, and the
-   generated JWT signing secret; keep the dump as private as a password):
-   ```bash
-   pg_dump -h localhost -U megarepo megarepo > megarepo-backup-$(date +%F).sql
-   ```
-   Or in Docker:
-   ```bash
-   docker compose exec db pg_dump -U megarepo megarepo > megarepo-backup-$(date +%F).sql
-   ```
+1. **PostgreSQL database**: users, roles, repositories, the list of artifacts, and the
+   generated JWT signing secret. Keep the dump as private as a password.
+2. **Data directory**: the artifacts themselves.
 
-2. **Blob store directory** (actual artifact files):
-   ```bash
-   tar czf megarepo-blobs-$(date +%F).tar.gz /opt/megarepo/data/blobs/
-   ```
-   Or back up the Docker volume:
-   ```bash
-   docker run --rm -v megarepo-data:/data -v $(pwd):/backup alpine \
-     tar czf /backup/megarepo-blobs-$(date +%F).tar.gz /data
-   ```
+```bash
+./tools/backup.sh -c docker-compose.prod.yml -d /var/backups/megarepo
+```
 
 ### Restore
 
-1. Stop MegaRepo.
-2. Restore the database:
-   ```bash
-   psql -h localhost -U megarepo megarepo < megarepo-backup-2026-03-28.sql
-   ```
-3. Restore the blob store to the same path.
-4. Start MegaRepo. Flyway will skip already-applied migrations.
+Both parts, from the same backup. [backup-restore.md](backup-restore.md) has the commands
+for Docker, Kubernetes and bare metal, and says what to do when only one part is lost.
 
 ---
 
@@ -900,8 +1166,8 @@ This endpoint is used by Kubernetes liveness/readiness probes and Docker health 
 MegaRepo logs to stdout (standard for containers). Key log messages:
 
 - `MegaRepo started on port 8080` -- successful startup
-- `Initialized blob store 'default' (type=file)` -- blob store ready
-- `Created default repository: maven-central (maven/PROXY)` -- first-run setup
+- `Initialized blob store 'default' (type=file, directory=/opt/megarepo/data/blobs/default)` -- blob store ready, and where it is
+- `Created default repository: maven-central (maven2/PROXY)` -- first-run setup
 - `Failed to initialize blob store` -- blob store misconfiguration
 
 In Docker Compose, view logs with:
@@ -913,6 +1179,7 @@ docker compose logs -f megarepo
 ### Metrics
 
 The `/api/v1/metrics` endpoint provides repository and system metrics for monitoring dashboards.
+For Prometheus and Grafana, see [monitoring.md](monitoring.md).
 
 ---
 
@@ -920,12 +1187,14 @@ The `/api/v1/metrics` endpoint provides repository and system metrics for monito
 
 ### Docker Compose
 
+Make a backup, set `MEGAREPO_VERSION` in `.env` to the new version, then:
+
 ```bash
-docker compose pull megarepo
-docker compose up -d megarepo
+docker compose -f docker-compose.prod.yml pull megarepo
+docker compose -f docker-compose.prod.yml up -d megarepo
 ```
 
-Flyway runs automatically on startup and applies any pending database migrations. No manual SQL scripts are needed.
+Pending database migrations are applied at startup. The [upgrade guide](upgrade-guide.md) has the whole procedure, the way back, and what changes in each version.
 
 ### Kubernetes / Helm
 
@@ -940,23 +1209,10 @@ helm upgrade megarepo ./helm/megarepo --set image.tag=<new-version> --reset-then
 
 **Upgrading to 0.11.0:** earlier versions of the chart did not store the artifacts on the volume, and the upgrade deletes them with the old pod. Save them first, see [upgrade-guide.md](upgrade-guide.md#helm-artifacts-were-not-stored-on-the-volume).
 
-When staying on the default `latest` tag, simply run `helm upgrade` again with
-your existing values: the chart stamps a per-release rollout annotation into
-the pod template, so the deployment restarts and (with the default
-`pullPolicy: Always`) pulls the newest image.
-
-> **Note:** Chart versions before 2026-06-12 used `pullPolicy: IfNotPresent`
-> and no rollout annotation. With those chart versions a `helm upgrade` on
-> `latest` changed nothing — the pod kept running, and even a manual restart
-> reused the node-cached old image. Update the chart from the repository
-> first; the next `helm upgrade` then rolls out correctly. Alternatively force
-> a one-off fresh pull with:
->
-> ```bash
-> kubectl rollout restart deployment <release-name>-megarepo
-> ```
->
-> (only effective once the pod spec carries `imagePullPolicy: Always`).
+Without `image.tag` the chart installs the release it belongs to, so an upgrade of the
+chart is an upgrade of MegaRepo. Earlier charts installed `latest`. If your values still
+say so, remove `image.tag` and `image.pullPolicy`: with `latest`, a pod that is merely
+rescheduled may come back as a new version and migrate the database, without a backup.
 
 ### Bare Metal
 
@@ -999,6 +1255,14 @@ Migration checksum mismatch
 
 This means a migration file was modified after being applied. Never edit applied migrations. Contact support if this occurs after an upgrade.
 
+### Database Was Used by a Newer Version
+
+```
+The database was last used by a newer version of MegaRepo.
+```
+
+MegaRepo has been started in an older version than before. Start the newer one again, or restore the backup from before the upgrade: [Rollback Procedure](upgrade-guide.md#rollback-procedure).
+
 ### Cannot Write the Initial Administrator Password
 
 ```
@@ -1028,7 +1292,7 @@ Failed to initialize blob store 'default'
 
 - Ensure the data directory exists and is writable by the application user
 - In Docker, check the volume mount: `megarepo-data:/opt/megarepo/data`
-- On bare metal, ensure the configured `megarepo.blob-stores.default-path` directory has correct permissions
+- On bare metal, check the permissions of `megarepo.data-directory`. The log names the directory of every blob store, and `/actuator/health` lists them for administrators
 
 ### Out of Memory
 

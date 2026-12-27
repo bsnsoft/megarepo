@@ -11,7 +11,12 @@ import de.bsnsoft.megarepo.core.storage.BlobStore;
 import de.bsnsoft.megarepo.database.entity.ComponentEntity;
 import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
+import de.bsnsoft.megarepo.format.npm.registry.NpmDistTags;
+import de.bsnsoft.megarepo.format.npm.registry.NpmHostedPackages;
+import de.bsnsoft.megarepo.format.npm.registry.NpmPackageMaintenance;
 import de.bsnsoft.megarepo.format.npm.scope.ScopedPackageResolver;
+import de.bsnsoft.megarepo.format.npm.upload.NpmTarballReader;
+import de.bsnsoft.megarepo.repository.firewall.FirewallUploadGate;
 import de.bsnsoft.megarepo.storage.BlobStoreManager;
 import jakarta.servlet.ReadListener;
 import jakarta.servlet.ServletInputStream;
@@ -33,9 +38,11 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -56,6 +63,12 @@ class NpmPublishHandlerTest {
     @Mock
     private HttpServletRequest request;
 
+    @Mock
+    private NpmDistTags distTags;
+
+    @Mock
+    private NpmPackageMaintenance maintenance;
+
     private NpmPublishHandler handler;
 
     private static final UUID REPO_ID = UUID.randomUUID();
@@ -65,8 +78,17 @@ class NpmPublishHandlerTest {
 
     @BeforeEach
     void setUp() {
+        ScopedPackageResolver scopeResolver = new ScopedPackageResolver();
         handler = new NpmPublishHandler(
-                blobStoreManager, componentRepository, assetRepository, new ScopedPackageResolver());
+                blobStoreManager,
+                componentRepository,
+                assetRepository,
+                scopeResolver,
+                new NpmHostedPackages(componentRepository, assetRepository, scopeResolver),
+                distTags,
+                maintenance,
+                new NpmTarballReader(),
+                org.mockito.Mockito.mock(FirewallUploadGate.class));
     }
 
     @Test
@@ -109,10 +131,7 @@ class NpmPublishHandlerTest {
         component.setId(UUID.randomUUID());
         component.setCreatedAt(Instant.now());
         component.setUpdatedAt(Instant.now());
-        when(componentRepository.findByRepositoryIdAndNamespaceAndNameAndVersion(
-                        eq(REPO_ID), eq(null), eq("my-package"), eq("1.0.0")))
-                .thenReturn(Optional.empty());
-        when(componentRepository.save(any(ComponentEntity.class))).thenReturn(component);
+        when(componentRepository.findOrCreate(REPO_ID, "npm", null, "my-package", "1.0.0")).thenReturn(component);
 
         when(assetRepository.findByRepositoryIdAndPath(eq(REPO_ID), eq("-/my-package-1.0.0.tgz")))
                 .thenReturn(Optional.empty());
@@ -163,10 +182,7 @@ class NpmPublishHandlerTest {
         component.setId(UUID.randomUUID());
         component.setCreatedAt(Instant.now());
         component.setUpdatedAt(Instant.now());
-        when(componentRepository.findByRepositoryIdAndNamespaceAndNameAndVersion(
-                        eq(REPO_ID), eq("@myorg"), eq("utils"), eq("2.0.0")))
-                .thenReturn(Optional.empty());
-        when(componentRepository.save(any(ComponentEntity.class))).thenReturn(component);
+        when(componentRepository.findOrCreate(REPO_ID, "npm", "@myorg", "utils", "2.0.0")).thenReturn(component);
 
         when(assetRepository.findByRepositoryIdAndPath(eq(REPO_ID), eq("@myorg/utils/-/utils-2.0.0.tgz")))
                 .thenReturn(Optional.empty());
@@ -204,21 +220,38 @@ class NpmPublishHandlerTest {
     }
 
     @Test
-    void handlePublish_missingAttachments_returnsError() throws IOException {
+    void handlePublish_withoutAttachments_isAChangeToTheDocument() throws IOException {
         String json = """
                 {
-                    "name": "bad-pkg",
+                    "name": "pkg",
                     "versions": {
-                        "1.0.0": {"name": "bad-pkg", "version": "1.0.0"}
+                        "1.0.0": {"name": "pkg", "version": "1.0.0", "deprecated": "no"}
                     }
                 }
                 """;
         when(request.getInputStream()).thenReturn(createServletInputStream(json.getBytes()));
+        var expected = new CreatedResponse("pkg", Map.of());
+        when(maintenance.updateDocument(eq(REPO_CONFIG), eq("pkg"), any())).thenReturn(expected);
 
-        var response = handler.handlePublish(REPO_CONFIG, "bad-pkg", request);
+        assertSame(expected, handler.handlePublish(REPO_CONFIG, "pkg", request));
+    }
 
-        assertInstanceOf(ErrorResponse.class, response);
-        assertEquals(400, ((ErrorResponse) response).statusCode());
+    @Test
+    void handlePublish_invalidDistTag_storesNothing() throws IOException {
+        String json = """
+                {
+                    "name": "pkg",
+                    "dist-tags": {"1.0": "1.0.0"},
+                    "versions": {"1.0.0": {"name": "pkg", "version": "1.0.0"}},
+                    "_attachments": {"pkg-1.0.0.tgz": {"data": "eA=="}}
+                }
+                """;
+        when(request.getInputStream()).thenReturn(createServletInputStream(json.getBytes()));
+
+        var response = handler.handlePublish(REPO_CONFIG, "pkg", request);
+
+        assertEquals(400, assertInstanceOf(ErrorResponse.class, response).statusCode());
+        verifyNoInteractions(blobStoreManager, componentRepository, assetRepository);
     }
 
     private ServletInputStream createServletInputStream(byte[] data) {

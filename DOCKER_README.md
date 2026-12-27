@@ -1,6 +1,6 @@
 # MegaRepo
 
-**The affordable artifact repository manager.** Maven, PyPI, npm, Raw, Docker — all in one.
+**The affordable artifact repository manager.** Maven, PyPI, npm, NuGet, Docker, Raw — all in one.
 
 [![License](https://img.shields.io/badge/license-BSL--1.1-blue)](https://bsnsoft.de/megarepo)
 
@@ -10,7 +10,7 @@
 # docker-compose.yml
 services:
   megarepo:
-    image: bsnsoft/megarepo:latest
+    image: bsnsoft/megarepo:0.11.0
     ports:
       - "8080:8080"
     environment:
@@ -51,15 +51,23 @@ To set the initial password yourself, add
 `MEGAREPO_SECURITY_DEFAULT_ADMIN_PASSWORD` to the environment. The key that signs
 login tokens is generated too; it is kept in the database.
 
+## Tags
+
+Run a released version, as above, and follow the
+[upgrade guide](https://github.com/bsnsoft/megarepo/blob/main/docs/upgrade-guide.md)
+to get to the next one: a backup first, then the new tag. `latest` is the newest build of
+the main branch. With it, any `docker compose pull` installs a new version and migrates
+the database.
+
 **Updating from a version with the password `admin123`?** Your login keeps
 working, but the web UI asks for a new password. See the
 [upgrade guide](https://github.com/bsnsoft/megarepo/blob/main/docs/upgrade-guide.md#default-credentials-removed).
 
 ## Features
 
-- **5 formats**: Maven, PyPI, npm, Raw, Docker
+- **6 formats**: Maven, PyPI, npm, NuGet, Docker, Raw
 - **3 repo types**: Hosted, Proxy (with caching), Group
-- **15 default repos** preconfigured on first startup
+- **18 default repos** preconfigured on first startup
 - **RBAC security** with JWT, LDAP support
 - **Docker Registry V2** API compatible
 - **Cleanup policies** with presets
@@ -69,7 +77,7 @@ working, but the web UI asks for a new password. See the
 
 ## Pricing
 
-**Free during beta** for everyone. After 1.0: 600 EUR/year per company. Free forever for <50 employees, universities, testing.
+**Free for everyone** below version 1.0. After 1.0: 600 EUR/year per company. Free forever for <50 employees, universities, testing.
 
 ## Links
 

@@ -1,38 +1,39 @@
 package de.bsnsoft.megarepo.tasks.cleanup;
 
-import de.bsnsoft.megarepo.core.storage.BlobRef;
 import de.bsnsoft.megarepo.database.entity.AssetEntity;
 import de.bsnsoft.megarepo.database.entity.CleanupPolicyEntity;
 import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.database.repository.CleanupPolicyJpaRepository;
 import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
 import de.bsnsoft.megarepo.database.repository.RepositoryJpaRepository;
-import de.bsnsoft.megarepo.storage.BlobStoreManager;
+import de.bsnsoft.megarepo.repository.UnreferencedBlobs;
 import de.bsnsoft.megarepo.tasks.TaskRunner;
 import jakarta.annotation.PostConstruct;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Limit;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CancellationException;
 
 @Component
 public class CleanupTask {
 
     private static final Logger log = LoggerFactory.getLogger(CleanupTask.class);
     private static final String TASK_TYPE = "repository.cleanup";
-    private static final int PAGE_SIZE = 500;
+    private static final Limit PAGE = Limit.of(500);
 
     private final CleanupPolicyEvaluator evaluator;
     private final CleanupPolicyJpaRepository cleanupPolicyRepository;
     private final AssetJpaRepository assetRepository;
     private final ComponentJpaRepository componentRepository;
     private final RepositoryJpaRepository repositoryRepository;
-    private final BlobStoreManager blobStoreManager;
+    private final UnreferencedBlobs unreferencedBlobs;
+    private final TransactionTemplate transactionTemplate;
     private final JdbcTemplate jdbcTemplate;
     private final TaskRunner taskRunner;
 
@@ -42,7 +43,8 @@ public class CleanupTask {
             AssetJpaRepository assetRepository,
             ComponentJpaRepository componentRepository,
             RepositoryJpaRepository repositoryRepository,
-            BlobStoreManager blobStoreManager,
+            UnreferencedBlobs unreferencedBlobs,
+            TransactionTemplate transactionTemplate,
             JdbcTemplate jdbcTemplate,
             TaskRunner taskRunner) {
         this.evaluator = evaluator;
@@ -50,7 +52,8 @@ public class CleanupTask {
         this.assetRepository = assetRepository;
         this.componentRepository = componentRepository;
         this.repositoryRepository = repositoryRepository;
-        this.blobStoreManager = blobStoreManager;
+        this.unreferencedBlobs = unreferencedBlobs;
+        this.transactionTemplate = transactionTemplate;
         this.jdbcTemplate = jdbcTemplate;
         this.taskRunner = taskRunner;
     }
@@ -60,7 +63,6 @@ public class CleanupTask {
         taskRunner.registerHandler(TASK_TYPE, this::execute);
     }
 
-    @Transactional
     public void execute() {
         var policies = cleanupPolicyRepository.findAll();
         if (policies.isEmpty()) {
@@ -86,49 +88,45 @@ public class CleanupTask {
         log.info("Cleanup complete: deleted {} assets from {} repositories", totalDeleted, reposProcessed);
     }
 
+    /**
+     * Walks through the assets of the repository in path order. Each page starts after the
+     * last path of the one before; with page numbers, every deletion would move the assets
+     * behind it forward, and as many of them would be skipped.
+     */
     private int processRepository(UUID repoId, CleanupPolicyEntity policy) {
+        var surplusVersions = evaluator.findSurplusVersions(policy, repoId, componentRepository);
         int deleted = 0;
-        int page = 0;
-        var pageable = PageRequest.of(page, PAGE_SIZE);
-        var assetPage = assetRepository.findByRepositoryId(repoId, pageable);
 
-        while (!assetPage.isEmpty()) {
-            var toDelete = evaluator.evaluateForDeletion(
-                    policy, assetPage.getContent(), repoId, componentRepository);
-
-            for (var asset : toDelete) {
-                deleteAsset(asset);
-                deleted++;
+        var page = assetRepository.findByRepositoryIdOrderByPath(repoId, PAGE);
+        while (!page.isEmpty()) {
+            if (Thread.interrupted()) {
+                throw new CancellationException("Cleanup was interrupted");
             }
-
-            if (!assetPage.hasNext()) {
-                break;
-            }
-            page++;
-            pageable = PageRequest.of(page, PAGE_SIZE);
-            assetPage = assetRepository.findByRepositoryId(repoId, pageable);
+            deleted += deleteAssets(evaluator.evaluateForDeletion(policy, page, surplusVersions));
+            page = assetRepository.findNextByPath(repoId, page.getLast().getPath(), PAGE);
         }
 
         return deleted;
     }
 
-    private void deleteAsset(AssetEntity asset) {
-        if (asset.getBlobRef() != null) {
-            try {
-                var blobRef = BlobRef.parse(asset.getBlobRef());
-                var blobStore = blobStoreManager.get(blobRef.blobStoreName());
-                blobStore.delete(blobRef);
-            } catch (Exception e) {
-                log.warn(
-                        "Failed to delete blob {} for asset {}: {}",
-                        asset.getBlobRef(),
-                        asset.getPath(),
-                        e.getMessage());
-            }
+    /**
+     * Deletes the rows in one transaction, and the content once that is committed. The other
+     * way round, a crash in between would leave assets without their content.
+     */
+    private int deleteAssets(List<AssetEntity> assets) {
+        if (assets.isEmpty()) {
+            return 0;
         }
+        var deleted = transactionTemplate.execute(status -> assets.stream()
+                .filter(asset -> assetRepository.deleteIfUnchanged(
+                                asset.getId(), asset.getBlobRef(), asset.getUpdatedAt()) == 1)
+                .toList());
 
-        assetRepository.delete(asset);
-        log.debug("Deleted asset: {} (repo={})", asset.getPath(), asset.getRepositoryId());
+        for (var asset : deleted) {
+            unreferencedBlobs.delete(asset.getBlobRef());
+            log.debug("Deleted asset: {} (repo={})", asset.getPath(), asset.getRepositoryId());
+        }
+        return deleted.size();
     }
 
     private List<UUID> findRepositoriesForPolicy(String policyName) {

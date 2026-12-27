@@ -3,6 +3,7 @@ package de.bsnsoft.megarepo.format.nuget.push;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import de.bsnsoft.megarepo.core.format.ComponentCoordinates;
 import de.bsnsoft.megarepo.core.format.FormatResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.CreatedResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.ErrorResponse;
@@ -17,6 +18,8 @@ import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
 import de.bsnsoft.megarepo.format.nuget.meta.NupkgReader;
 import de.bsnsoft.megarepo.format.nuget.meta.NuspecMetadata;
 import de.bsnsoft.megarepo.format.nuget.naming.NugetNames;
+import de.bsnsoft.megarepo.repository.firewall.FirewallUploadGate;
+import de.bsnsoft.megarepo.repository.hosted.WritePolicyGuard;
 import de.bsnsoft.megarepo.storage.BlobStoreManager;
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
@@ -53,6 +56,7 @@ public class NugetPushHandler {
     private final AssetJpaRepository assetRepository;
     private final NupkgReader nupkgReader;
     private final MultipartNupkgExtractor multipartExtractor;
+    private final FirewallUploadGate firewall;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     public NugetPushHandler(
@@ -60,12 +64,14 @@ public class NugetPushHandler {
             ComponentJpaRepository componentRepository,
             AssetJpaRepository assetRepository,
             NupkgReader nupkgReader,
-            MultipartNupkgExtractor multipartExtractor) {
+            MultipartNupkgExtractor multipartExtractor,
+            FirewallUploadGate firewall) {
         this.blobStoreManager = blobStoreManager;
         this.componentRepository = componentRepository;
         this.assetRepository = assetRepository;
         this.nupkgReader = nupkgReader;
         this.multipartExtractor = multipartExtractor;
+        this.firewall = firewall;
     }
 
     public FormatResponse handlePush(RepositoryConfig repo, HttpServletRequest request) {
@@ -118,8 +124,16 @@ public class NugetPushHandler {
      * and manual uploads (Web-UI / REST). Service index, flat-container
      * version list, registrations and search are generated dynamically from
      * components/assets, so no metadata regeneration is needed.
+     *
+     * <p>A version that exists is never replaced, whatever the write policy: NuGet clients
+     * expect the conflict ({@code dotnet nuget push --skip-duplicate}).
      */
     public FormatResponse storePackage(RepositoryConfig repo, byte[] nupkgData, String username, String clientIp) {
+        Optional<FormatResponse> refusal = WritePolicyGuard.refuseWrite(repo);
+        if (refusal.isPresent()) {
+            return refusal.get();
+        }
+
         NupkgReader.NupkgContent content;
         try {
             content = nupkgReader.read(nupkgData);
@@ -142,6 +156,8 @@ public class NugetPushHandler {
             return new ErrorResponse(409,
                     "Package %s %s already exists in repository %s".formatted(metadata.id(), version, repo.name()));
         }
+        firewall.check(repo, nupkgPath,
+                new ComponentCoordinates(null, idLower, version, Map.of()), () -> null);
 
         BlobStore blobStore = blobStoreManager.get(repo.blobStoreName());
 
@@ -245,20 +261,6 @@ public class NugetPushHandler {
     }
 
     private ComponentEntity findOrCreateComponent(RepositoryConfig repo, String idLower, String version) {
-        return componentRepository
-                .findByRepositoryIdAndNamespaceAndNameAndVersion(repo.id(), null, idLower, version)
-                .orElseGet(() -> {
-                    var component = new ComponentEntity();
-                    component.setRepositoryId(repo.id());
-                    component.setFormat(FORMAT);
-                    component.setNamespace(null);
-                    component.setName(idLower);
-                    component.setVersion(version);
-
-                    Instant now = Instant.now();
-                    component.setCreatedAt(now);
-                    component.setUpdatedAt(now);
-                    return componentRepository.save(component);
-                });
+        return componentRepository.findOrCreate(repo.id(), FORMAT, null, idLower, version);
     }
 }

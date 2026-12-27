@@ -10,18 +10,25 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.SequenceInputStream;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class FileBlobStoreTest {
@@ -140,5 +147,30 @@ class FileBlobStoreTest {
         try (Blob blob = store.get(ref).orElseThrow()) {
             assertEquals("application/octet-stream", blob.properties().contentType());
         }
+    }
+
+    @Test
+    void transferThatBreaksOff_leavesNothingBehind() throws IOException {
+        InputStream broken = new SequenceInputStream(new ByteArrayInputStream(new byte[100_000]), new InputStream() {
+            @Override
+            public int read() throws IOException {
+                throw new IOException("connection reset");
+            }
+        });
+
+        assertThrows(UncheckedIOException.class, () -> store.store(broken, Map.of()));
+
+        try (Stream<Path> files = Files.walk(tempDir)) {
+            assertEquals(List.of(), files.filter(Files::isRegularFile).toList());
+        }
+        assertEquals(0, store.getMetrics().blobCount());
+    }
+
+    @Test
+    void blobThatExistsButCannotBeRead_isAnErrorAndNotMissing() throws IOException {
+        BlobRef ref = store.store(new ByteArrayInputStream("data".getBytes(StandardCharsets.UTF_8)), Map.of());
+        Files.delete(tempDir.resolve("content").resolve(ref.blobId() + ".properties"));
+
+        assertThrows(UncheckedIOException.class, () -> store.get(ref));
     }
 }

@@ -1,54 +1,51 @@
 package de.bsnsoft.megarepo.repository.firewall;
 
 import de.bsnsoft.megarepo.core.firewall.FirewallMode;
+import de.bsnsoft.megarepo.core.format.ComponentCoordinates;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.core.repository.RepositoryType;
-import de.bsnsoft.megarepo.database.entity.AssetEntity;
 import de.bsnsoft.megarepo.database.entity.ComponentEntity;
-import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
-import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
+import de.bsnsoft.megarepo.repository.RepositoryRouter;
+import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 
 import java.util.List;
-import java.util.Optional;
+import java.util.function.Supplier;
 
 /**
- * The upload side of the enforcement path, as one call the router can make.
+ * The upload side of the enforcement path, as one call a format handler makes before it stores
+ * a component.
  *
- * <h2>Why a gate and not the evaluator directly</h2>
+ * <h2>Why the format handlers ask</h2>
  *
- * {@link FirewallUploadEvaluator} judges a component it is handed. Turning "a PUT
- * finished writing to this path" into that component means reading the asset row
- * the format handler just created and the component it hangs off — two queries
- * that belong neither in a REST controller nor in a policy evaluator. This class
- * is that seam, and it is also where the "costs nothing when switched off"
- * guarantee is kept: an installation with the master switch off, or a repository
- * that is not in {@code QUARANTINE}, leaves here having issued at most one
- * indexed read and usually none.
+ * Only they know what is being stored. The path of the request says it for {@code mvn deploy};
+ * {@code npm publish}, {@code twine upload} and {@code nuget push} name neither the file nor the
+ * version there, and an upload through the REST API has no such path at all. All ways in meet
+ * where the handler stores the component, so that is where the question is asked.
  *
- * <h2>Why the evaluation happens after the bytes are written</h2>
+ * <h2>Why before anything is stored</h2>
  *
- * Because the component does not exist until then. Identity comes from the
- * coordinates the format handler extracts while storing the artifact — the layout
- * rules for that live in the format module and nowhere else — so evaluating
- * before the write would mean re-implementing Maven's, npm's, PyPI's and NuGet's
- * path grammars in the router, which is the class of duplication that eventually
- * disagrees with the real one.
+ * An upload may replace an artifact of the same name. Refusing it afterwards means putting back
+ * the old file with its checksums, manifest and tags; refused first, it was never gone.
  *
- * <p>The consequence is that a refused upload has to be <em>retracted</em>, and
- * the router does that through the format handler's own delete before it writes
- * the 403. That is a deliberate trade: a brief window in which a denied artifact
- * exists on disk, against a permanent risk of the firewall and the storage layer
- * disagreeing about what a path means. The window is not a hole — the upload is
- * answered with a 403 and the asset is gone before the response is written, so no
- * consumer can have resolved it through the API in between.
+ * <h2>What it costs when switched off</h2>
+ *
+ * Nothing: with the master switch off, or a repository that is not in {@code QUARANTINE}, it
+ * returns having issued at most one indexed read and usually none.
+ *
+ * <h2>Docker</h2>
+ *
+ * Does not ask. An image has no package coordinates, no advisory names it, and its downloads are
+ * not judged either, so no verdict could come of it.
  *
  * <h2>No timeout</h2>
  *
  * Unlike a download this runs inline on the request thread. A publish has already
- * paid for a body transfer and a blob write, so the same handful of indexed reads
+ * paid for a body transfer, so the same handful of indexed reads
  * a download performs is not what will make it slow; and wrapping it in the
  * enforcement pool would let a saturated pool refuse a release for a reason that
  * has nothing to do with the artifact — a fail-closed repository would turn pool
@@ -64,43 +61,70 @@ public class FirewallUploadGate {
     private final FirewallEvaluationService evaluationService;
     private final FirewallUploadEvaluator uploadEvaluator;
     private final FirewallViolationRecorder recorder;
-    private final AssetJpaRepository assets;
-    private final ComponentJpaRepository components;
+    private final FirewallBlockProperties blockProperties;
 
     public FirewallUploadGate(
             FirewallEnforcementSettingsService enforcementSettings,
             FirewallEvaluationService evaluationService,
             FirewallUploadEvaluator uploadEvaluator,
             FirewallViolationRecorder recorder,
-            AssetJpaRepository assets,
-            ComponentJpaRepository components) {
+            FirewallBlockProperties blockProperties) {
         this.enforcementSettings = enforcementSettings;
         this.evaluationService = evaluationService;
         this.uploadEvaluator = uploadEvaluator;
         this.recorder = recorder;
-        this.assets = assets;
-        this.components = components;
+        this.blockProperties = blockProperties;
     }
 
     /**
-     * Judges the artifact a PUT has just written.
+     * Asks whether a component may be stored. Call it before the first change to what the
+     * repository holds.
      *
-     * <p>Never throws: a firewall fault publishes the artifact, the same way a
-     * firewall fault serves one.
-     *
-     * @param repository the repository that actually stored it — through a group,
-     *     the writable member, never the group itself
-     * @param path the artifact path that was written
-     * @param context who published it
-     * @return the verdict. {@link FirewallEvaluation#blocked()} means the caller
-     *     has to retract the artifact and answer 403
+     * @param repository the repository that would store it — through a group, the writable
+     *     member, never the group itself
+     * @param path the path the file would be stored under
+     * @param coordinates what the component is
+     * @param sha256 the digest of the file, which identifies a component without package
+     *     coordinates. Only asked for when a verdict is needed
+     * @throws UploadBlockedException if the policy refuses it
      */
-    public FirewallEvaluation evaluate(
-            RepositoryConfig repository, String path, FirewallRequestContext context) {
+    public void check(
+            RepositoryConfig repository,
+            String path,
+            ComponentCoordinates coordinates,
+            Supplier<String> sha256) {
+        HttpServletRequest request = RequestContextHolder.getRequestAttributes()
+                instanceof ServletRequestAttributes attributes ? attributes.getRequest() : null;
+        String requested = RepositoryRouter.requestedRepository(request, repository);
+        String viaGroup = requested.equals(repository.name()) ? null : requested;
+
+        FirewallEvaluation verdict = evaluate(repository, path, coordinates, sha256, request == null
+                ? new FirewallRequestContext("anonymous", null, path, null)
+                : new FirewallRequestContext(RepositoryRouter.currentUser(request),
+                        RepositoryRouter.clientIp(request), path, request.getMethod(), viaGroup));
+        if (verdict.blocked()) {
+            throw new UploadBlockedException(verdict, new FirewallBlockResponse.Context(
+                    viaGroup,
+                    request == null ? null : RepositoryRouter.externalBaseUrl(request),
+                    blockProperties,
+                    true));
+        }
+    }
+
+    /**
+     * Never throws: a firewall fault publishes the artifact, the same way a
+     * firewall fault serves one.
+     */
+    FirewallEvaluation evaluate(
+            RepositoryConfig repository,
+            String path,
+            ComponentCoordinates coordinates,
+            Supplier<String> sha256,
+            FirewallRequestContext context) {
 
         FirewallRepositorySettings settings = FirewallRepositorySettings.fallback(FirewallMode.OFF);
         try {
-            if (repository == null || path == null
+            if (repository == null || path == null || coordinates == null
                     || repository.type() != RepositoryType.HOSTED
                     || !enforcementSettings.enforcementEnabled()) {
                 return notEnforcing(repository, path, settings);
@@ -111,18 +135,13 @@ public class FirewallUploadGate {
                 return notEnforcing(repository, path, settings);
             }
 
-            Optional<AssetEntity> asset = assets.findByRepositoryIdAndPath(repository.id(), path);
-            ComponentEntity component = asset
-                    .map(AssetEntity::getComponentId)
-                    .flatMap(components::findById)
-                    .orElse(null);
-            if (component == null) {
-                // A checksum, a metadata file, or a format that attaches no
-                // component to this path. There is nothing for a policy to judge,
-                // and refusing on "we could not identify it" would break every
-                // maven-metadata.xml a deploy writes.
-                return notEnforcing(repository, path, settings);
-            }
+            // Described the way the handler is about to store it; this one is never saved.
+            ComponentEntity component = new ComponentEntity();
+            component.setRepositoryId(repository.id());
+            component.setFormat(repository.format());
+            component.setNamespace(coordinates.namespace());
+            component.setName(coordinates.name());
+            component.setVersion(coordinates.version());
 
             FirewallEvaluation verdict = uploadEvaluator.evaluate(
                     repository.id(),
@@ -130,13 +149,13 @@ public class FirewallUploadGate {
                     repository.type(),
                     path,
                     component,
-                    asset.map(AssetEntity::getChecksumSha256).orElse(null),
+                    sha256.get(),
                     context);
             record(verdict, context);
             return verdict;
 
         } catch (RuntimeException e) {
-            log.warn("Repository firewall upload evaluation failed for {}/{} — the upload was kept",
+            log.warn("Repository firewall upload evaluation failed for {}/{} — the upload was allowed",
                     repository == null ? "?" : repository.name(), path, e);
             return notEnforcing(repository, path, settings)
                     .withOutcome(FirewallEvaluation.Outcome.FAILED);

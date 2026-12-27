@@ -96,11 +96,13 @@ public class UserService {
             String lastName,
             String email,
             String password,
+            String status,
             Set<String> roles) {
         // Checked before the existence probe so that a caller who may not grant
         // roles cannot use the differing error responses to enumerate accounts.
         requireAdminToChangeRoles(Set.of(), roles);
 
+        UserStatus newStatus = UserStatus.parse(status);
         if (userJpaRepository.existsById(userId)) {
             throw new IllegalArgumentException("User already exists: " + userId);
         }
@@ -112,7 +114,7 @@ public class UserService {
         entity.setLastName(lastName);
         entity.setEmail(email);
         entity.setPasswordHash(passwordEncoder.encode(password));
-        entity.setStatus(UserStatus.ACTIVE.name());
+        entity.setStatus(newStatus.name());
         entity.setRoles(roles);
 
         Instant now = Instant.now();
@@ -136,7 +138,7 @@ public class UserService {
         entity.setFirstName(firstName);
         entity.setLastName(lastName);
         entity.setEmail(email);
-        entity.setStatus(status);
+        entity.setStatus(UserStatus.parse(status).name());
         entity.setRoles(roles);
         entity.setUpdatedAt(Instant.now());
 

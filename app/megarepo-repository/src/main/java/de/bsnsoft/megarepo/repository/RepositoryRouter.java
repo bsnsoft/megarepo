@@ -6,6 +6,7 @@ import de.bsnsoft.megarepo.core.format.FormatRequestHandler;
 import de.bsnsoft.megarepo.core.format.FormatResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.ContentResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.CreatedResponse;
+import de.bsnsoft.megarepo.core.format.FormatResponse.EmptyResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.ErrorResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.ErrorResponseWithHeaders;
 import de.bsnsoft.megarepo.core.format.FormatResponse.NotFoundResponse;
@@ -19,8 +20,9 @@ import de.bsnsoft.megarepo.repository.firewall.FirewallDownloadObserver;
 import de.bsnsoft.megarepo.repository.firewall.FirewallEnforcementService;
 import de.bsnsoft.megarepo.repository.firewall.FirewallEvaluation;
 import de.bsnsoft.megarepo.repository.firewall.FirewallRequestContext;
-import de.bsnsoft.megarepo.repository.firewall.FirewallUploadGate;
+import de.bsnsoft.megarepo.repository.firewall.UploadBlockedException;
 import de.bsnsoft.megarepo.repository.group.GroupHandler;
+import de.bsnsoft.megarepo.repository.hosted.WritePolicyGuard;
 import de.bsnsoft.megarepo.repository.nvd.NvdFirewallService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -34,6 +36,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.io.IOException;
 import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Map;
 import java.util.Optional;
@@ -58,7 +61,6 @@ public class RepositoryRouter {
     private final NvdFirewallService nvdFirewallService;
     private final FirewallDownloadObserver firewallDownloadObserver;
     private final FirewallEnforcementService firewallEnforcementService;
-    private final FirewallUploadGate firewallUploadGate;
     private final FirewallBlockProperties firewallBlockProperties;
 
     public RepositoryRouter(
@@ -70,7 +72,6 @@ public class RepositoryRouter {
             NvdFirewallService nvdFirewallService,
             FirewallDownloadObserver firewallDownloadObserver,
             FirewallEnforcementService firewallEnforcementService,
-            FirewallUploadGate firewallUploadGate,
             FirewallBlockProperties firewallBlockProperties) {
         this.repositoryConfigService = repositoryConfigService;
         this.formatRegistry = formatRegistry;
@@ -80,7 +81,6 @@ public class RepositoryRouter {
         this.nvdFirewallService = nvdFirewallService;
         this.firewallDownloadObserver = firewallDownloadObserver;
         this.firewallEnforcementService = firewallEnforcementService;
-        this.firewallUploadGate = firewallUploadGate;
         this.firewallBlockProperties = firewallBlockProperties;
     }
 
@@ -141,6 +141,34 @@ public class RepositoryRouter {
                     };
         }
 
+        // The handler has already opened the content. Whatever happens from here on —
+        // a HEAD request, a firewall block, a client that hangs up — it is closed again.
+        try {
+            serve(formatResponse, repo, resolvedRepo, viaGroup, path, startTime, request, response);
+        } finally {
+            closeContent(formatResponse);
+        }
+    }
+
+    /**
+     * Lets the firewalls judge what a GET or HEAD resolved to, writes the response,
+     * and records the download.
+     *
+     * @param repo         the repository in the URL
+     * @param resolvedRepo the repository the artifact comes from: {@code repo} itself, or
+     *                     the member that answered for a group
+     * @param viaGroup     the name of that group, or {@code null}
+     */
+    private void serve(
+            FormatResponse formatResponse,
+            RepositoryConfig repo,
+            RepositoryConfig resolvedRepo,
+            String viaGroup,
+            String path,
+            long startTime,
+            HttpServletRequest request,
+            HttpServletResponse response)
+            throws IOException {
         // Both firewalls run here, before the response is written, because this
         // is the last point at which a refusal is still possible: once
         // writeResponse has streamed the content, there is nothing left to
@@ -154,7 +182,6 @@ public class RepositoryRouter {
             var nvdResult = nvdFirewallService.checkDownload(
                     resolvedRepo.id(), path, resolvedRepo.name(), currentUser);
             if (nvdResult.blocked()) {
-                try (var ignored = content.content()) {} catch (Exception e) { /* close unused stream */ }
                 writeNvdBlockResponse(response, nvdResult);
                 return;
             }
@@ -198,8 +225,8 @@ public class RepositoryRouter {
             if (verdict != null) {
                 firewallAlreadyEvaluated = verdict.enforcementEvaluated();
                 if (verdict.blocked()) {
-                    try (var ignored = content.content()) {} catch (Exception e) { /* close unused stream */ }
-                    writeFirewallBlockResponse(request, response, verdict, viaGroup, false);
+                    writeFirewallBlockResponse(request, response, verdict, new FirewallBlockResponse.Context(
+                            viaGroup, externalBaseUrl(request), firewallBlockProperties));
                     return;
                 }
             }
@@ -208,12 +235,15 @@ public class RepositoryRouter {
         writeResponse(formatResponse, request, response);
 
         if (formatResponse instanceof ContentResponse content) {
+            if (!"HEAD".equalsIgnoreCase(request.getMethod())) {
+                RepositoryMetrics.countDownload();
+            }
             long durationMs = System.currentTimeMillis() - startTime;
             String user = currentUser(request);
             String ip = clientIp(request);
-            auditService.logDownload(user, repoName, path, repo.format(), content.contentLength(), ip, durationMs);
+            auditService.logDownload(user, repo.name(), path, repo.format(), content.contentLength(), ip, durationMs);
             activityBroadcaster.broadcast(new ActivityEvent(
-                    Instant.now(), user, "DOWNLOAD", repoName, path, repo.format(), content.contentLength(), durationMs, null));
+                    Instant.now(), user, "DOWNLOAD", repo.name(), path, repo.format(), content.contentLength(), durationMs, null));
 
             // Repository firewall observation — AUDIT (osTicket #155155).
             //
@@ -289,98 +319,31 @@ public class RepositoryRouter {
         }
 
         FormatResponse formatResponse;
-        // The repository that actually stored the artifact. Through a group that
-        // is the writable member, and it is the member's firewall configuration
-        // that governs the publish — the same rule the GET path follows, and the
-        // only repository a refused upload can be retracted from.
-        RepositoryConfig storedIn = repo;
-        String viaGroup = null;
-        if (repo.type() == RepositoryType.GROUP) {
-            GroupHandler.GroupResponse group = groupHandler.handlePutVia(repo, path, request);
-            formatResponse = group.response();
-            if (group.servedBy() != null) {
-                storedIn = group.servedBy();
-                viaGroup = repo.name();
+        try {
+            if (repo.type() == RepositoryType.GROUP) {
+                formatResponse = groupHandler.handlePut(repo, path, request);
+            } else {
+                FormatPlugin plugin = formatRegistry.getPlugin(repo.format());
+                FormatRequestHandler handler = plugin.getRequestHandler();
+                formatResponse = handler.handleHostedPut(repo, path, request);
             }
-        } else {
-            FormatPlugin plugin = formatRegistry.getPlugin(repo.format());
-            FormatRequestHandler handler = plugin.getRequestHandler();
-            formatResponse = handler.handleHostedPut(repo, path, request);
-        }
-
-        // Repository firewall enforcement for uploads (osTicket #155155).
-        //
-        // Phase 1 never looked at a publish, and a repository whose downloads are
-        // gated while its uploads are not is a repository with an unlocked back
-        // door: what a developer publishes into a hosted repository is what every
-        // consumer of it then pulls.
-        //
-        // It runs *after* the write because the component only exists once the
-        // format handler has extracted its coordinates — the layout grammar for
-        // that lives in the format module, and re-implementing it here to decide
-        // earlier is the duplication that eventually disagrees with the real one.
-        // So a refusal retracts what was written, through the same handler's
-        // delete, before any response is sent. See FirewallUploadGate.
-        //
-        // A no-op unless the master switch is on and the storing repository is in
-        // QUARANTINE mode; and never throwing, because a firewall fault must cost
-        // a developer their release no more than it costs a consumer an artifact.
-        if (formatResponse instanceof CreatedResponse) {
-            FirewallEvaluation verdict;
-            try {
-                verdict = firewallUploadGate.evaluate(
-                        storedIn, path,
-                        new FirewallRequestContext(
-                                currentUser(request), clientIp(request), path,
-                                request.getMethod(), viaGroup));
-            } catch (RuntimeException e) {
-                log.warn("Repository firewall upload evaluation failed for {}/{} — the upload was kept",
-                        storedIn.name(), path, e);
-                verdict = null;
-            }
-            if (verdict != null && verdict.blocked()) {
-                retractRefusedUpload(storedIn, path, request);
-                writeFirewallBlockResponse(request, response, verdict, viaGroup, true);
-                return;
-            }
+        } catch (UploadBlockedException e) {
+            // The handler asked the repository firewall before it stored anything, see
+            // FirewallUploadGate.
+            WritePolicyGuard.drain(request.getInputStream());
+            writeFirewallBlockResponse(request, response, e.evaluation(), e.context());
+            return;
         }
 
         writeResponse(formatResponse, request, response);
 
         if (formatResponse instanceof CreatedResponse) {
+            RepositoryMetrics.countUpload();
             long size = Math.max(request.getContentLengthLong(), 0);
             String user = currentUser(request);
             auditService.logUpload(user, repoName, path, repo.format(), size, clientIp(request));
             activityBroadcaster.broadcast(new ActivityEvent(
                     Instant.now(), user, "UPLOAD", repoName, path, repo.format(), size, 0L, null));
-        }
-    }
-
-    /**
-     * Removes the artifact a refused upload had already written.
-     *
-     * <p>Through the format handler's own delete, so the blob and the asset row go
-     * the same way they would for a real {@code DELETE} — a router that unlinked
-     * the row itself would leave orphaned blobs behind on every refusal.
-     *
-     * <p>A failure here is logged and does not change the verdict: the upload is
-     * refused either way, and telling the publisher "accepted" because the cleanup
-     * failed would be the worse of the two wrong answers. What is left behind is
-     * an artifact nobody can download — the same firewall that refused the publish
-     * refuses the fetch.
-     */
-    private void retractRefusedUpload(
-            RepositoryConfig storedIn, String path, HttpServletRequest request) {
-        try {
-            FormatPlugin plugin = formatRegistry.getPlugin(storedIn.format());
-            plugin.getRequestHandler().handleHostedDelete(storedIn, path, request);
-            log.info("Repository firewall refused the upload of {}/{}; the stored artifact was removed",
-                    storedIn.name(), path);
-        } catch (RuntimeException e) {
-            log.warn("Repository firewall refused the upload of {}/{} but could not remove the "
-                            + "artifact it had already stored — it stays unservable, but an operator "
-                            + "should clean it up",
-                    storedIn.name(), path, e);
         }
     }
 
@@ -425,7 +388,9 @@ public class RepositoryRouter {
         FormatResponse formatResponse = handler.handleHostedDelete(repo, path, request);
         writeResponse(formatResponse, request, response);
 
-        if (!(formatResponse instanceof ErrorResponse) && !(formatResponse instanceof NotFoundResponse)) {
+        if (!(formatResponse instanceof ErrorResponse)
+                && !(formatResponse instanceof ErrorResponseWithHeaders)
+                && !(formatResponse instanceof NotFoundResponse)) {
             String user = currentUser(request);
             auditService.logDelete(user, repoName, path, repo.format(), clientIp(request));
             activityBroadcaster.broadcast(new ActivityEvent(
@@ -536,6 +501,10 @@ public class RepositoryRouter {
             case ErrorResponse error -> sendError(response, error.statusCode(), error.message());
             case ErrorResponseWithHeaders errorWithHeaders -> writeErrorWithHeaders(errorWithHeaders, response);
             case CreatedResponse created -> writeCreatedResponse(created, response);
+            case EmptyResponse empty -> {
+                response.setStatus(empty.statusCode());
+                empty.headers().forEach(response::setHeader);
+            }
             case RedirectResponse redirect -> {
                 String location = redirect.location();
                 // Prevent unsafe redirects: block javascript:, data:, and protocol-relative URLs
@@ -619,12 +588,70 @@ public class RepositoryRouter {
             return;
         }
 
+        Optional<ByteRange> range = requestedRange(content, request);
+        if (range.isPresent()) {
+            writeRange(content, range.get(), response);
+            return;
+        }
+
         // Stream the content
         try (var inputStream = content.content()) {
             if (inputStream != null) {
                 OutputStream out = response.getOutputStream();
                 inputStream.transferTo(out);
                 out.flush();
+            }
+        }
+    }
+
+    /**
+     * The part of the content the client wants. A format offers this by setting
+     * {@code Accept-Ranges: bytes} on its response; for all others the header is ignored,
+     * and the client gets the whole file.
+     */
+    private static Optional<ByteRange> requestedRange(ContentResponse content, HttpServletRequest request) {
+        Map<String, String> headers = content.headers();
+        if (headers == null || !"bytes".equals(headers.get("Accept-Ranges")) || content.contentLength() < 0) {
+            return Optional.empty();
+        }
+        // "Only if it is still the same file": a client that continues a download.
+        String condition = request.getHeader("If-Range");
+        if (condition != null && !condition.equals(headers.get("ETag"))) {
+            return Optional.empty();
+        }
+        return ByteRange.parse(request.getHeader("Range"), content.contentLength());
+    }
+
+    private static void writeRange(ContentResponse content, ByteRange range, HttpServletResponse response)
+            throws IOException {
+        try (var inputStream = content.content()) {
+            response.setHeader("Content-Range", range.contentRange(content.contentLength()));
+            if (!range.isSatisfiable()) {
+                response.setStatus(HttpServletResponse.SC_REQUESTED_RANGE_NOT_SATISFIABLE);
+                response.setContentLengthLong(0);
+                return;
+            }
+            response.setStatus(HttpServletResponse.SC_PARTIAL_CONTENT);
+            response.setContentLengthLong(range.length());
+            inputStream.skipNBytes(range.first());
+            OutputStream out = response.getOutputStream();
+            byte[] buffer = new byte[8192];
+            long left = range.length();
+            int count;
+            while (left > 0 && (count = inputStream.read(buffer, 0, (int) Math.min(buffer.length, left))) != -1) {
+                out.write(buffer, 0, count);
+                left -= count;
+            }
+            out.flush();
+        }
+    }
+
+    private static void closeContent(FormatResponse formatResponse) {
+        if (formatResponse instanceof ContentResponse content && content.content() != null) {
+            try {
+                content.content().close();
+            } catch (IOException e) {
+                log.debug("Failed to close served content: {}", e.getMessage());
             }
         }
     }
@@ -645,9 +672,13 @@ public class RepositoryRouter {
         error.headers().forEach(response::setHeader);
         if (error.body() != null) {
             response.setStatus(error.statusCode());
-            response.setContentType("application/json");
-            response.getWriter().write(error.body());
-            response.getWriter().flush();
+            response.setContentType(error.headers().getOrDefault("Content-Type", "application/json"));
+            // Not through getWriter(), which would add a charset to the content type: Maven
+            // recognizes an RFC 9457 problem only by the bare "application/problem+json".
+            byte[] body = error.body().getBytes(StandardCharsets.UTF_8);
+            response.setContentLength(body.length);
+            response.getOutputStream().write(body);
+            response.getOutputStream().flush();
         } else {
             response.sendError(error.statusCode(), error.message());
         }
@@ -668,8 +699,8 @@ public class RepositoryRouter {
      * clients that asked for it (npm prints {@code body.error} verbatim), aligned
      * plain text otherwise.
      *
-     * @param viaGroup the group the client actually asked, when the artifact was
-     *     resolved through one. Named in the response because the developer
+     * @param context names the group the client actually asked, when the artifact was
+     *     resolved through one, because the developer
      *     reading it has {@code my-group} in their settings.xml and has never
      *     heard of the member the verdict is about.
      */
@@ -677,12 +708,11 @@ public class RepositoryRouter {
             HttpServletRequest request,
             HttpServletResponse response,
             FirewallEvaluation verdict,
-            String viaGroup,
-            boolean upload)
+            FirewallBlockResponse.Context context)
             throws IOException {
-        FirewallBlockResponse.Context context = new FirewallBlockResponse.Context(
-                viaGroup, externalBaseUrl(request), firewallBlockProperties, upload);
-        boolean json = FirewallBlockResponse.prefersJson(request.getHeader("Accept"));
+        // npm shows the reason only if it is JSON, but does not ask for JSON when it publishes.
+        boolean json = FirewallBlockResponse.prefersJson(request.getHeader("Accept"))
+                || context.upload() && String.valueOf(verdict.componentKey()).startsWith("pkg:npm/");
         response.setStatus(HttpServletResponse.SC_FORBIDDEN);
         response.setContentType(FirewallBlockResponse.contentType(json));
         FirewallBlockResponse.headers(verdict, context).forEach(response::setHeader);
@@ -706,7 +736,7 @@ public class RepositoryRouter {
      * configuration, and a link that is occasionally host-wrong still beats no link
      * at all.
      */
-    private static String externalBaseUrl(HttpServletRequest request) {
+    public static String externalBaseUrl(HttpServletRequest request) {
         try {
             StringBuilder base = new StringBuilder()
                     .append(request.getScheme()).append("://").append(request.getServerName());
@@ -775,6 +805,21 @@ public class RepositoryRouter {
     private static boolean isAuthenticated() {
         var auth = SecurityContextHolder.getContext().getAuthentication();
         return auth != null && auth.isAuthenticated() && !(auth instanceof AnonymousAuthenticationToken);
+    }
+
+    /**
+     * The repository the client addressed: the group, when a request to one is answered by its
+     * member {@code repo}.
+     */
+    public static String requestedRepository(HttpServletRequest request, RepositoryConfig repo) {
+        String uri = request == null ? null : request.getRequestURI();
+        int start = uri == null ? -1 : uri.indexOf("/repository/");
+        if (start < 0) {
+            return repo.name();
+        }
+        String name = uri.substring(start + "/repository/".length());
+        int end = name.indexOf('/');
+        return end < 0 ? name : name.substring(0, end);
     }
 
     public static String currentUser(HttpServletRequest request) {

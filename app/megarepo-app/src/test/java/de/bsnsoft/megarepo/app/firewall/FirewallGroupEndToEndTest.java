@@ -212,7 +212,6 @@ class FirewallGroupEndToEndTest {
         registry.add("megarepo.security.jwt.secret", () -> "firewall-group-end-to-end-test-secret");
         registry.add("megarepo.security.default-admin-password", () -> ADMIN_PASSWORD);
         registry.add("megarepo.data-directory", () -> directory(WORK_DIR.resolve("data")));
-        registry.add("megarepo.blob-stores.default-path", () -> directory(WORK_DIR.resolve("blobs")));
         // Far longer than this class can run: a passing assertion must mean the
         // API pushed the change, never that a cache happened to lapse.
         registry.add("megarepo.firewall.enforcement.settings-refresh-interval", () -> "10m");

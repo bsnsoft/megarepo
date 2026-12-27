@@ -2,6 +2,7 @@ package de.bsnsoft.megarepo.app.admin;
 
 import de.bsnsoft.megarepo.app.setup.RepositoryPresetLoader;
 import de.bsnsoft.megarepo.app.setup.RepositoryPresetLoader.PresetLoadResult;
+import de.bsnsoft.megarepo.core.repository.WritePolicy;
 import de.bsnsoft.megarepo.core.security.SecretAttributes;
 import de.bsnsoft.megarepo.database.entity.RepositoryEntity;
 import de.bsnsoft.megarepo.database.repository.GroupMemberJpaRepository;
@@ -85,6 +86,10 @@ public class AdminController {
             sb.append("  - name: ").append(yamlEscape(repo.getName())).append('\n');
             sb.append("    format: ").append(yamlEscape(repo.getFormat())).append('\n');
             sb.append("    type: ").append(repo.getType().toLowerCase()).append('\n');
+
+            if ("HOSTED".equalsIgnoreCase(repo.getType())) {
+                sb.append("    writePolicy: ").append(WritePolicy.of(repo.getAttributes())).append('\n');
+            }
 
             if ("PROXY".equalsIgnoreCase(repo.getType())) {
                 var attrs = repo.getAttributes();

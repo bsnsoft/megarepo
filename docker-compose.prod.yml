@@ -17,7 +17,9 @@ services:
   # MegaRepo Application
   # ---------------------------------------------------------------------------
   megarepo:
-    image: bsnsoft/megarepo:latest
+    # A fixed version, so that an upgrade happens when you decide it and have a backup.
+    # With "latest" any pull installs a new version and migrates the database.
+    image: bsnsoft/megarepo:${MEGAREPO_VERSION:-0.11.0}
     ports:
       - "${MEGAREPO_PORT:-8080}:8080"
     environment:
@@ -33,13 +35,15 @@ services:
       # /opt/megarepo/data/admin.password. Never overwrites a password you have chosen.
       MEGAREPO_SECURITY_DEFAULT_ADMIN_PASSWORD: ${MEGAREPO_ADMIN_PASSWORD:-}
 
-      # --- Storage paths (inside the container) ---
+      # --- Artifacts and admin.password (inside the container, on the volume below) ---
       MEGAREPO_DATA_DIRECTORY: /opt/megarepo/data
-      MEGAREPO_BLOB_STORES_DEFAULT_PATH: /opt/megarepo/data/blobs/default
 
       # --- Proxy settings (for proxy repositories fetching from remote) ---
       MEGAREPO_PROXY_CONNECT_TIMEOUT: ${MEGAREPO_PROXY_CONNECT_TIMEOUT:-10s}
       MEGAREPO_PROXY_READ_TIMEOUT: ${MEGAREPO_PROXY_READ_TIMEOUT:-30s}
+
+      # --- Audit log: days to keep entries, 0 keeps them forever ---
+      MEGAREPO_AUDIT_RETENTION_DAYS: ${MEGAREPO_AUDIT_RETENTION_DAYS:-180}
 
       # --- Upload limits ---
       SPRING_SERVLET_MULTIPART_MAX_FILE_SIZE: ${MEGAREPO_MAX_UPLOAD_SIZE:-1GB}

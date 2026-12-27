@@ -46,6 +46,7 @@ public class SecurityUserController {
                 request.lastName(),
                 request.emailAddress(),
                 request.password(),
+                request.status(),
                 new HashSet<>(request.roles()));
         return ResponseEntity.created(URI.create("/api/v1/security/users/" + entity.getUserId()))
                 .body(toXO(entity));

@@ -8,7 +8,6 @@ import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.context.ApplicationEventPublisher;
@@ -24,7 +23,7 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -75,7 +74,22 @@ class ComponentServiceTest {
         ComponentEntity result = service.findOrCreate(repoId, "maven2", coords);
 
         assertEquals(existing.getId(), result.getId());
-        verify(componentJpaRepository, never()).save(any());
+        verify(componentJpaRepository, never()).insertIfAbsent(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void findOrCreate_componentCreatedByAnotherRequestInTheMeantime_isNotAnnouncedTwice() {
+        UUID repoId = UUID.randomUUID();
+        var coords = new ComponentCoordinates(null, "numpy", "2.0.0", Map.of());
+        var theirs = new ComponentEntity();
+        when(componentJpaRepository.findByRepositoryIdAndNamespaceAndNameAndVersion(repoId, null, "numpy", "2.0.0"))
+                .thenReturn(Optional.empty());
+        when(componentJpaRepository.insertIfAbsent(repoId, "pypi", null, "numpy", "2.0.0")).thenReturn(0);
+        when(componentJpaRepository.findOrCreate(repoId, "pypi", null, "numpy", "2.0.0")).thenReturn(theirs);
+
+        assertSame(theirs, service.findOrCreate(repoId, "pypi", coords));
+
+        verify(eventPublisher, never()).publishEvent(any());
     }
 
     @Test
@@ -87,31 +101,13 @@ class ComponentServiceTest {
                         repoId, "com.example", "new-lib", "1.0"))
                 .thenReturn(Optional.empty());
 
-        var savedComponent = new ComponentEntity();
-        savedComponent.setId(UUID.randomUUID());
-        savedComponent.setRepositoryId(repoId);
-        savedComponent.setFormat("maven2");
-        savedComponent.setNamespace("com.example");
-        savedComponent.setName("new-lib");
-        savedComponent.setVersion("1.0");
-        savedComponent.setCreatedAt(Instant.now());
-        savedComponent.setUpdatedAt(Instant.now());
+        var component = new ComponentEntity();
+        component.setId(UUID.randomUUID());
+        when(componentJpaRepository.insertIfAbsent(repoId, "maven2", "com.example", "new-lib", "1.0")).thenReturn(1);
+        when(componentJpaRepository.findOrCreate(repoId, "maven2", "com.example", "new-lib", "1.0"))
+                .thenReturn(component);
 
-        when(componentJpaRepository.save(any(ComponentEntity.class))).thenReturn(savedComponent);
-
-        ComponentEntity result = service.findOrCreate(repoId, "maven2", coords);
-
-        assertNotNull(result);
-        assertEquals("new-lib", result.getName());
-
-        ArgumentCaptor<ComponentEntity> captor = ArgumentCaptor.forClass(ComponentEntity.class);
-        verify(componentJpaRepository).save(captor.capture());
-        ComponentEntity saved = captor.getValue();
-        assertEquals(repoId, saved.getRepositoryId());
-        assertEquals("maven2", saved.getFormat());
-        assertEquals("com.example", saved.getNamespace());
-        assertEquals("new-lib", saved.getName());
-        assertEquals("1.0", saved.getVersion());
+        assertSame(component, service.findOrCreate(repoId, "maven2", coords));
 
         verify(eventPublisher).publishEvent(any());
     }

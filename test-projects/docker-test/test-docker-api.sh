@@ -97,7 +97,7 @@ UPLOAD_LOCATION=$(echo "$UPLOAD_HEADERS" | grep -i "^Location:" | tr -d '\r' | a
 if [ -z "$UPLOAD_LOCATION" ]; then
     fail "Blob upload initiation - no Location header"
 else
-    assert_http "201" "$UPLOAD_HTTP" "Blob upload initiation (POST)"
+    assert_http "202" "$UPLOAD_HTTP" "Blob upload initiation (POST)"
 
     # Complete upload with monolithic PUT
     SEPARATOR="?"
@@ -247,6 +247,32 @@ echo "--- 1.9 Catalog ---"
 CATALOG_HTTP=$(curl -s -o /dev/null -w "%{http_code}" -u "$AUTH" \
     "$MEGAREPO_URL/repository/$HOSTED_REPO/v2/_catalog")
 assert_http "200" "$CATALOG_HTTP" "Catalog endpoint"
+echo ""
+
+# -- 1.10 Shared content ------------------------------------------------------
+echo "--- 1.10 Deleting one of two tags, and a layer another image uses ---"
+IMAGE_URL="$MEGAREPO_URL/repository/$HOSTED_REPO/v2/$TEST_IMAGE"
+OTHER_URL="$IMAGE_URL-other"
+MANIFEST_TYPE="application/vnd.docker.distribution.manifest.v2+json"
+MANIFEST_DIGEST="sha256:$(echo -n "$MANIFEST" | sha256_hex)"
+
+curl -s -o /dev/null -X PUT -u "$AUTH" -H "Content-Type: $MANIFEST_TYPE" \
+    --data-binary "$MANIFEST" "$IMAGE_URL/manifests/latest"
+DELETE_TAG_HTTP=$(curl -s -o /dev/null -w "%{http_code}" -X DELETE -u "$AUTH" "$IMAGE_URL/manifests/latest")
+assert_http "202" "$DELETE_TAG_HTTP" "Delete the tag 'latest'"
+REMAINING_HTTP=$(curl -s -o /dev/null -w "%{http_code}" -u "$AUTH" "$IMAGE_URL/manifests/$MANIFEST_DIGEST")
+assert_http "200" "$REMAINING_HTTP" "Pull '1.0' by digest afterwards"
+
+for DIGEST in "$CONFIG_DIGEST" "$LAYER_DIGEST"; do
+    MOUNT_HTTP=$(curl -s -o /dev/null -w "%{http_code}" -X POST -u "$AUTH" \
+        "$OTHER_URL/blobs/uploads/?mount=$DIGEST&from=$TEST_IMAGE")
+    assert_http "201" "$MOUNT_HTTP" "Mount blob into another image"
+done
+curl -s -o /dev/null -X PUT -u "$AUTH" -H "Content-Type: $MANIFEST_TYPE" \
+    --data-binary "$MANIFEST" "$OTHER_URL/manifests/1.0"
+curl -s -o /dev/null -X DELETE -u "$AUTH" "$IMAGE_URL/blobs/$LAYER_DIGEST"
+SHARED_HTTP=$(curl -s -o /dev/null -w "%{http_code}" -u "$AUTH" "$OTHER_URL/blobs/$LAYER_DIGEST")
+assert_http "200" "$SHARED_HTTP" "Layer deleted from one image is still in the other"
 echo ""
 
 # =============================================================================

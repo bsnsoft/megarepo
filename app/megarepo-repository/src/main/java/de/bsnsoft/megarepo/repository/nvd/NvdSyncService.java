@@ -12,6 +12,7 @@ import org.springframework.stereotype.Service;
 import java.io.IOException;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -61,29 +62,59 @@ public class NvdSyncService {
     }
 
     public boolean triggerFullSync() {
-        return trigger("FULL", null);
+        return start("FULL", null).isPresent();
     }
 
     public boolean triggerDeltaSync() {
+        return startDelta().isPresent();
+    }
+
+    /**
+     * Like {@link #triggerDeltaSync}, but returns when the sync has ended. Interrupting the
+     * caller stops the sync.
+     *
+     * @return whether a sync was started; if not, one was already running
+     * @throws IllegalStateException if the sync failed
+     */
+    public boolean runDeltaSync() throws InterruptedException {
+        Thread sync = startDelta().orElse(null);
+        if (sync == null) {
+            return false;
+        }
+        try {
+            sync.join();
+        } catch (InterruptedException e) {
+            sync.interrupt();
+            sync.join(Duration.ofSeconds(5));
+            throw e;
+        }
+        var state = getState();
+        if ("ERROR".equals(state.getStatus())) {
+            throw new IllegalStateException("NVD sync failed: " + state.getErrorMessage());
+        }
+        return true;
+    }
+
+    private Optional<Thread> startDelta() {
         Instant since = getState().getLastSuccessAt();
         if (since == null) {
             log.info("No prior successful sync; promoting delta to full sync");
-            return triggerFullSync();
+            return start("FULL", null);
         }
-        return trigger("DELTA", since);
+        return start("DELTA", since);
     }
 
-    private boolean trigger(String mode, Instant since) {
+    private Optional<Thread> start(String mode, Instant since) {
         if (!syncing.compareAndSet(false, true)) {
             log.warn("Sync already running; refusing to start {} sync", mode);
-            return false;
+            return Optional.empty();
         }
         NvdFirewallSettingsEntity settings = settingsRepo.findById(SETTINGS_ID)
                 .orElseGet(NvdFirewallSettingsEntity::new);
         String apiKey = settings.getApiKey();
 
         ingest.markStart(mode);
-        Thread.ofVirtual().name("nvd-sync-" + mode.toLowerCase()).start(() -> {
+        return Optional.of(Thread.ofVirtual().name("nvd-sync-" + mode.toLowerCase()).start(() -> {
             try {
                 if ("DELTA".equals(mode)) {
                     runDelta(since, apiKey);
@@ -97,8 +128,7 @@ public class NvdSyncService {
             } finally {
                 syncing.set(false);
             }
-        });
-        return true;
+        }));
     }
 
     private void runFull(String apiKey) throws IOException, InterruptedException {

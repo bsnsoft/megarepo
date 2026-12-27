@@ -2,33 +2,32 @@ package de.bsnsoft.megarepo.format.docker;
 
 import de.bsnsoft.megarepo.core.format.FormatResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.CreatedResponse;
+import de.bsnsoft.megarepo.core.format.FormatResponse.EmptyResponse;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.core.repository.RepositoryType;
-import de.bsnsoft.megarepo.core.storage.BlobRef;
-import de.bsnsoft.megarepo.core.storage.BlobStore;
-import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
-import de.bsnsoft.megarepo.storage.BlobStoreManager;
 import jakarta.servlet.ServletInputStream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
 
 import java.io.IOException;
-import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.security.MessageDigest;
+import java.time.Duration;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
 
 /**
  * {@code POST …/blobs/uploads/?digest=…} carries the blob in the body and its
@@ -48,15 +47,15 @@ class DockerMonolithicUploadTest {
 
     @BeforeEach
     void setUp() {
-        BlobStore blobStore = mock(BlobStore.class);
-        when(blobStore.store(any(InputStream.class), anyLong(), any())).thenAnswer(call -> {
-            stored.set(call.getArgument(0, InputStream.class).readAllBytes());
-            return new BlobRef("default", "blob-1");
-        });
-        BlobStoreManager blobStoreManager = mock(BlobStoreManager.class);
-        when(blobStoreManager.get(anyString())).thenReturn(blobStore);
+        DockerAssets assets = mock(DockerAssets.class);
+        doAnswer(call -> {
+            stored.set(Files.readAllBytes(call.getArgument(3, Path.class)));
+            return null;
+        }).when(assets).storeBlob(any(), anyString(), anyString(), any(), any());
+        var properties = new DockerProperties(
+                new DockerProperties.Gc(Duration.ofHours(24)), new DockerProperties.Proxy(List.of()));
         handler = new DockerRequestHandler(
-                mock(AssetJpaRepository.class), null, blobStoreManager, new DockerCoordinateExtractor(), null, null);
+                null, null, assets, new DockerUploads(properties), null, null, null, null, null);
     }
 
     @Test
@@ -76,8 +75,8 @@ class DockerMonolithicUploadTest {
     void withoutDigestAnUploadSessionIsOpened() {
         FormatResponse response = post(null);
 
-        assertThat(response).isInstanceOf(CreatedResponse.class);
-        assertThat(((CreatedResponse) response).headers()).containsKey("Docker-Upload-UUID");
+        assertThat(response).isInstanceOf(EmptyResponse.class);
+        assertThat(((EmptyResponse) response).headers()).containsKey("Docker-Upload-UUID");
         assertThat(stored.get()).isNull();
     }
 

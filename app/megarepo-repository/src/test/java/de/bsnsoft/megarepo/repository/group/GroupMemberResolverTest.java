@@ -118,6 +118,86 @@ class GroupMemberResolverTest {
         assertTrue(result.isEmpty());
     }
 
+    @Test
+    void resolveMembers_expandsNestedGroupsInPlace() {
+        var outer = group("outer");
+        var inner = group("inner");
+        var first = hostedRepo("first", true);
+        var nested = hostedRepo("nested", true);
+        var nestedProxy = proxyRepo("nested-proxy", true);
+        var last = proxyRepo("last", true);
+        members(outer, first, inner, last);
+        members(inner, nested, nestedProxy);
+
+        assertEquals(List.of(first, nested, nestedProxy, last), resolver.resolveMembers(outer));
+    }
+
+    @Test
+    void resolveMembers_asksARepositoryReachableTwiceOnlyOnce() {
+        var outer = group("outer");
+        var inner = group("inner");
+        var shared = hostedRepo("shared", true);
+        var other = hostedRepo("other", true);
+        members(outer, shared, inner);
+        members(inner, other, shared);
+
+        assertEquals(List.of(shared, other), resolver.resolveMembers(outer));
+    }
+
+    @Test
+    void resolveMembers_endsWhenGroupsContainEachOther() {
+        var a = group("a");
+        var b = group("b");
+        var inA = hostedRepo("in-a", true);
+        var inB = hostedRepo("in-b", true);
+        members(a, a, b, inA);
+        members(b, inB, a);
+
+        assertEquals(List.of(inB, inA), resolver.resolveMembers(a));
+        assertEquals(List.of(inB, inA), resolver.resolveMembers(b));
+    }
+
+    @Test
+    void resolveMembers_skipsAnOfflineNestedGroupWithAllItsMembers() {
+        var outer = group("outer");
+        var offline = new RepositoryConfig(
+                UUID.randomUUID(), "offline", "maven2", RepositoryType.GROUP, false, "default", Map.of());
+        var member = hostedRepo("member", true);
+        members(outer, offline, member);
+
+        assertEquals(List.of(member), resolver.resolveMembers(outer));
+    }
+
+    @Test
+    void getWritableMember_followsNestedGroups() {
+        var outer = groupRepo(UUID.randomUUID(), Map.of("group", Map.of("writableMember", "inner")));
+        var inner = groupRepo(UUID.randomUUID(), Map.of("group", Map.of("writableMember", "releases")));
+        var releases = hostedRepo("releases", true);
+        when(repositoryConfigService.getRepository("inner")).thenReturn(Optional.of(inner));
+        when(repositoryConfigService.getRepository("releases")).thenReturn(Optional.of(releases));
+
+        assertEquals(Optional.of(releases), resolver.getWritableMember(outer));
+    }
+
+    @Test
+    void getWritableMember_endsWhenGroupsReferToEachOther() {
+        var a = groupRepo(UUID.randomUUID(), Map.of("group", Map.of("writableMember", "b")));
+        var b = groupRepo(UUID.randomUUID(), Map.of("group", Map.of("writableMember", "a")));
+        when(repositoryConfigService.getRepository("a")).thenReturn(Optional.of(a));
+        when(repositoryConfigService.getRepository("b")).thenReturn(Optional.of(b));
+
+        assertTrue(resolver.getWritableMember(a).isEmpty());
+    }
+
+    private RepositoryConfig group(String name) {
+        return new RepositoryConfig(
+                UUID.randomUUID(), name, "maven2", RepositoryType.GROUP, true, "default", Map.of());
+    }
+
+    private void members(RepositoryConfig group, RepositoryConfig... members) {
+        when(repositoryConfigService.getGroupMembers(group.id())).thenReturn(List.of(members));
+    }
+
     private RepositoryConfig groupRepo(UUID id, Map<String, Object> attributes) {
         return new RepositoryConfig(id, "my-group", "maven2", RepositoryType.GROUP, true, "default", attributes);
     }

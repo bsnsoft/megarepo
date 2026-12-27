@@ -44,12 +44,27 @@ scrape_configs:
 |--------|------|-------------|
 | `megarepo_repositories_count` | Gauge | Number of configured repositories |
 | `megarepo_components_count` | Gauge | Total number of components across all repositories |
-| `megarepo_storage_bytes_total` | Gauge | Total storage used by all assets (bytes) |
+| `megarepo_storage_bytes` | Gauge | Total storage used by all assets (bytes) |
 | `megarepo_users_active_count` | Gauge | Number of active user accounts |
-| `megarepo_artifacts_downloads_total` | Counter | Total artifact downloads |
-| `megarepo_artifacts_uploads_total` | Counter | Total artifact uploads |
-| `megarepo_proxy_cache_hits_total` | Counter | Proxy cache hits |
-| `megarepo_proxy_cache_misses_total` | Counter | Proxy cache misses (remote fetches) |
+| `megarepo_artifacts_downloads_total` | Counter | Files sent to clients |
+| `megarepo_artifacts_uploads_total` | Counter | Files received from clients |
+| `megarepo_proxy_cache_hits_total` | Counter | Requests to a proxy repository answered from its cache |
+| `megarepo_proxy_cache_misses_total` | Counter | Files a proxy repository fetched from upstream, because they were not cached or had expired |
+| `megarepo_proxy_upstream_unavailable` | Gauge | By `repository`: 1 while requests skip the upstream of a proxy repository because it cannot be reached |
+| `megarepo_proxy_upstream_slow` | Gauge | By `repository`: 1 while groups ask the upstream only for what none of their other members has, because it took too long to answer |
+| `megarepo_proxy_upstream_skipped_total` | Counter | By `repository`: requests that did not go to an unreachable upstream |
+
+The counters start at 0 with every start of the application, and each instance counts its
+own requests.
+
+- **Files, not packages.** A Maven artifact is several files (JAR, POM, checksums,
+  `maven-metadata.xml`), a Docker image is its manifests and layers. Every one of them
+  counts, package indexes included. `HEAD` requests do not count as downloads.
+- **Hits and misses** are counted per proxy repository that was asked, also when a group
+  asked it. A file the upstream does not have is neither, and so is an expired copy that is
+  served because the upstream cannot be reached.
+
+The upstream metrics of a repository appear with the first request to its upstream.
 
 ### JVM and Spring Boot Metrics (auto-provided)
 
@@ -59,9 +74,14 @@ scrape_configs:
 | `jvm_threads_live_threads` | Current live thread count |
 | `hikaricp_connections_active` | Active database connections |
 | `hikaricp_connections_idle` | Idle database connections |
-| `http_server_requests_seconds_*` | HTTP request duration (histograms) |
+| `http_server_requests_seconds_*` | HTTP request duration (count, sum and maximum; buckets see below) |
 | `process_cpu_usage` | Process CPU usage |
 | `disk_free_bytes` | Free disk space |
+
+The panel "HTTP Request Duration (p95)" and the alert `MegaRepoSlowResponses` below need
+`http_server_requests_seconds_bucket`. These histogram buckets are off by default, because
+they add about 70 series per endpoint and status. Switch them on with the environment variable
+`MANAGEMENT_METRICS_DISTRIBUTION_PERCENTILESHISTOGRAM_HTTP_SERVER_REQUESTS=true`.
 
 ## Grafana Dashboard
 
@@ -103,7 +123,7 @@ Import the JSON below via Grafana > Dashboards > Import > Paste JSON.
       "type": "stat",
       "gridPos": { "h": 4, "w": 4, "x": 8, "y": 0 },
       "targets": [
-        { "expr": "megarepo_storage_bytes_total", "legendFormat": "Bytes" }
+        { "expr": "megarepo_storage_bytes", "legendFormat": "Bytes" }
       ],
       "fieldConfig": {
         "defaults": {
@@ -208,7 +228,7 @@ groups:
   - name: megarepo
     rules:
       - alert: MegaRepoStorageHigh
-        expr: megarepo_storage_bytes_total / disk_total_bytes > 0.8
+        expr: megarepo_storage_bytes / disk_total_bytes > 0.8
         for: 10m
         labels:
           severity: warning
@@ -226,6 +246,15 @@ groups:
         annotations:
           summary: "MegaRepo error rate above 1%"
           description: "HTTP 5xx error rate is {{ $value | humanizePercentage }} over the last 5 minutes."
+
+      - alert: MegaRepoUpstreamUnavailable
+        expr: megarepo_proxy_upstream_unavailable == 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Upstream of {{ $labels.repository }} is unavailable"
+          description: "Proxy repository {{ $labels.repository }} has been serving only cached artifacts for 5 minutes."
 
       - alert: MegaRepoSlowResponses
         expr: |

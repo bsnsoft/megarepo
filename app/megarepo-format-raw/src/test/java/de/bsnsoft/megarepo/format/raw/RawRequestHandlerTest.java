@@ -14,6 +14,7 @@ import de.bsnsoft.megarepo.database.entity.AssetEntity;
 import de.bsnsoft.megarepo.database.entity.ComponentEntity;
 import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
+import de.bsnsoft.megarepo.repository.firewall.FirewallUploadGate;
 import de.bsnsoft.megarepo.storage.BlobStoreManager;
 import jakarta.servlet.ReadListener;
 import jakarta.servlet.ServletInputStream;
@@ -40,7 +41,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -72,7 +72,8 @@ class RawRequestHandlerTest {
     @BeforeEach
     void setUp() {
         RawCoordinateExtractor extractor = new RawCoordinateExtractor();
-        handler = new RawRequestHandler(assetRepository, componentRepository, blobStoreManager, extractor);
+        handler = new RawRequestHandler(
+                assetRepository, componentRepository, blobStoreManager, extractor, org.mockito.Mockito.mock(FirewallUploadGate.class));
     }
 
     @Test
@@ -95,7 +96,6 @@ class RawRequestHandlerTest {
         when(assetRepository.findByRepositoryIdAndPath(REPO_ID, "test.txt")).thenReturn(Optional.of(asset));
         when(blobStoreManager.get(BLOB_STORE_NAME)).thenReturn(blobStore);
         when(blobStore.get(any(BlobRef.class))).thenReturn(Optional.of(blob));
-        when(assetRepository.save(any(AssetEntity.class))).thenReturn(asset);
 
         var response = handler.handleHostedGet(REPO_CONFIG, "test.txt", request);
 
@@ -127,10 +127,7 @@ class RawRequestHandlerTest {
 
         ComponentEntity component = new ComponentEntity();
         component.setId(UUID.randomUUID());
-        when(componentRepository.findByRepositoryIdAndNamespaceAndNameAndVersion(
-                        eq(REPO_ID), eq("docs"), eq("readme.txt"), eq("1")))
-                .thenReturn(Optional.empty());
-        when(componentRepository.save(any(ComponentEntity.class))).thenReturn(component);
+        when(componentRepository.findOrCreate(REPO_ID, "raw", "docs", "readme.txt", "1")).thenReturn(component);
 
         when(assetRepository.findByRepositoryIdAndPath(REPO_ID, "docs/readme.txt"))
                 .thenReturn(Optional.empty());
@@ -147,6 +144,7 @@ class RawRequestHandlerTest {
         assertEquals("raw", savedAsset.getFormat());
         assertEquals("docs/readme.txt", savedAsset.getPath());
         assertEquals("text/plain", savedAsset.getContentType());
+        assertEquals(component.getId(), savedAsset.getComponentId());
     }
 
     @Test

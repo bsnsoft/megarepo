@@ -15,4 +15,8 @@ dependencies {
     implementation(libs.spring.boot.starter.security)
     implementation(libs.commons.codec)
     testImplementation(libs.spring.boot.starter.test)
+    // Pushes, deletes and the garbage collection keep out of each other's way through row
+    // locks, so that has to be tested on a real database.
+    testImplementation(libs.testcontainers.postgresql)
+    testRuntimeOnly(libs.postgresql)
 }

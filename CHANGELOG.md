@@ -1,42 +1,24 @@
 # Changelog
 
-## Unreleased
+## 0.11.0 (2026-12-27)
 
-### Fixed
-- **Uploads with `curl --data-binary` are no longer stored empty** — curl labels
-  such a body `application/x-www-form-urlencoded`, and for PUT and PATCH a Spring
-  filter parsed it as a form before the repository saw it. The request was answered
-  with 201, but the stored file had 0 bytes (or the upload failed with 500 for
-  binary content). A body sent as `multipart/form-data` to a raw or Maven
-  repository was lost the same way, and so was a Docker blob sent with a single
-  POST. Uploads under `/repository/**` and `/v2/**` are now stored byte for byte
-  whatever `Content-Type` the client sends. **Files uploaded this way before the
-  update are empty and have to be uploaded again**; `curl -T` / `--upload-file`,
-  Maven, npm, twine, NuGet and Docker clients were not affected. A PyPI upload
-  beyond the multipart size limit is now answered with 413 instead of 500.
-- **Docker health check** — the image checked port 8081, but MegaRepo listens on
-  8080, so Docker reported every container as `unhealthy`. The check now asks
-  `/actuator/health` on port 8080, which also turns the container unhealthy when
-  the database is unreachable. `docker-compose.prod.yml` overrode the check with
-  `curl`, which the image does not contain; it uses BusyBox `wget` now.
-- **`JAVA_OPTS` reaches the JVM** — the image started Java directly, so the
-  `JAVA_OPTS` set in `docker-compose.prod.yml`, the Helm chart (`env.JAVA_OPTS`)
-  and the admin guide had no effect, and the JVM ran with its default heap of a
-  quarter of the container memory. The entrypoint now passes `JAVA_OPTS` on; the
-  JVM stays PID 1 and still shuts down gracefully on `docker stop`.
-- **Helm: artifacts are stored on the volume** — the chart mounted its volume at
-  `/data`, but MegaRepo writes to `/opt/megarepo/data`, so every restart of the pod
-  deleted all artifacts. `persistence.mountPath` now defaults to the right path, the
-  volume is writable for the user of the image (`podSecurityContext.fsGroup`), and
-  upgrades stop the old pod before starting the new one (`strategy: Recreate`).
-  **Save the artifacts from the running pod before you upgrade**, and do not upgrade
-  with `--reuse-values`, which keeps the old path:
-  [upgrade guide](docs/upgrade-guide.md#helm-artifacts-were-not-stored-on-the-volume).
-  The compose file in `docs/nginx-docker-proxy.md` had the same mistake.
-- **Helm: `springConfig` takes effect** — it was mounted where Spring Boot does not
-  look for it.
+Before upgrading, read [Breaking Changes](docs/upgrade-guide.md#breaking-changes) in the upgrade guide.
 
 ### Security
+- **Upstream passwords stay with the upstream** — when the PyPI or NuGet metadata of an
+  upstream linked to another server, that server received the login of the proxy repository.
+  It is now sent only to the server in the remote URL, also when the upstream redirects,
+  whatever Java version MegaRepo runs on. See the
+  [upgrade guide](docs/upgrade-guide.md#upstream-logins-stay-with-the-upstream) if your
+  upstream uses more than one address.
+- **New installations ask hosted repositories before proxies** — in the default groups the
+  proxy came first, so a package published to a public registry under the name of an
+  internal one was delivered instead of it (dependency confusion). The groups of a new
+  installation and the presets have the hosted repositories first now. **Existing groups
+  are not changed**: every start logs a warning for each group with a proxy before a hosted
+  repository, the web UI points it out while you edit the members and can reorder them, and
+  the [upgrade guide](docs/upgrade-guide.md#hosted-repositories-first-in-groups) explains
+  how to switch and what changes for packages that exist on both sides.
 - **An uploaded page cannot take over a session** — artifacts are served from the same
   origin as the web UI. A script in an uploaded HTML file could therefore read the
   session token of whoever opened the file, including an administrator. Everything
@@ -141,8 +123,48 @@
   is still written by Jackson 2 with the same settings as before
   (`spring.http.converters.preferred-json-mapper: jackson2`); moving to Jackson 3
   is a separate step.
+Three authorization gaps of the same class, all present since the first public
+release (the NVD firewall API since 0.10.0-beta). They share one cause: MegaRepo
+expresses authorization only as filter-chain matchers, and the chain ends with
+`/api/v1/**` merely `authenticated()` — so a controller without its own matcher
+was silently open to **every** signed-in account, including the read-only
+`nx-viewer` role that is also the LDAP default when no group mapping applies.
+Operators who ran an affected version should assume any account could reach these
+endpoints and rotate accordingly.
 
-### Features
+- **Privilege escalation through user administration** — `POST` and
+  `PUT /api/v1/security/users` accepted a free-form `roles` list from any
+  signed-in account, so a read-only user could grant themselves `nx-admin` and
+  defeat every other role check in the product. Role administration, anonymous
+  access, LDAP, SSL and system settings were writable the same way, and
+  `PUT /api/v1/security/users/{id}/change-password` was open to every account.
+  User, role and system administration now require `nx-admin`, and `UserService`
+  refuses a role change from a non-administrator as a second line of defence.
+  (osTicket #155155)
+- **NVD firewall administration was open to every signed-in account** —
+  `/api/v1/security/nvd-firewall` returned the configured NVD API key in
+  cleartext, let the firewall be switched off with a `PUT`, and let the whitelist
+  be written. Now `nx-admin`. Rotate the API key if an affected version was
+  reachable by non-administrators. (osTicket #155155)
+- **The build now refuses an endpoint nobody decided about** — every HTTP
+  endpoint is enumerated out of Spring's handler mapping and checked against an
+  inventory that records, per endpoint, who may call it and why. An endpoint that
+  is merely swept up by the blanket `/api/v1/**` rule counts as undecided and has
+  to say so in as many words. A new controller therefore costs one deliberate
+  line — or the build fails, naming the class. This is what closes the class of
+  bug the three findings above belong to. (osTicket #155155)
+- **Operational administration and artifact deletion required no privilege** —
+  running a scheduled task (which includes cleanup, and therefore deletes
+  artifacts), reading blob stores (whose `GET` returned the S3
+  `secretAccessKey`), editing cleanup policies and routing rules, invalidating
+  caches, editing the blacklist, reading audit and activity logs, and `DELETE` on
+  repositories, components and assets are all `nx-admin` now. Creating and
+  updating repositories, uploading, searching, metrics and the remaining read
+  endpoints were deliberately left as they were, because documented provisioning
+  scripts and CI identities use them without administrator rights. (osTicket
+  #155155)
+
+### Added
 - **Repository firewall, phase 1: identity, sources and audit mode** — components
   are identified by package URL (purl) instead of a CPE product name guessed from
   the artifact name, with a version scheme per ecosystem (Maven, npm, PyPI, NuGet,
@@ -199,60 +221,232 @@
   value). New table `outbound_proxy_settings` (migration `V10`). (osTicket
   #117649)
 
-### Security
-Three authorization gaps of the same class, all present since the first public
-release (the NVD firewall API since 0.10.0-beta). They share one cause: MegaRepo
-expresses authorization only as filter-chain matchers, and the chain ends with
-`/api/v1/**` merely `authenticated()` — so a controller without its own matcher
-was silently open to **every** signed-in account, including the read-only
-`nx-viewer` role that is also the LDAP default when no group mapping applies.
-Operators who ran an affected version should assume any account could reach these
-endpoints and rotate accordingly.
+### Changed
+- **The write policy of hosted repositories is applied** — `ALLOW`, `ALLOW_ONCE` and
+  `DENY` could be stored but were never checked, so a second `mvn deploy` or
+  `npm publish` replaced a release. The policy now covers the uploads of all formats,
+  Docker tags and `POST /api/v1/components/upload`. A refused upload gets `400` with
+  the wording of Nexus; npm and Maven 3.9 print the reason and `twine --skip-existing`
+  recognizes it. SNAPSHOT versions, `maven-metadata.xml`, checksums, npm dist-tags and
+  deprecations can still change under `ALLOW_ONCE`. New Maven, npm, PyPI and NuGet
+  repositories start with `ALLOW_ONCE`. **Existing repositories keep accepting
+  redeployments** unless a policy was set through the API; the upgrade guide says how
+  to check that and how to protect your releases. The web UI has a field for it.
 
-- **Privilege escalation through user administration** — `POST` and
-  `PUT /api/v1/security/users` accepted a free-form `roles` list from any
-  signed-in account, so a read-only user could grant themselves `nx-admin` and
-  defeat every other role check in the product. Role administration, anonymous
-  access, LDAP, SSL and system settings were writable the same way, and
-  `PUT /api/v1/security/users/{id}/change-password` was open to every account.
-  User, role and system administration now require `nx-admin`, and `UserService`
-  refuses a role change from a non-administrator as a second line of defence.
-  (osTicket #155155)
-- **NVD firewall administration was open to every signed-in account** —
-  `/api/v1/security/nvd-firewall` returned the configured NVD API key in
-  cleartext, let the firewall be switched off with a `PUT`, and let the whitelist
-  be written. Now `nx-admin`. Rotate the API key if an affected version was
-  reachable by non-administrators. (osTicket #155155)
-- **The build now refuses an endpoint nobody decided about** — every HTTP
-  endpoint is enumerated out of Spring's handler mapping and checked against an
-  inventory that records, per endpoint, who may call it and why. An endpoint that
-  is merely swept up by the blanket `/api/v1/**` rule counts as undecided and has
-  to say so in as many words. A new controller therefore costs one deliberate
-  line — or the build fails, naming the class. This is what closes the class of
-  bug the three findings above belong to. (osTicket #155155)
-- **Operational administration and artifact deletion required no privilege** —
-  running a scheduled task (which includes cleanup, and therefore deletes
-  artifacts), reading blob stores (whose `GET` returned the S3
-  `secretAccessKey`), editing cleanup policies and routing rules, invalidating
-  caches, editing the blacklist, reading audit and activity logs, and `DELETE` on
-  repositories, components and assets are all `nx-admin` now. Creating and
-  updating repositories, uploading, searching, metrics and the remaining read
-  endpoints were deliberately left as they were, because documented provisioning
-  scripts and CI identities use them without administrator rights. (osTicket
-  #155155)
-
-### UI
-- **Screens and controls follow the server's rules** — the operational screens
-  that became administrator-only (tasks, blob stores, cleanup policies, routing
-  rules, audit log) are no longer offered to accounts that cannot use them, and
-  the delete controls for repositories, components and assets are hidden the same
-  way. The repository screens themselves stay open, because creating and updating
-  a repository is deliberately still open on the server. The blob store picker on
-  the create screen falls back to a name field for non-administrators instead of
-  a select that silently lists nothing. This is presentation only — the server
-  enforces every one of these rules for itself. (osTicket #155155)
+- **The repository firewall judges every upload** — in a repository in `QUARANTINE`
+  mode it only looked at `mvn deploy` and `PUT`s to raw repositories. `npm publish`,
+  `twine upload`, NuGet pushes and everything uploaded in the web UI or through
+  `POST /api/v1/components/upload` went through unjudged, also when a group passed the
+  upload on. They are now refused with `403` like a deployment: **if you use
+  enforcement, expect uploads to be blocked that were accepted until now.** Nothing
+  changes while the firewall is off, which is the default. A refused upload no longer
+  removes the artifact it would have replaced, and npm prints the reason.
+- **MegaRepo refuses to start on a database of a newer version** and says how to go on.
+  An older image used to start after a failed upgrade and work with tables it does not
+  know. This protects from 0.11.0 on; earlier versions only log a warning.
+- **A fixed version instead of `latest`** — `docker-compose.prod.yml` runs the version in
+  `MEGAREPO_VERSION` (`.env`), the Helm chart the release it belongs to. With `latest`,
+  any pull or rescheduled pod could install a new version and migrate the database
+  without a backup.
 
 ### Fixed
+- **npm packages from hosted repositories bring their dependencies** — the package
+  document contained only name, version and checksums, so `npm install` left out
+  `dependencies`, `bin`, `engines`, `os`, `cpu`, peer dependencies and install scripts.
+  It now carries the complete manifest, also in the abbreviated form npm and pnpm
+  install from. Packages published before are completed from their stored tarballs in
+  the background after the start; nothing has to be published again.
+- **npm dist-tags** — `npm publish --tag` was ignored and `latest` was whatever had been
+  published last, prereleases included. Tags are stored now, `latest` follows the rules
+  of npm, and `npm dist-tag add|rm|ls`, `npm deprecate` and `npm unpublish` work.
+- **npm and NuGet groups link to themselves** — the metadata a group served sent the
+  client to the member repository for the download. With anonymous access off, pnpm
+  failed with 401 there, because it sends credentials only to the repository it is
+  configured with. Tarball addresses of npm groups and the links in NuGet
+  registrations, search results and the V2 feed name the group now. Checksums do not
+  change and existing lock files stay valid; the upgrade guide says when a
+  `pnpm-lock.yaml` has to be adjusted.
+- **Audit log entries are deleted after 180 days** — the audit log grew forever. A daily
+  task deletes older entries, those from before the upgrade included, for the first time
+  24 hours after the upgrade. `megarepo.audit.retention-days`
+  (`MEGAREPO_AUDIT_RETENTION_DAYS`) changes the limit, `0` keeps everything. See
+  [docs/upgrade-guide.md](docs/upgrade-guide.md#audit-log-entries-are-deleted-after-180-days).
+- **Tasks run in the background** — `POST /api/v1/tasks/{id}/run` answers at once instead of
+  when the task has ended, and with `409` if it is running already. The tasks page follows a
+  running task and shows why the last run failed.
+- **Docker: deleting one image could damage others** — tags of the same image, and images
+  that share a layer, use the same file. Deleting one of them deleted the file for all, so
+  after `latest` was deleted, `1.4.2` could not be pulled either. A file is now deleted with
+  the last image that uses it, also while others are being pushed. This applies to deletions
+  through the registry, the management API and the cache of proxy repositories.
+  **Images damaged before the update stay damaged.** The new
+  `GET /api/v1/admin/missing-blobs` lists them, together with artifacts of other formats
+  whose content is missing; pushing an image again repairs it. See the
+  [upgrade guide](docs/upgrade-guide.md#docker-images-that-earlier-versions-have-damaged).
+- **Docker garbage collection** — it deleted the layers of a push that was still running, and
+  those of an image whose manifest it could not read. Layers are now left alone for 24 hours
+  (`megarepo.docker.gc.grace-period`), a push that relies on an older layer keeps it, and a
+  repository with an unreadable manifest is skipped and named in the result of the task.
+- **Docker: cleanup policies keep layers** — "last downloaded" deleted layers of images in
+  use, because downloads of layers were never noted. Policies now decide about tags and
+  manifests, and keep every manifest that a tag, a multi-platform image or a signature still
+  needs. Layers are deleted by the garbage collection: **a repository with a cleanup policy
+  needs the task "Docker Garbage Collection" to free disk space**, see the
+  [upgrade guide](docs/upgrade-guide.md#docker-cleanup-policies-do-not-delete-layers).
+- **Docker proxy in company networks** — it ignored the outbound proxy
+  (`megarepo.outbound-proxy.*`, System → HTTP) and the HTTP proxy of the repository, and
+  failed where only the proxy can resolve public names. It also ignored the user name and
+  password of the repository, so private images and the higher limits of a Docker Hub
+  account were out of reach. The password is sent to the registry and its own token server
+  only, never to a host it redirects to.
+- **Docker proxy: only complete images in the cache** — layers and manifests are stored after
+  their digest has been checked. An expired tag is checked with a request Docker Hub does not
+  count as a pull; if the upstream is down or its pull limit is reached, the cached tag is
+  served instead of an error. Clients that want the same layer at the same time cause one
+  download, a stalled one ends after `megarepo.proxy.read-timeout`, long tag lists are no
+  longer cut off after the first page, and content lost from the cache is fetched again.
+- **`helm push`** and other OCI clients failed because the start of an upload was answered
+  with 201 instead of 202. The registry now follows the OCI Distribution Specification:
+  status codes, error format, uploads that are continued or cancelled, `n` and `last` for tag
+  lists and the catalog, and partial downloads (`Range`). A manifest whose layers are missing
+  is refused instead of stored. See the
+  [upgrade guide](docs/upgrade-guide.md#docker-stricter-answers).
+- **Outbound proxy with a login set in the UI** — it answered every `https://` upstream with
+  `407`, for all formats, because the login was not sent.
+- **Uploads with `curl --data-binary` are no longer stored empty** — curl labels
+  such a body `application/x-www-form-urlencoded`, and for PUT and PATCH a Spring
+  filter parsed it as a form before the repository saw it. The request was answered
+  with 201, but the stored file had 0 bytes (or the upload failed with 500 for
+  binary content). A body sent as `multipart/form-data` to a raw or Maven
+  repository was lost the same way, and so was a Docker blob sent with a single
+  POST. Uploads under `/repository/**` and `/v2/**` are now stored byte for byte
+  whatever `Content-Type` the client sends. **Files uploaded this way before the
+  update are empty and have to be uploaded again**; `curl -T` / `--upload-file`,
+  Maven, npm, twine, NuGet and Docker clients were not affected. A PyPI upload
+  beyond the multipart size limit is now answered with 413 instead of 500.
+- **Groups find an artifact behind a proxy that does not have it or cannot answer** —
+  the first request for an internal artifact got a 404 if a proxy stood before the
+  hosted repository in the group, and a 502 (or no answer at all) as long as that
+  proxy's upstream was down. The search now goes on to the next member. If nobody has
+  the artifact, the answer is 404 only when every member could be asked and 502
+  otherwise, so that build tools do not remember a "not found" that nobody verified. A
+  403 from the repository firewall or a proxy blacklist still ends the search.
+- **Changing the members of a group keeps its writable member** — saving a new member
+  list, in the web UI or with `PUT /api/v1/repositories/{name}/members`, removed
+  `writableMember`, after which uploads through the group were refused.
+- **Metadata from a group says when it is incomplete** — if a proxy could not be asked,
+  `maven-metadata.xml` and the npm, PyPI and NuGet documents carry
+  `X-MegaRepo-Incomplete` and `Cache-Control: no-store`, and a warning is logged. npm,
+  PyPI and NuGet documents that are not merged come from the first member that has
+  them, without asking the members behind it.
+- **Groups inside groups** are resolved; they used to answer 404. Groups that contain
+  each other are safe.
+- **Concurrent first downloads of one version** — pip or NuGet fetching several files of
+  a new version at once could create the component more than once, after which every
+  further file of that version failed with a 500; Maven got a 409. There is one row per
+  coordinate now. Migration V22 merges existing duplicates and keeps all their files.
+  Concurrent first requests for a PyPI index page no longer get empty responses.
+- **Large artifacts through proxy repositories** — artifacts are streamed into the blob
+  store instead of being held in memory twice (three times with S3), so a download no
+  longer needs heap for its size. S3 uploads go through a temporary file.
+- **Upstreams that stop sending** — `megarepo.proxy.read-timeout` now also applies while
+  the body is transferred; a stalled download used to block forever. Requests waiting
+  for a download that is already running wait up to
+  `megarepo.proxy.coalesced-wait-timeout` (5 minutes) and then get a 503 with
+  `Retry-After`; they used to get a 404 after 60 seconds.
+- **An unreachable upstream no longer slows down every request** — after a failed
+  connection or a timeout, the upstream of a proxy repository is skipped for 30 seconds
+  (`megarepo.proxy.unreachable-pause`), then one request tries it again. Meanwhile cached
+  artifacts are served even if they have expired, groups go straight to the next member,
+  and other requests get a 502 that says why. The state is in the log, in the metrics
+  `megarepo_proxy_upstream_*` and on the repository's page in the web UI. Docker proxies
+  are not covered.
+- **Groups answer within the time limits of build tools** — a group waits 10 seconds for
+  the upstream of a proxy to start answering (`megarepo.proxy.group-wait-timeout`), not a
+  minute, before it asks its other members. If none of them has the artifact, it goes back
+  and gives the upstream the full time. The connect timeout of proxy repositories is
+  5 seconds instead of 10, and a connection attempt that timed out is not repeated.
+- **Upstream logins work behind a forward proxy with a login** — with a user name for the
+  outbound proxy, or for the HTTP proxy of a repository, the login of the repository at its
+  upstream was dropped and the upstream answered 401. The same happened to the GitHub token
+  of the advisory sync. Both logins work together now, for `http` and `https` upstreams.
+- **The HTTP proxy of a NuGet repository** (`proxy.httpProxy`) is used for the service index,
+  registrations and search as well, not only for packages. A changed password of a
+  repository's HTTP proxy applies at once instead of after a restart.
+- **The default PyPI proxy works** — `pypi-proxy` is set up with
+  `https://pypi.org/simple/`, but only `https://pypi.org/` was understood, so every
+  package was "not found". Both forms work now. Packages that were asked for before the
+  update are found once their negative cache entry has expired (24 hours by default) or
+  the repository's cache is invalidated.
+- **Cached artifacts whose blob is gone** are fetched again from the upstream instead of
+  being reported as not found, and expired PyPI files are served while the upstream is
+  down, as in the other formats.
+- **Open files** — HEAD requests and merged group metadata left the files (with S3, the
+  connections) of the artifacts open. Broken uploads no longer leave `.bytes.tmp` files.
+- **Downloads could undo uploads** — every download saved the whole asset to note its date,
+  and with it the content as it was when the download started. An upload of the same file at
+  that moment was lost: a new `maven-metadata.xml` or SNAPSHOT pointed to the old content
+  again, without an error anywhere. Downloads write only the date now, once a day per file,
+  and no longer wait for that or for their audit entry. Cleanup policies with "last
+  downloaded" allow for this and delete a file up to a day later than before.
+- **Background tasks** — a running task was shown as waiting, "Stop" did not stop it, several
+  instances on one database ran each task several times, and a task that failed in the
+  database started again every minute. The state is now visible while the task runs and locks
+  it against other instances; a failed task waits for its next scheduled time; the lock of an
+  instance that died ends after five minutes (`megarepo.tasks.lease-duration`).
+- **Cleanup policies** — a run skipped about as many files as it deleted, so it took several
+  days to catch up. It also deleted content that another file still used, as Docker images do
+  that share a layer, and deleted it before the entry in the database was gone, so that an
+  interrupted run left files without content behind.
+- **Monitoring counters** — downloads, uploads and proxy cache hits and misses were always 0
+  in `/actuator/prometheus`. `docs/monitoring.md` called the gauge for the used storage
+  `megarepo_storage_bytes_total`; its name is `megarepo_storage_bytes`.
+- **Accounts locked out by the user dialog** — changing the status of an account in the web UI
+  made it impossible to log in, even when it was set to active, and the status chosen for a
+  new account was ignored. Both work, and the upgrade repairs accounts that were affected.
+  The API accepts the status in upper or lower case and refuses an unknown one with `400`.
+- **Docker health check** — the image checked port 8081, but MegaRepo listens on
+  8080, so Docker reported every container as `unhealthy`. The check now asks
+  `/actuator/health` on port 8080, which also turns the container unhealthy when
+  the database is unreachable. `docker-compose.prod.yml` overrode the check with
+  `curl`, which the image does not contain; it uses BusyBox `wget` now.
+- **`JAVA_OPTS` reaches the JVM** — the image started Java directly, so the
+  `JAVA_OPTS` set in `docker-compose.prod.yml`, the Helm chart (`env.JAVA_OPTS`)
+  and the admin guide had no effect, and the JVM ran with its default heap of a
+  quarter of the container memory. The entrypoint now passes `JAVA_OPTS` on; the
+  JVM stays PID 1 and still shuts down gracefully on `docker stop`.
+- **Helm: artifacts are stored on the volume** — the chart mounted its volume at
+  `/data`, but MegaRepo writes to `/opt/megarepo/data`, so every restart of the pod
+  deleted all artifacts. `persistence.mountPath` now defaults to the right path, the
+  volume is writable for the user of the image (`podSecurityContext.fsGroup`), and
+  upgrades stop the old pod before starting the new one (`strategy: Recreate`).
+  **Save the artifacts from the running pod before you upgrade**, and do not upgrade
+  with `--reuse-values`, which keeps the old path:
+  [upgrade guide](docs/upgrade-guide.md#helm-artifacts-were-not-stored-on-the-volume).
+  The compose file in `docs/nginx-docker-proxy.md` had the same mistake.
+- **Helm: `springConfig` takes effect** — it was mounted where Spring Boot does not
+  look for it.
+- **`megarepo.data-directory` decides where artifacts are stored** — the setting
+  (`MEGAREPO_DATA_DIRECTORY`) was documented but ignored; blob stores were always
+  created below the working directory. **Existing files are found where they are**, also
+  if the setting names another place, with a warning that lists them. The absolute
+  path of every blob store is logged at startup, together with a warning if one is
+  empty although the database lists artifacts in it. See the
+  [upgrade guide](docs/upgrade-guide.md#the-data-directory-setting-takes-effect).
+- **The health check looks at the directories in use** — it checked a path from the
+  configuration. It is `DOWN` if the blob store of any hosted or proxy repository is
+  missing or not writable, and lists the directories for administrators.
+- **Restoring a backup by the documentation lost the artifacts** — the archive of
+  `tools/backup.sh` was unpacked one level too deep, so every download answered 404.
+  Script and instructions fit together now, and have been tested by restoring into an
+  empty environment. `backup.sh -c docker-compose.prod.yml` backs up a Compose
+  installation, which it could not do before, and a missing data directory is an error
+  instead of a backup without artifacts. **If you use the script, check its result
+  after the update.**
+- **Helm: `externalDatabase.password` is used** — it had no effect, and the Secret had
+  to be created by hand. That still works if the value is empty.
+- **Documented API calls** — the examples for creating Maven repositories, users and
+  roles in the admin and the migration guide were rejected with 400.
 - **Scheduled tasks seeded at installation never ran** — the seeded tasks
   (including the NVD firewall sync and the cleanup tasks) were written without a
   `next_run`, and the scheduler only considers tasks that have one. They were
@@ -312,6 +506,24 @@ endpoints and rotate accordingly.
   endpoint is `/api/v1/security/auth/login` and the response field is `token`,
   so anyone following the guides — a migrator most of all — got a 404 on their
   first step.
+
+### UI
+- **Screens and controls follow the server's rules** — the operational screens
+  that became administrator-only (tasks, blob stores, cleanup policies, routing
+  rules, audit log) are no longer offered to accounts that cannot use them, and
+  the delete controls for repositories, components and assets are hidden the same
+  way. The repository screens themselves stay open, because creating and updating
+  a repository is deliberately still open on the server. The blob store picker on
+  the create screen falls back to a name field for non-administrators instead of
+  a select that silently lists nothing. This is presentation only — the server
+  enforces every one of these rules for itself. (osTicket #155155)
+
+### Removed
+- **Settings without effect** — remove them from your configuration if you have set them:
+  `megarepo.blob-stores.default-path` (`MEGAREPO_BLOB_STORES_DEFAULT_PATH`), which only the
+  health check read; `megarepo.security.jwt.refresh-token-expiry` (`auth.refreshTokenExpiry`
+  in the Helm chart), because MegaRepo issues no refresh tokens; and
+  `megarepo.firewall.quarantine.retention`, because decided quarantine entries are kept.
 
 ## 0.8 (2026-03-29)
 

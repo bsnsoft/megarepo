@@ -30,12 +30,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * authenticating forward proxy (HTTP/1.1, plain proxying) that answers 407 until the
  * client presents correct Basic credentials, then serves the response.
  *
- * <p>This exercises the full 407-then-200 flow through the JDK HttpClient's
- * {@code AuthenticationFilter} with the {@code ProxyAuthenticator} wired in by
- * {@code megarepo.outbound-proxy.*}. The CONNECT/tunneling path (https upstreams)
- * is not covered here because it would require a TLS-terminating test setup; the
- * {@code jdk.http.auth.tunneling.disabledSchemes} handling for that path is asserted
- * in {@link RemoteHttpClientOutboundProxyTest}.
+ * <p>Upstreams that want a login of their own, and https upstreams, are covered by
+ * {@link UpstreamLoginTest}.
  */
 class OutboundProxyAuthIntegrationTest {
 
@@ -68,7 +64,7 @@ class OutboundProxyAuthIntegrationTest {
     }
 
     @Test
-    void fetchThroughAuthenticatedProxy_handles407ThenSucceeds() throws Exception {
+    void fetchThroughAuthenticatedProxy_logsInWithTheFirstRequest() throws Exception {
         var props = new OutboundProxyProperties(
                 true, "127.0.0.1", proxy.port(), USERNAME, PASSWORD, List.of());
         RemoteHttpClient client = clientWith(props);
@@ -81,8 +77,7 @@ class OutboundProxyAuthIntegrationTest {
         assertEquals(200, response.statusCode());
         assertEquals("proxied-content", new String(response.body().readAllBytes(), StandardCharsets.UTF_8));
 
-        // The proxy must have challenged once (407) and then accepted Basic credentials.
-        assertTrue(proxy.unauthorizedRequests.get() >= 1, "proxy should have sent at least one 407");
+        assertEquals(0, proxy.unauthorizedRequests.get());
         assertEquals(1, proxy.authorizedRequests.get());
         String expected = "Basic " + Base64.getEncoder()
                 .encodeToString((USERNAME + ":" + PASSWORD).getBytes(StandardCharsets.UTF_8));

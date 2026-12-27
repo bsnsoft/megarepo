@@ -25,6 +25,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.io.File;
 import java.net.URI;
+import java.nio.file.Path;
 import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
@@ -76,7 +77,8 @@ public class BlobStoreController {
 
         // Register in-memory so it is usable immediately (not just after restart)
         blobStoreManager.create(saved.getName(), BlobStoreType.FILE, new HashMap<>(saved.getConfig()));
-        log.info("Created file blob store '{}'", saved.getName());
+        log.info("Created file blob store '{}' in {}",
+                saved.getName(), blobStoreManager.directory(saved.getName()).orElse(null));
 
         return ResponseEntity.created(URI.create("/api/v1/blobstores/" + saved.getName()))
                 .body(toXO(saved));
@@ -134,16 +136,11 @@ public class BlobStoreController {
         long blobCount = assetJpaRepository.countByBlobStoreName(entity.getName());
         long totalSize = assetJpaRepository.sumSizeByBlobStoreName(entity.getName());
 
-        Long availableSpace = null;
-        if ("File".equals(entity.getType())) {
-            Object pathObj = entity.getConfig().get("path");
-            if (pathObj != null) {
-                File storeDir = new File(pathObj.toString());
-                if (storeDir.exists()) {
-                    availableSpace = storeDir.getUsableSpace();
-                }
-            }
-        }
+        Long availableSpace = blobStoreManager.directory(entity.getName())
+                .map(Path::toFile)
+                .filter(File::exists)
+                .map(File::getUsableSpace)
+                .orElse(null);
 
         return new BlobStoreXO(entity.getName(), entity.getType(), blobCount, totalSize, availableSpace,
                 SecretAttributes.redact(entity.getConfig()));
