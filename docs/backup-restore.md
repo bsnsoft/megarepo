@@ -80,10 +80,11 @@ No, if you save **the database first**, as above. `pg_dump` sees one moment. Wha
 published after it is then in the archive but not in the database, which does no harm.
 In the other order the database would list artifacts that are missing in the archive.
 
-What remains is an artifact that is *deleted* between the two steps: the restored
-database lists it, and the download answers 404. If that matters, for example before an
-upgrade, stop MegaRepo during the backup: `docker compose stop megarepo`, then
-`docker compose start megarepo`. The commands above work either way.
+An artifact that is *deleted* or replaced between the two steps does no harm either: its file
+stays for 24 hours (`megarepo.storage.deletion-grace-period`). If your backup takes longer than
+that, set more. Before 0.12.0 the file went at once, so stop MegaRepo during the backup you make
+before the upgrade: `docker compose stop megarepo`, then `docker compose start megarepo`. The
+commands above work either way.
 
 ---
 
@@ -145,6 +146,12 @@ curl -f http://localhost:8080/actuator/health
 curl -fO -u deployer http://localhost:8080/repository/maven-releases/com/example/app/1.0/app-1.0.jar
 ```
 
+Then run the task **Check blob stores** under **System → Tasks**. It compares the two parts:
+`assetsWithoutContent` should be 0, see
+[Disk Space and Orphaned Files](admin-guide.md#disk-space-and-orphaned-files). If you restore the
+database alone, files that are newer than it count as orphaned. Leave
+`megarepo.storage.remove-orphaned-files` off until you are sure that you do not need them.
+
 ### Without Docker
 
 The same steps, with the tools on the machine. On a new server, first create the user and
@@ -174,6 +181,6 @@ systemctl start megarepo
 | **The artifacts are lost, the database is not** | Steps 1, 3, 4 and 5. What was published since the backup answers 404: publish it again. Proxy repositories fetch their artifacts again on the next request |
 | **Both are lost** | All steps |
 | **Move to another server** | Make the backup with MegaRepo stopped, copy it together with the Compose file and `.env`, then all steps on the new server |
-| **A copy for tests** | All steps, then give the copy its own signing secret, or logins of one are valid on the other: [JWT Authentication](admin-guide.md#jwt-authentication) |
+| **A copy for tests** | All steps, then give the copy its own signing secret, or logins of one are valid on the other: [JWT Authentication](admin-guide.md#jwt-authentication). If a blob store is on S3, copy the bucket as well and point the copy to it: what is deleted in the copy is otherwise deleted for both |
 
 Try a restore before you need one.

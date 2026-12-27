@@ -124,8 +124,8 @@ megarepo-app ....................... Spring Boot assembly (main class, fat JAR)
   |     33 controllers, DTOs (XO suffix), GlobalExceptionHandler
   |
   +-- megarepo-repository ......... Repository engine
-  |     RepositoryRouter, HostedHandler, GroupHandler, ProxyFetchService,
-  |     AssetService, ComponentService, AuditService, repository firewall
+  |     RepositoryRouter, GroupHandler, ProxyFetchService, AssetStore,
+  |     AuditService, repository firewall
   |
   +-- megarepo-core ............... Domain ports, SPI, value types
   |     FormatPlugin, FormatRequestHandler, FormatResponse (sealed),
@@ -136,7 +136,7 @@ megarepo-app ....................... Spring Boot assembly (main class, fat JAR)
   |     35 entities and JPA repositories, JSONB converter
   |
   +-- megarepo-storage ............ Blob store implementations
-  |     FileBlobStore, S3BlobStore, BlobStoreManager, MultiDigestInputStream
+  |     FileBlobStore, S3BlobStore, BlobStoreManager
   |
   +-- megarepo-security ........... AuthN/AuthZ
   |     JWT token service, RBAC, PrivilegeEvaluatorImpl, LDAP adapter
@@ -176,9 +176,8 @@ megarepo-repository
 
 megarepo-format-* (maven, pypi, npm, nuget, docker, raw)
   --> megarepo-core             OK (implements FormatPlugin SPI)
-  --> megarepo-repository       OK (uses AssetService, ComponentService)
-  --> megarepo-database         !! VIOLATION: direct JPA repository usage
-  --> megarepo-storage          !! VIOLATION: bypasses service layer
+  --> megarepo-repository       OK (uses AssetStore for everything that stores or deletes)
+  --> megarepo-database         !! VIOLATION: direct JPA repository usage, for reading
 
 megarepo-core
   --> spring-boot-starter-web   !! VIOLATION: compileOnly for HttpServletRequest
@@ -224,11 +223,9 @@ megarepo-database  --> megarepo-core                         OK
    +----------+--------+  +---------+----------+  +----------+---------+
    | megarepo-security |  | megarepo-repository |  | megarepo-search    |
    | (AuthN/AuthZ      |  | (domain services)   |  | (FTS adapter)     |
-   |  adapter)         |  |  - HostedHandler     |  +--------------------+
+   |  adapter)         |  |  - AssetStore        |  +--------------------+
    +-------------------+  |  - GroupHandler       |
                           |  - ProxyFetchService  |
-                          |  - AssetService       |
-                          |  - ComponentService   |
                           |  - RepoMgmtService    |  <-- new: extracted from controller
                           +----------+------------+
                                      |
@@ -290,8 +287,8 @@ megarepo-database  --> megarepo-core                         OK
 2. **Core becomes pure Java** -- remove `@Component`, `ApplicationEvent`, `InitializingBean`.
    Use `DomainEventPublisher` port interface; Spring adapter publishes to `ApplicationEventPublisher`.
 
-3. **Format plugins lose database dependency** -- route all persistence through
-   `AssetService`/`ComponentService` in megarepo-repository.
+3. **Format plugins lose database dependency** -- writing goes through `AssetStore` in
+   megarepo-repository already; reading still uses the JPA repositories.
 
 4. **Domain types for Asset/Component** -- JPA entities stay in megarepo-database;
    services map to/from domain records at the boundary.
@@ -320,21 +317,20 @@ All arrows point inward. Outer modules depend on inner modules, never the revers
 ### 7.1 Proxy Cache Hit
 
 ```
-Client                RepositoryRouter       FormatRequestHandler     AssetService      BlobStore
+Client                RepositoryRouter       FormatRequestHandler     AssetStore        BlobStore
   |  GET /repository/   |                       |                       |                  |
   |  maven-central/     |                       |                       |                  |
   |  org/foo/bar.jar    |                       |                       |                  |
   |-------------------->|                       |                       |                  |
   |                     | handleProxyGet()      |                       |                  |
   |                     |---------------------->|                       |                  |
-  |                     |                       | findAsset(repo, path) |                  |
-  |                     |                       |---------------------->|                  |
-  |                     |                       |       AssetEntity     |                  |
+  |                     |                       | serve(asset)          |                  |
+  |                     |                       |---------------------->| get(blobRef)     |
+  |                     |                       |                       |----------------->|
+  |                     |                       |                       |   InputStream    |
+  |                     |                       |                       |<-----------------|
+  |                     |                       |    ContentResponse    |                  |
   |                     |                       |<----------------------|                  |
-  |                     |                       | get(blobRef)          |                  |
-  |                     |                       |------------------------------------->|   |
-  |                     |                       |       InputStream     |              |   |
-  |                     |                       |<-------------------------------------|   |
   |                     | ContentResponse       |                       |                  |
   |                     |<----------------------|                       |                  |
   | 200 OK + stream     |                       |                       |                  |
@@ -374,26 +370,30 @@ The client, and every request that waited for the same fetch, then reads the sto
 ### 7.3 Hosted Upload (PUT)
 
 ```
-Client           RepositoryRouter     FormatRequestHandler     AssetService       BlobStore
-  | PUT /repository/  |                     |                       |                |
-  | my-hosted/        |                     |                       |                |
-  | com/foo/1.0/a.jar |                     |                       |                |
-  |------------------>|                     |                       |                |
-  |                   | handleHostedPut()   |                       |                |
-  |                   |-------------------->|                       |                |
-  |                   |                     | store(stream, meta)   |                |
-  |                   |                     |---------------------->|                |
-  |                   |                     |                       | store(blob)    |
-  |                   |                     |                       |--------------->|
-  |                   |                     |                       |    BlobRef     |
-  |                   |                     |                       |<---------------|
-  |                   |                     |                       | save entity    |
-  |                   |                     |    CreatedResponse    |                |
-  |                   |                     |<----------------------|                |
-  |                   | CreatedResponse     |                       |                |
-  | 201 Created       |<-------------------|                       |                |
-  |<------------------|                     |                       |                |
+Client           RepositoryRouter     FormatRequestHandler     AssetStore         BlobStore        Database
+  | PUT /repository/  |                     |                       |                |                |
+  | my-hosted/        |                     |                       |                |                |
+  | com/foo/1.0/a.jar |                     |                       |                |                |
+  |------------------>| handleHostedPut()   |                       |                |                |
+  |                   |-------------------->| store(AssetUpload)    |                |                |
+  |                   |                     |---------------------->|                |                |
+  |                   |                     |                       | write policy, firewall          |
+  |                   |                     |                       | write(content) |                |
+  |                   |                     |                       |--------------->|                |
+  |                   |                     |                       |   StoredBlob   |                |
+  |                   |                     |                       |<---------------|                |
+  |                   |                     |                       | one transaction: component, row,|
+  |                   |                     |                       | old blob to blob_deletions      |
+  |                   |                     |                       |-------------------------------->|
+  |                   |                     |    CreatedResponse    |                |                |
+  | 201 Created       |<--------------------|<----------------------|                |                |
+  |<------------------|                     |                       |                |                |
 ```
+
+The format says what is stored where; the order of the steps is the same for all of them. The blob
+is complete and on the disk before the transaction begins, so there is no moment at which a row
+refers to something that is missing. What a crash can leave behind is a blob without a row, which
+the task `blobstore.check` finds. If the transaction fails, the blob is deleted at once.
 
 ### 7.4 Group Resolution
 
@@ -538,12 +538,17 @@ Helm chart: `app/helm/megarepo/` with support for:
 - Spring Boot Actuator endpoints (health, readiness, liveness)
 - `/api/v1/status` health endpoint
 - Kubernetes probes configured in Helm chart
-- `BlobStoreMetrics` per blob store (size, count)
+- `/api/v1/admin/blob-store-checks`: files without an artifact and artifacts without a file
 - `MetricsService` for repository-level and system-level metrics
 
 ### 9.5 Data Integrity
 
-- Checksums computed on upload via `MultiDigestInputStream` (MD5, SHA-1, SHA-256)
+- One writer: only `AssetStore` creates and deletes assets and blobs, see [7.3](#73-hosted-upload-put)
+- Blobs are immutable. A new content is a new blob, written to a temporary file, synced and renamed
+- Blobs are deleted later than their assets. A trigger on `assets` notes the blob in
+  `blob_deletions`; the task `blobstore.compact` deletes it after the grace period if no asset
+  uses it by then
+- Checksums computed while the content is written (MD5, SHA-1, SHA-256, SHA-512)
 - Checksum files (`.md5`, `.sha1`) served as computed values from DB columns, not stored as blobs
 - `ETag` header set from SHA-1 checksum on download
 
@@ -635,9 +640,9 @@ format plugins, and search module. There are no domain-level `Asset`/`Component`
 coupled to JPA. Business logic lives in controllers (e.g., `RepositoryController`
 does group member wiring and attribute validation inline).
 
-**Mitigation**: Route format plugins through `AssetService`/`ComponentService` (eliminates
-direct JPA usage). Extract `RepositoryManagementService` from controller. Introduce
-domain records for Asset/Component long-term. Estimated effort: 3-5 days.
+**Mitigation**: Format plugins write through `AssetStore`; the same is missing for reading.
+Extract `RepositoryManagementService` from controller. Introduce domain records for
+Asset/Component long-term. Estimated effort: 3-5 days.
 
 ### Risk 3: Single-Instance Architecture (MEDIUM)
 

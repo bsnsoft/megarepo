@@ -1,5 +1,49 @@
 # Changelog
 
+## Unreleased
+
+Before upgrading, read [Files Are Deleted Later](docs/upgrade-guide.md#files-are-deleted-later)
+in the upgrade guide.
+
+### Added
+- **Replaced and deleted artifacts give their disk space back** — the file of an artifact that
+  was replaced stayed on the disk for ever, and so did all files of a deleted repository. They
+  are deleted now by the task **Compact blob store**, which ran every night and did nothing. It
+  waits for `megarepo.storage.deletion-grace-period` (24 hours) first, so that a download that
+  is running can finish and a restored database still finds its files.
+- **A check for files without an artifact, and artifacts without a file** — the task **Check
+  blob stores** counts what earlier versions have left behind, once an hour after the upgrade
+  and then every Sunday. The numbers are in the log and at
+  `GET /api/v1/admin/blob-store-checks`. It deletes nothing unless you set
+  `megarepo.storage.remove-orphaned-files`, and never touches a file that is not from MegaRepo.
+  See [Disk Space and Orphaned Files](docs/admin-guide.md#disk-space-and-orphaned-files).
+
+### Fixed
+- **An artifact can no longer be listed without its content** — deleting from a raw, Maven, PyPI
+  or NuGet repository removed the file first and the database entry afterwards. If MegaRepo was
+  killed or lost the database in between, the artifact stayed in the list and answered 404.
+- **A version is published once, also if several clients try at the same time** — with the write
+  policy `ALLOW_ONCE`, simultaneous `npm publish` or `dotnet nuget push` of one version could
+  all be accepted, each replacing the one before.
+- **npm packages over about 15 MB can be published** — they were answered with 400.
+- **Large packages no longer need memory** — `npm publish`, `dotnet nuget push` and the upload of
+  npm and NuGet packages through the web UI or the REST API held the whole package in memory. A
+  package of 1 GB ended the request with an `OutOfMemoryError` on a small heap. All of them are
+  streamed now; 1 GB in every format takes 256 MB of heap.
+- **A file is complete or not there** — artifacts are written under a temporary name, synced to
+  the disk and renamed. After a power failure a file could be there with only part of its content.
+- **An upload of several files is stored as a whole or not at all** — this applies to the web UI
+  and the REST API, and to `npm publish` with several versions.
+- **An index page of PyPI cannot interfere with a download** — refreshing it while one of its
+  files was being fetched could take the content away from that file.
+- **A full disk is not the client's fault** — `npm publish` answered every storage failure with
+  400 "Invalid publish payload". It is 500 now, as in the other formats.
+
+### Changed
+- Blob stores no longer keep counters in `metadata.properties`, and a start no longer counts all
+  files. The numbers per blob store on the dashboard are those of the database, as they are in
+  the list of blob stores already.
+
 ## 0.11.0 (2026-12-27)
 
 Before upgrading, read [Breaking Changes](docs/upgrade-guide.md#breaking-changes) in the upgrade guide.

@@ -236,6 +236,8 @@ MegaRepo is configured via `application.yml` or environment variables. Key prope
 | `spring.datasource.username`              | `megarepo`                 | Database username                    |
 | `spring.datasource.password`              | `megarepo`                 | Database password                    |
 | `megarepo.data-directory`                 | `./data`                   | Everything MegaRepo keeps on disk: blob stores with a relative path, and `admin.password` |
+| `megarepo.storage.deletion-grace-period`  | `24h`                      | How long the file of a deleted or replaced artifact is kept |
+| `megarepo.storage.remove-orphaned-files`  | `false`                    | Whether the weekly check deletes files that no artifact uses, instead of only counting them |
 | `megarepo.security.jwt.secret`            | (generated)                | JWT signing secret, >= 32 bytes. If empty, a random one is generated and kept in the database |
 | `megarepo.security.jwt.access-token-expiry`  | `12h`                   | UI session token lifetime            |
 | `megarepo.security.default-admin-password`| (generated)                | Initial admin password. If empty, a random one is written to `<data-directory>/admin.password` |
