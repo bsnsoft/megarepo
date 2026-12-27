@@ -325,6 +325,24 @@ class RepositoryPermissionsEndToEndTest extends HostedRepositoryTestBase {
     }
 
     @Test
+    @DisplayName("what is in the blob stores concerns administrators only, whatever somebody may do with repositories")
+    void blobStoreChecks() {
+        createRole("all-repositories", "nx-repository-view-*-*-*", "nx-repository-admin-*-*-*");
+        createUser("roger", "all-repositories", "nx-repository-manager", "nx-publisher");
+        String check = "";
+        for (JsonNode task : get("/api/v1/tasks").json()) {
+            if (List.of("blobstore.check", "blobstore.compact").contains(task.path("type").asText())) {
+                check = "/api/v1/tasks/" + task.path("id").asText() + "/run";
+                assertThat(as("roger", "POST", check, "").status()).as(check).isEqualTo(403);
+            }
+        }
+        assertThat(check).isNotEmpty();
+
+        assertThat(as("roger", "GET", "/api/v1/admin/blob-store-checks", null).status()).isEqualTo(403);
+        assertThat(get("/api/v1/admin/blob-store-checks").json().findValuesAsText("blobStore")).contains("default");
+    }
+
+    @Test
     @DisplayName("a routing rule is assigned with the permission for the settings of the repository, and with no other")
     void routingRule() {
         assertThat(postJson("/api/v1/routing-rules", Map.of(

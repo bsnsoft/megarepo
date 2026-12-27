@@ -2,13 +2,13 @@ package de.bsnsoft.megarepo.storage;
 
 import de.bsnsoft.megarepo.core.network.OutboundNetwork;
 import de.bsnsoft.megarepo.core.storage.BlobStore;
-import de.bsnsoft.megarepo.core.storage.BlobStoreMetrics;
 import de.bsnsoft.megarepo.core.storage.BlobStoreType;
 import de.bsnsoft.megarepo.storage.file.BlobStoreDirectories;
 import de.bsnsoft.megarepo.storage.file.FileBlobStore;
 import de.bsnsoft.megarepo.storage.s3.S3BlobStore;
 
 import java.nio.file.Path;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -62,12 +62,8 @@ public class BlobStoreManager {
         stores.remove(name);
     }
 
-    public List<BlobStoreInfo> list() {
-        return stores.values().stream()
-                .map(store -> new BlobStoreInfo(store.getName(), store.getType(), store.getMetrics()))
-                .toList();
-    }
-
-    public record BlobStoreInfo(String name, BlobStoreType type, BlobStoreMetrics metrics) {
+    /** All blob stores that are initialized, by name. */
+    public List<BlobStore> list() {
+        return stores.values().stream().sorted(Comparator.comparing(BlobStore::getName)).toList();
     }
 }

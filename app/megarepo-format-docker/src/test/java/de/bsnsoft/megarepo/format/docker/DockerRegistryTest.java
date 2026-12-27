@@ -20,7 +20,12 @@ import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
 import de.bsnsoft.megarepo.database.repository.RepositoryJpaRepository;
 import de.bsnsoft.megarepo.database.repository.RoutingRuleJpaRepository;
 import de.bsnsoft.megarepo.repository.DownloadTracker;
-import de.bsnsoft.megarepo.repository.UnreferencedBlobs;
+import de.bsnsoft.megarepo.repository.assets.AssetContents;
+import de.bsnsoft.megarepo.repository.assets.AssetRows;
+import de.bsnsoft.megarepo.repository.assets.AssetStore;
+import de.bsnsoft.megarepo.repository.assets.BlobDeletions;
+import de.bsnsoft.megarepo.repository.assets.StorageProperties;
+import de.bsnsoft.megarepo.repository.firewall.FirewallUploadGate;
 import de.bsnsoft.megarepo.repository.group.GroupMemberResolver;
 import de.bsnsoft.megarepo.repository.proxy.OutboundProxyProperties;
 import de.bsnsoft.megarepo.repository.proxy.ProxyCacheChecker;
@@ -158,7 +163,8 @@ abstract class DockerRegistryTest {
     final DockerProperties properties =
             new DockerProperties(new DockerProperties.Gc(GRACE_PERIOD), new DockerProperties.Proxy(List.of()));
 
-    UnreferencedBlobs unreferencedBlobs;
+    BlobDeletions blobDeletions;
+    AssetStore assetStore;
     DownloadTracker downloads;
     DockerAssets assets;
     DockerUploads uploads;
@@ -177,16 +183,20 @@ abstract class DockerRegistryTest {
         jdbc.update("DELETE FROM cleanup_policies");
         jdbc.update("DELETE FROM repositories");
         blobStores.create("default", BlobStoreType.FILE, Map.of("path", blobDirectory.toString()));
-        unreferencedBlobs = new UnreferencedBlobs(assetRepository, blobStores);
+        jdbc.update("DELETE FROM blob_deletions");
+        blobDeletions = new BlobDeletions(
+                jdbc, transactionManager, blobStores, new StorageProperties(Duration.ZERO, false));
         downloads = new DownloadTracker(assetRepository);
-        assets = new DockerAssets(jdbc, transactionManager, blobStores, unreferencedBlobs);
+        assetStore = new AssetStore(
+                blobStores, new AssetContents(blobStores), blobDeletions, new AssetRows(jdbc), assetRepository,
+                mock(FirewallUploadGate.class), downloads, transactionManager);
+        assets = new DockerAssets(jdbc, assetStore, new DockerCoordinateExtractor());
         uploads = new DockerUploads(properties);
-        var components = new DockerComponents(componentRepository, new DockerCoordinateExtractor());
         when(access.mayUse(any(), any(), any())).thenReturn(true);
-        proxies = new DockerProxy(proxyClient(), assets, components, assetRepository, new ProxyCacheChecker());
+        proxies = new DockerProxy(proxyClient(), assets, assetStore, assetRepository, new ProxyCacheChecker());
         registry = new DockerRequestHandler(
-                assetRepository, components, assets, uploads, proxies, blobStores, null, null, null, downloads,
-                new DockerGroup(new GroupMemberResolver(repositories), repositories, assetRepository, blobStores,
+                assetRepository, assets, uploads, proxies, assetStore, null, null, null, downloads,
+                new DockerGroup(new GroupMemberResolver(repositories), repositories, assetRepository, assetStore,
                         assets, proxies, routingRules, access));
         garbageCollector = new DockerGarbageCollector(
                 assets, uploads, repositoryRepository, mock(TaskRunner.class), properties);
@@ -392,6 +402,7 @@ abstract class DockerRegistryTest {
 
     /** No row without content, and no content without a row. */
     void assertConsistent() {
+        blobDeletions.purge();
         var used = jdbc.queryForList("SELECT DISTINCT blob_ref FROM assets", String.class).stream()
                 .map(ref -> BlobRef.parse(ref).blobId())
                 .collect(Collectors.toSet());

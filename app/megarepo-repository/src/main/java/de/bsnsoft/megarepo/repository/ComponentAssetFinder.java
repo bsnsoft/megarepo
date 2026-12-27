@@ -41,7 +41,7 @@ public class ComponentAssetFinder {
     }
 
     /** See {@link ComponentAssets#mainAsset}; empty for formats whose assets name their component. */
-    Optional<AssetEntity> unlinkedMainAsset(ComponentEntity component) {
+    public Optional<AssetEntity> unlinkedMainAsset(ComponentEntity component) {
         ComponentAssets format = byFormat.get(component.getFormat());
         return format == null ? Optional.empty() : format.mainAsset(component);
     }

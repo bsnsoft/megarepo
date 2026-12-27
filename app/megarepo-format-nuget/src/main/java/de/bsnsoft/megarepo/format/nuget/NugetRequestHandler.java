@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import de.bsnsoft.megarepo.core.format.CanonicalPaths;
 import de.bsnsoft.megarepo.core.format.FormatRequestHandler;
 import de.bsnsoft.megarepo.core.format.FormatResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.ContentResponse;
@@ -11,31 +12,30 @@ import de.bsnsoft.megarepo.core.format.FormatResponse.ErrorResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.ErrorResponseWithHeaders;
 import de.bsnsoft.megarepo.core.format.FormatResponse.NotFoundResponse;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
-import de.bsnsoft.megarepo.core.storage.Blob;
-import de.bsnsoft.megarepo.core.storage.BlobRef;
-import de.bsnsoft.megarepo.core.storage.BlobStore;
+import de.bsnsoft.megarepo.core.storage.BlobContent;
 import de.bsnsoft.megarepo.database.entity.AssetEntity;
 import de.bsnsoft.megarepo.database.entity.ComponentEntity;
 import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
 import de.bsnsoft.megarepo.format.nuget.index.FlatContainerGenerator;
 import de.bsnsoft.megarepo.format.nuget.index.RegistrationGenerator;
+import de.bsnsoft.megarepo.format.nuget.index.ServiceIndexGenerator;
 import de.bsnsoft.megarepo.format.nuget.naming.NugetNames;
+import de.bsnsoft.megarepo.format.nuget.naming.NugetPaths;
 import de.bsnsoft.megarepo.format.nuget.proxy.NugetProxyUrlRewriter;
 import de.bsnsoft.megarepo.format.nuget.proxy.UpstreamServiceIndexResolver;
 import de.bsnsoft.megarepo.format.nuget.proxy.UpstreamServiceIndexResolver.UpstreamResources;
 import de.bsnsoft.megarepo.format.nuget.push.NugetPushHandler;
 import de.bsnsoft.megarepo.format.nuget.search.NugetSearchService;
-import de.bsnsoft.megarepo.format.nuget.index.ServiceIndexGenerator;
 import de.bsnsoft.megarepo.format.nuget.v2.NugetV2FeedGenerator;
-import de.bsnsoft.megarepo.repository.DownloadTracker;
 import de.bsnsoft.megarepo.repository.RepositoryMetrics;
 import de.bsnsoft.megarepo.repository.RepositoryRouter;
+import de.bsnsoft.megarepo.repository.assets.AssetStore;
+import de.bsnsoft.megarepo.repository.assets.AssetUpload;
 import de.bsnsoft.megarepo.repository.proxy.ProxyCacheChecker;
 import de.bsnsoft.megarepo.repository.proxy.ProxyFetchService;
 import de.bsnsoft.megarepo.repository.proxy.RemoteHttpClient;
 import de.bsnsoft.megarepo.repository.proxy.UpstreamUnavailableException;
-import de.bsnsoft.megarepo.storage.BlobStoreManager;
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -48,8 +48,6 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
-import java.time.Instant;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -77,10 +75,9 @@ import java.util.zip.GZIPInputStream;
  * are resolved against the upstream feed's service index and cached.
  */
 @Component
-public class NugetRequestHandler implements FormatRequestHandler {
+public class NugetRequestHandler implements FormatRequestHandler, CanonicalPaths {
 
     private static final Logger log = LoggerFactory.getLogger(NugetRequestHandler.class);
-    private static final String DEFAULT_CONTENT_TYPE = "application/octet-stream";
 
     private static final String SERVICE_INDEX = "index.json";
     private static final String FLAT_CONTAINER_PREFIX = "v3-flatcontainer/";
@@ -96,7 +93,7 @@ public class NugetRequestHandler implements FormatRequestHandler {
 
     private final AssetJpaRepository assetRepository;
     private final ComponentJpaRepository componentRepository;
-    private final BlobStoreManager blobStoreManager;
+    private final AssetStore assetStore;
     private final ServiceIndexGenerator serviceIndexGenerator;
     private final FlatContainerGenerator flatContainerGenerator;
     private final RegistrationGenerator registrationGenerator;
@@ -114,15 +111,12 @@ public class NugetRequestHandler implements FormatRequestHandler {
     private ProxyCacheChecker proxyCacheChecker;
 
     @Autowired(required = false)
-    private DownloadTracker downloadTracker;
-
-    @Autowired(required = false)
     private UpstreamServiceIndexResolver upstreamResolver;
 
     public NugetRequestHandler(
             AssetJpaRepository assetRepository,
             ComponentJpaRepository componentRepository,
-            BlobStoreManager blobStoreManager,
+            AssetStore assetStore,
             ServiceIndexGenerator serviceIndexGenerator,
             FlatContainerGenerator flatContainerGenerator,
             RegistrationGenerator registrationGenerator,
@@ -133,7 +127,7 @@ public class NugetRequestHandler implements FormatRequestHandler {
             NugetV2FeedGenerator v2FeedGenerator) {
         this.assetRepository = assetRepository;
         this.componentRepository = componentRepository;
-        this.blobStoreManager = blobStoreManager;
+        this.assetStore = assetStore;
         this.serviceIndexGenerator = serviceIndexGenerator;
         this.flatContainerGenerator = flatContainerGenerator;
         this.registrationGenerator = registrationGenerator;
@@ -142,6 +136,11 @@ public class NugetRequestHandler implements FormatRequestHandler {
         this.coordinateExtractor = coordinateExtractor;
         this.proxyUrlRewriter = proxyUrlRewriter;
         this.v2FeedGenerator = v2FeedGenerator;
+    }
+
+    @Override
+    public String canonicalPath(String path) {
+        return NugetPaths.canonical(path);
     }
 
     // ── Hosted ──────────────────────────────────────────────────────────
@@ -262,7 +261,8 @@ public class NugetRequestHandler implements FormatRequestHandler {
             return value;
         }
         try {
-            return java.net.URLDecoder.decode(value, StandardCharsets.UTF_8);
+            // A plus sign is a space only in a query. In a version it begins the build metadata.
+            return java.net.URLDecoder.decode(value.replace("+", "%2B"), StandardCharsets.UTF_8);
         } catch (IllegalArgumentException e) {
             return value; // malformed encoding — match against the raw form
         }
@@ -323,46 +323,34 @@ public class NugetRequestHandler implements FormatRequestHandler {
     }
 
     private FormatResponse deletePackageVersion(RepositoryConfig repo, String idLower, String versionLower) {
-        Optional<ComponentEntity> componentOpt = componentRepository
-                .findByRepositoryIdAndNamespaceAndNameAndVersion(repo.id(), null, idLower, versionLower);
-        if (componentOpt.isEmpty()) {
+        // A component has the version as its author has written it.
+        List<ComponentEntity> components = componentRepository
+                .findByRepositoryIdAndNamespaceAndName(repo.id(), null, idLower).stream()
+                .filter(component -> versionLower.equals(NugetNames.lowerVersion(component.getVersion())))
+                .toList();
+        if (components.isEmpty()) {
             return new NotFoundResponse("Package not found: " + idLower + " " + versionLower);
         }
 
-        String basePath = FLAT_CONTAINER_PREFIX + idLower + "/" + versionLower + "/";
-        BlobStore blobStore = blobStoreManager.get(repo.blobStoreName());
-        List<AssetEntity> assets = assetRepository.findByRepositoryIdAndPathStartingWith(repo.id(), basePath);
-        for (AssetEntity asset : assets) {
-            if (asset.getBlobRef() != null) {
-                blobStore.delete(BlobRef.parse(asset.getBlobRef()));
-            }
-            assetRepository.delete(asset);
-        }
-        componentRepository.delete(componentOpt.get());
+        components.forEach(component -> assetStore.deleteComponent(component.getId()));
 
         log.info("Deleted NuGet package {} {} from repository {}", idLower, versionLower, repo.name());
         return new ContentResponse(InputStream.nullInputStream(), "application/json", 0, Map.of(), Map.of());
     }
 
     private FormatResponse deleteAssetByPath(RepositoryConfig repo, String path) {
-        Optional<AssetEntity> assetOpt = assetRepository.findByRepositoryIdAndPath(repo.id(), path);
-        if (assetOpt.isEmpty()) {
+        if (!assetStore.delete(repo.id(), path)) {
             return new NotFoundResponse("Asset not found: " + path);
         }
-        AssetEntity asset = assetOpt.get();
-        if (asset.getBlobRef() != null) {
-            blobStoreManager.get(repo.blobStoreName()).delete(BlobRef.parse(asset.getBlobRef()));
-        }
-        assetRepository.delete(asset);
         return new ContentResponse(InputStream.nullInputStream(), "application/json", 0, Map.of(), Map.of());
     }
 
     // ── Proxy ───────────────────────────────────────────────────────────
 
-    /** Ids and versions are not case sensitive; the upstream is asked in lower case. */
+    /** The path the upstream is asked for, whatever spelling the client has used. */
     @Override
     public String routingPath(String path) {
-        String normalized = normalize(path);
+        String normalized = NugetPaths.canonical(normalize(path));
         if (normalized.isEmpty() || normalized.equals(SERVICE_INDEX)) {
             return null; // Generated here.
         }
@@ -408,7 +396,7 @@ public class NugetRequestHandler implements FormatRequestHandler {
                             ? proxyCacheChecker.isMetadataExpired(asset, repo)
                             : proxyCacheChecker.isExpired(asset, repo));
             if (!expired) {
-                FormatResponse cached = serveCachedAsset(repo, asset);
+                FormatResponse cached = assetStore.serve(asset);
                 if (!cached.isNotFound()) {
                     log.debug("NuGet proxy cache hit for repo={} path={}", repo.name(), path);
                     RepositoryMetrics.countCacheHit();
@@ -440,7 +428,7 @@ public class NugetRequestHandler implements FormatRequestHandler {
             AssetEntity asset = cachedAsset.get();
             boolean expired = proxyCacheChecker != null && proxyCacheChecker.isMetadataExpired(asset, repo);
             if (!expired) {
-                FormatResponse cached = serveCachedAsset(repo, asset);
+                FormatResponse cached = assetStore.serve(asset);
                 if (!cached.isNotFound()) {
                     log.debug("NuGet proxy registration cache hit for repo={} path={}", repo.name(), path);
                     RepositoryMetrics.countCacheHit();
@@ -666,7 +654,7 @@ public class NugetRequestHandler implements FormatRequestHandler {
     private FormatResponse staleOr(
             RepositoryConfig repo, Optional<AssetEntity> cachedAsset, FormatResponse fallback) {
         if (cachedAsset.isPresent() && cachedAsset.get().getBlobRef() != null) {
-            FormatResponse stale = serveCachedAsset(repo, cachedAsset.get());
+            FormatResponse stale = assetStore.serve(cachedAsset.get());
             if (!stale.isNotFound()) {
                 log.info("Upstream unavailable, serving stale cache for repo={} path={}",
                         repo.name(), cachedAsset.get().getPath());
@@ -676,104 +664,21 @@ public class NugetRequestHandler implements FormatRequestHandler {
         return fallback;
     }
 
-    /**
-     * Creates or refreshes the cached (rewritten) registration JSON asset.
-     *
-     * <p>The replaced blob goes last. Deleting it first would leave a row without
-     * content for as long as storing the new one takes, or for good if that fails.
-     */
+    /** Creates or refreshes the cached (rewritten) registration JSON asset. */
     private void cacheMetadataAsset(RepositoryConfig repo, String path, byte[] content) {
-        BlobStore blobStore = blobStoreManager.get(repo.blobStoreName());
-        BlobRef obsolete = null;
         try {
-            BlobRef blobRef = blobStore.store(
-                    new ByteArrayInputStream(content), content.length, Map.of("Content-Type", "application/json"));
-            obsolete = blobRef; // until the row points to it
-            Instant now = Instant.now();
-            AssetEntity asset = assetRepository
-                    .findByRepositoryIdAndPath(repo.id(), path)
-                    .orElseGet(() -> {
-                        var newAsset = new AssetEntity();
-                        newAsset.setRepositoryId(repo.id());
-                        newAsset.setPath(path);
-                        newAsset.setFormat(repo.format());
-                        newAsset.setCreatedAt(now);
-                        newAsset.setCreatedBy("proxy");
-                        return newAsset;
-                    });
-            BlobRef replaced = asset.getBlobRef() != null ? BlobRef.parse(asset.getBlobRef()) : null;
-            asset.setBlobRef(blobRef.toExternalForm());
-            asset.setContentType("application/json");
-            asset.setSize((long) content.length);
-            asset.setLastModified(now);
-            asset.setUpdatedAt(now);
-            assetRepository.save(asset);
-            obsolete = replaced;
-        } catch (Exception e) {
+            assetStore.record(new AssetUpload(repo, "proxy", null)
+                    .file(path, "application/json", BlobContent.of(content)));
+        } catch (RuntimeException e) {
             log.warn("Failed to cache NuGet registration metadata for repo={} path={}: {}",
                     repo.name(), path, e.getMessage());
-        } finally {
-            if (obsolete != null) {
-                deleteQuietly(blobStore, obsolete);
-            }
-        }
-    }
-
-    private static void deleteQuietly(BlobStore blobStore, BlobRef blobRef) {
-        try {
-            blobStore.delete(blobRef);
-        } catch (RuntimeException e) {
-            log.warn("Failed to delete obsolete blob {}: {}", blobRef, e.getMessage());
         }
     }
 
     private FormatResponse lookupAsset(RepositoryConfig repo, String path) {
-        Optional<AssetEntity> assetOpt = assetRepository.findByRepositoryIdAndPath(repo.id(), path);
-        if (assetOpt.isEmpty()) {
-            return new NotFoundResponse("Asset not found: " + path);
-        }
-        AssetEntity asset = assetOpt.get();
-        if (asset.getBlobRef() == null) {
-            return new NotFoundResponse("Asset has no content: " + path);
-        }
-        return serveCachedAsset(repo, asset);
-    }
-
-    private FormatResponse serveCachedAsset(RepositoryConfig repo, AssetEntity asset) {
-        BlobRef blobRef = BlobRef.parse(asset.getBlobRef());
-        BlobStore blobStore = blobStoreManager.get(repo.blobStoreName());
-        Optional<Blob> blobOpt = blobStore.get(blobRef);
-        if (blobOpt.isEmpty()) {
-            return new NotFoundResponse("Blob not found for cached asset: " + asset.getPath());
-        }
-
-        Blob blob = blobOpt.get();
-        if (downloadTracker != null) {
-            downloadTracker.recordDownload(asset);
-        }
-
-        String contentType = asset.getContentType() != null ? asset.getContentType() : DEFAULT_CONTENT_TYPE;
-        long size = asset.getSize() != null ? asset.getSize() : blob.properties().size();
-
-        Map<String, String> checksums = buildChecksumMap(asset);
-        return new ContentResponse(blob.inputStream(), contentType, size, Map.of(), checksums);
-    }
-
-    private Map<String, String> buildChecksumMap(AssetEntity asset) {
-        Map<String, String> checksums = new HashMap<>();
-        if (asset.getChecksumMd5() != null) {
-            checksums.put("md5", asset.getChecksumMd5());
-        }
-        if (asset.getChecksumSha1() != null) {
-            checksums.put("sha1", asset.getChecksumSha1());
-        }
-        if (asset.getChecksumSha256() != null) {
-            checksums.put("sha256", asset.getChecksumSha256());
-        }
-        if (asset.getChecksumSha512() != null) {
-            checksums.put("sha512", asset.getChecksumSha512());
-        }
-        return checksums;
+        return assetRepository.findByRepositoryIdAndPath(repo.id(), path)
+                .map(assetStore::serve)
+                .orElseGet(() -> new NotFoundResponse("Asset not found: " + path));
     }
 
     private String resolveBaseUrl(HttpServletRequest request) {

@@ -125,6 +125,7 @@ and work with tables whose rules they do not know. Stop them and restore the bac
 | V24 | Lock for background tasks; task that deletes old audit log entries; index on `assets.blob_ref`; repair of user accounts with a status the login does not understand | 0.11.0 |
 | V25 | Switch for repository permissions, off on existing installations; roles `nx-publisher` and `nx-repository-manager`; column `users.token_stamp` | 0.12.0 |
 | V26 | Company networks: allowed private networks and trusted reverse proxies, see [below](#connections-to-other-servers); roles from LDAP groups; addresses accounts have logged in from. **Changes data:** certificates added in the UI have to be confirmed, existing S3 blob stores keep connecting without the outbound proxy | 0.12.0 |
+| V27 | List of files to be deleted, kept by triggers on the table `assets`; results of the blob store check and the task for it | 0.12.0 |
 
 Most migrations add tables, columns or default data. V3, V9, V18, V21 and V26 change data that
 is already there. None of the above drops a table or a column. "Introduced" is the first
@@ -213,6 +214,32 @@ The list of policies shows these repositories now.
 - `DELETE /api/v1/blobstores/{name}` answers `409` while a repository uses the blob store.
 - A task with a schedule that is no Quartz expression, and a cleanup policy with a pattern that is no
   regular expression, are refused with `400`.
+
+### Files Are Deleted Later
+
+*Since 0.12.0.* When an artifact is deleted or replaced, its file stays in the blob store for
+24 hours. After that the task **Compact blob store** deletes it, which runs every night at 02:00
+UTC, provided that no artifact uses it by then. Before, a deleted artifact lost its file at once,
+and the file of a replaced artifact or of a deleted repository stayed for ever.
+
+What you will notice:
+
+- **Deleting something does not free disk space at once.** If you need the space now, set
+  `megarepo.storage.deletion-grace-period` (`MEGAREPO_STORAGE_DELETION_GRACE_PERIOD`) to `0s`,
+  restart, run the task under **System → Tasks**, and set it back.
+- **Snapshots, metadata and other files that are replaced often** no longer pile up.
+- **The first check reports what earlier versions have left behind.** An hour after the upgrade
+  the task **Check blob stores** runs for the first time. It deletes nothing. How to look at the
+  result and get the space back is described under
+  [Disk Space and Orphaned Files](admin-guide.md#disk-space-and-orphaned-files).
+
+The layout of the blob stores is the same, and no file is moved. Each blob store gets a directory
+`installations`, by which MegaRepo recognizes that another installation uses the same one.
+`metadata.properties` is no longer used and can be deleted.
+
+If you have changed the blob store of a repository in the database by hand: artifacts are now read
+from the blob store they were written to, which is part of their entry in the table `assets`
+(`blob_ref`), not from the one the repository names today.
 
 ### Audit Log Entries Are Deleted After 180 Days
 

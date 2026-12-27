@@ -4,11 +4,14 @@ import com.github.packageurl.PackageURL;
 import de.bsnsoft.megarepo.core.storage.Blob;
 import de.bsnsoft.megarepo.database.entity.AssetEntity;
 import de.bsnsoft.megarepo.database.entity.RepositoryEntity;
+import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.database.repository.RepositoryJpaRepository;
-import de.bsnsoft.megarepo.repository.AssetService;
+import de.bsnsoft.megarepo.repository.assets.AssetContents;
 import de.bsnsoft.megarepo.repository.firewall.facts.ComponentFactsHttpClient;
 import de.bsnsoft.megarepo.repository.firewall.facts.ComponentFactsProperties;
 import de.bsnsoft.megarepo.repository.firewall.facts.ComponentFactsSource;
+import javax.xml.XMLConstants;
+import javax.xml.parsers.DocumentBuilderFactory;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -17,12 +20,9 @@ import org.w3c.dom.Document;
 import org.w3c.dom.Element;
 import org.w3c.dom.NodeList;
 
-import javax.xml.XMLConstants;
-import javax.xml.parsers.DocumentBuilderFactory;
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -75,19 +75,22 @@ public class MavenComponentFactsSource implements ComponentFactsSource {
     private final ComponentFactsHttpClient http;
     private final ComponentFactsProperties properties;
     private final RepositoryJpaRepository repositories;
-    private final AssetService assets;
+    private final AssetJpaRepository assets;
+    private final AssetContents assetContents;
     private final String baseUrl;
 
     public MavenComponentFactsSource(
             ComponentFactsHttpClient http,
             ComponentFactsProperties properties,
             RepositoryJpaRepository repositories,
-            AssetService assets,
+            AssetJpaRepository assets,
+            AssetContents assetContents,
             @Value("${megarepo.firewall.facts.maven.base-url:" + DEFAULT_BASE_URL + "}") String baseUrl) {
         this.http = http;
         this.properties = properties;
         this.repositories = repositories;
         this.assets = assets;
+        this.assetContents = assetContents;
         this.baseUrl = withTrailingSlash(baseUrl);
     }
 
@@ -166,7 +169,7 @@ public class MavenComponentFactsSource implements ComponentFactsSource {
                     Comparator.nullsLast(Comparator.naturalOrder())));
 
             for (RepositoryEntity repository : candidates) {
-                Optional<AssetEntity> asset = assets.getAsset(repository.getId(), path);
+                Optional<AssetEntity> asset = assets.findByRepositoryIdAndPath(repository.getId(), path);
                 if (asset.isEmpty()) {
                     continue;
                 }
@@ -189,7 +192,7 @@ public class MavenComponentFactsSource implements ComponentFactsSource {
     }
 
     private Optional<byte[]> read(AssetEntity asset) {
-        try (Blob blob = assets.getAssetContent(asset).orElse(null)) {
+        try (Blob blob = assetContents.open(asset).orElse(null)) {
             if (blob == null) {
                 return Optional.empty();
             }

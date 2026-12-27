@@ -26,6 +26,7 @@ import de.bsnsoft.megarepo.storage.BlobStoreManager;
 import de.bsnsoft.megarepo.tasks.TaskService;
 import de.bsnsoft.megarepo.tasks.cleanup.CleanupAssignments;
 import de.bsnsoft.megarepo.tasks.cleanup.CleanupPolicyEvaluator;
+import de.bsnsoft.megarepo.tasks.cleanup.CleanupSelection;
 import de.bsnsoft.megarepo.repository.routing.RoutingRules;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -464,7 +465,8 @@ class OperationalAdminAuthorizationTest {
                 ComponentJpaRepository componentRepo,
                 CleanupPolicyEvaluator evaluator) {
             return new CleanupPolicyController(
-                    cleanupRepo, repositoryRepo, assetRepo, componentRepo, evaluator, mock(CleanupAssignments.class));
+                    cleanupRepo, repositoryRepo, new CleanupSelection(evaluator, assetRepo, componentRepo),
+                    mock(CleanupAssignments.class));
         }
 
         @Bean

@@ -10,14 +10,20 @@ import de.bsnsoft.megarepo.core.format.FormatResponse.NotFoundResponse;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.core.repository.RepositoryType;
 import de.bsnsoft.megarepo.core.storage.Blob;
+import de.bsnsoft.megarepo.core.storage.BlobContent;
 import de.bsnsoft.megarepo.core.storage.BlobProperties;
 import de.bsnsoft.megarepo.core.storage.BlobRef;
 import de.bsnsoft.megarepo.core.storage.BlobStore;
-import de.bsnsoft.megarepo.database.entity.AssetEntity;
-import de.bsnsoft.megarepo.database.entity.ComponentEntity;
+import de.bsnsoft.megarepo.core.storage.StoredBlob;
 import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
-import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
 import de.bsnsoft.megarepo.repository.AuditService;
+import de.bsnsoft.megarepo.repository.DownloadTracker;
+import de.bsnsoft.megarepo.repository.assets.AssetContents;
+import de.bsnsoft.megarepo.repository.assets.AssetRows;
+import de.bsnsoft.megarepo.repository.assets.AssetRows.NewRow;
+import de.bsnsoft.megarepo.repository.assets.AssetStore;
+import de.bsnsoft.megarepo.repository.assets.BlobDeletions;
+import de.bsnsoft.megarepo.repository.firewall.FirewallUploadGate;
 import de.bsnsoft.megarepo.storage.BlobStoreManager;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.BeforeEach;
@@ -27,6 +33,7 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.transaction.PlatformTransactionManager;
 
 import java.io.ByteArrayInputStream;
 import java.io.EOFException;
@@ -41,10 +48,12 @@ import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
@@ -60,7 +69,6 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -82,11 +90,9 @@ class ProxyFetchServiceTest {
     @Mock
     private RemoteHttpClient remoteHttpClient;
 
+    /** Finds no asset, and takes every new one. */
     @Mock
-    private AssetJpaRepository assetRepository;
-
-    @Mock
-    private ComponentJpaRepository componentRepository;
+    private AssetRows rows;
 
     @Mock
     private BlobStoreManager blobStoreManager;
@@ -110,6 +116,7 @@ class ProxyFetchServiceTest {
     private final UpstreamAvailability availability =
             new UpstreamAvailability(Duration.ofSeconds(30), new SimpleMeterRegistry(), clock::get);
 
+    private AssetStore assetStore;
     private ProxyFetchService service;
 
     private static final UUID REPO_ID = UUID.randomUUID();
@@ -124,12 +131,19 @@ class ProxyFetchServiceTest {
 
     @BeforeEach
     void setUp() {
+        lenient().when(rows.used(any())).thenAnswer(call -> Set.copyOf(call.<Collection<String>>getArgument(0)));
+        assetStore = new AssetStore(
+                blobStoreManager, new AssetContents(blobStoreManager),
+                mock(BlobDeletions.class),
+                rows,
+                mock(AssetJpaRepository.class),
+                mock(FirewallUploadGate.class),
+                mock(DownloadTracker.class),
+                mock(PlatformTransactionManager.class));
         service = new ProxyFetchService(
                 remoteHttpClient,
                 availability,
-                assetRepository,
-                componentRepository,
-                blobStoreManager,
+                assetStore,
                 negativeCacheService,
                 blacklistService,
                 auditService,
@@ -154,12 +168,6 @@ class ProxyFetchServiceTest {
         var coords = new ComponentCoordinates("com.example", "artifact", "1.0", Map.of());
         when(extractor.extractFromPath(path)).thenReturn(Optional.of(coords));
 
-        var component = createComponent();
-        when(componentRepository.findOrCreate(REPO_ID, "maven2", "com.example", "artifact", "1.0"))
-                .thenReturn(component);
-
-        when(assetRepository.findByRepositoryIdAndPath(REPO_ID, path)).thenReturn(Optional.empty());
-        when(assetRepository.save(any(AssetEntity.class))).thenAnswer(inv -> inv.getArgument(0));
 
         Optional<FormatResponse> result = service.fetchAndCache(repo, path, extractor);
 
@@ -170,7 +178,8 @@ class ProxyFetchServiceTest {
         assertEquals("application/java-archive", contentResponse.contentType());
         assertEquals(content.length, contentResponse.contentLength());
 
-        verify(assetRepository).save(any(AssetEntity.class));
+        verify(rows).putComponent(REPO_ID, "maven2", coords, null);
+        verify(rows).put(any(NewRow.class), any());
     }
 
     @Test
@@ -242,8 +251,6 @@ class ProxyFetchServiceTest {
         when(blobStoreManager.get("default")).thenReturn(blobStore);
 
         when(extractor.extractFromPath(path)).thenReturn(Optional.empty());
-        when(assetRepository.findByRepositoryIdAndPath(REPO_ID, path)).thenReturn(Optional.empty());
-        when(assetRepository.save(any(AssetEntity.class))).thenAnswer(inv -> inv.getArgument(0));
 
         Optional<FormatResponse> result = service.fetchAndCache(repo, path, extractor);
 
@@ -368,7 +375,7 @@ class ProxyFetchServiceTest {
         assertInstanceOf(ErrorResponse.class, result.get());
         assertEquals(502, ((ErrorResponse) result.get()).statusCode());
         // Must not have attempted to store an empty blob
-        verify(assetRepository, never()).save(any(AssetEntity.class));
+        verify(rows, never()).put(any(), any());
     }
 
     @Test
@@ -439,8 +446,6 @@ class ProxyFetchServiceTest {
 
         when(blobStoreManager.get("default")).thenReturn(blobStore);
         when(extractor.extractFromPath(path)).thenReturn(Optional.empty());
-        when(assetRepository.findByRepositoryIdAndPath(REPO_ID, path)).thenReturn(Optional.empty());
-        when(assetRepository.save(any(AssetEntity.class))).thenAnswer(inv -> inv.getArgument(0));
 
         AtomicReference<Thread> secondThread = new AtomicReference<>();
         CountDownLatch secondThreadRunning = new CountDownLatch(1);
@@ -518,10 +523,10 @@ class ProxyFetchServiceTest {
         assertEquals(11, response.contentLength());
         assertEquals(sha1("jar-content"), response.checksums().get("sha1"));
 
-        var saved = ArgumentCaptor.forClass(AssetEntity.class);
-        verify(assetRepository).save(saved.capture());
-        assertEquals(response.checksums().get("sha256"), saved.getValue().getChecksumSha256());
-        assertEquals(11L, saved.getValue().getSize());
+        var saved = ArgumentCaptor.forClass(NewRow.class);
+        verify(rows).put(saved.capture(), any());
+        assertEquals(response.checksums(), saved.getValue().checksums());
+        assertEquals(11L, saved.getValue().size());
     }
 
     @Test
@@ -534,7 +539,7 @@ class ProxyFetchServiceTest {
         assertInstanceOf(ErrorResponse.class, response);
         assertEquals(502, ((ErrorResponse) response).statusCode());
         assertEquals(0, blobStore.count(), "half an artifact must not become a blob");
-        verify(assetRepository, never()).save(any(AssetEntity.class));
+        verify(rows, never()).put(any(), any());
     }
 
     @Test
@@ -558,29 +563,11 @@ class ProxyFetchServiceTest {
     void assetThatCannotBeRecorded_leavesNoBlobBehind() throws IOException {
         RepositoryConfig repo = createProxyRepo();
         givenUpstream(repo, "lib.jar", new ByteArrayInputStream("jar-content".getBytes()), 11);
-        when(assetRepository.save(any(AssetEntity.class))).thenThrow(new IllegalStateException("database is gone"));
+        when(rows.put(any(), any())).thenThrow(new IllegalStateException("database is gone"));
 
         assertThrows(IllegalStateException.class, () -> service.fetchAndCache(repo, "lib.jar", null));
 
         assertEquals(0, blobStore.count());
-    }
-
-    @Test
-    void assetRowInsertedByAnotherRequest_isUpdatedInstead() throws IOException {
-        RepositoryConfig repo = createProxyRepo();
-        givenUpstream(repo, "lib.jar", new ByteArrayInputStream("jar-content".getBytes()), 11);
-        var existing = new AssetEntity();
-        existing.setId(UUID.randomUUID());
-        when(assetRepository.findByRepositoryIdAndPath(REPO_ID, "lib.jar"))
-                .thenReturn(Optional.empty(), Optional.of(existing));
-        when(assetRepository.save(any(AssetEntity.class)))
-                .thenThrow(new DataIntegrityViolationException("assets_repository_id_path_key"))
-                .thenAnswer(inv -> inv.getArgument(0));
-
-        assertInstanceOf(ContentResponse.class, service.fetchAndCache(repo, "lib.jar", null).orElseThrow());
-
-        verify(assetRepository).save(existing);
-        assertNotNull(existing.getBlobRef());
     }
 
     /**
@@ -595,16 +582,27 @@ class ProxyFetchServiceTest {
         var ref = new BlobRef("default", "huge");
         BlobStore counting = mock(BlobStore.class);
         when(blobStoreManager.get("default")).thenReturn(counting);
-        when(counting.store(any(InputStream.class), eq(size), any())).thenAnswer(inv -> {
-            long stored = inv.getArgument(0, InputStream.class).transferTo(OutputStream.nullOutputStream());
-            assertEquals(size, stored);
-            return ref;
+        var stored = new AtomicLong();
+        var properties = new BlobProperties(size, "application/octet-stream", Map.of(), Instant.now(), Map.of());
+        when(counting.write(any(), any())).thenAnswer(inv -> {
+            inv.getArgument(0, BlobContent.class).writeTo(new OutputStream() {
+                @Override
+                public void write(int value) {
+                    stored.incrementAndGet();
+                }
+
+                @Override
+                public void write(byte[] buffer, int offset, int length) {
+                    stored.addAndGet(length);
+                }
+            });
+            return new StoredBlob(ref, properties);
         });
-        when(counting.get(ref)).thenReturn(Optional.of(new Blob(ref, InputStream.nullInputStream(),
-                new BlobProperties(size, "application/octet-stream", Map.of(), Instant.now(), Map.of()))));
+        when(counting.get(ref)).thenReturn(Optional.of(new Blob(ref, InputStream.nullInputStream(), properties)));
 
         var response = (ContentResponse) service.fetchAndCache(repo, "huge.bin", null).orElseThrow();
 
+        assertEquals(size, stored.get());
         assertEquals(size, response.contentLength());
     }
 
@@ -641,8 +639,8 @@ class ProxyFetchServiceTest {
 
     @Test
     void waitingTooLong_asksTheClientToComeBack_insteadOfClaimingNotFound() throws Exception {
-        service = new ProxyFetchService(remoteHttpClient, availability, assetRepository, componentRepository,
-                blobStoreManager, negativeCacheService, blacklistService, auditService, Duration.ofMillis(50));
+        service = new ProxyFetchService(remoteHttpClient, availability, assetStore, negativeCacheService,
+                blacklistService, auditService, Duration.ofMillis(50));
         RepositoryConfig repo = createProxyRepo();
         var gate = new CountDownLatch(1);
         var started = new CountDownLatch(1);
@@ -960,8 +958,6 @@ class ProxyFetchServiceTest {
 
         when(blobStoreManager.get("default")).thenReturn(blobStore);
         when(extractor.extractFromPath(path)).thenReturn(Optional.empty());
-        when(assetRepository.findByRepositoryIdAndPath(REPO_ID, path)).thenReturn(Optional.empty());
-        when(assetRepository.save(any(AssetEntity.class))).thenAnswer(inv -> inv.getArgument(0));
 
         Optional<FormatResponse> result = service.fetchAndCache(repo, path, extractor);
 
@@ -998,8 +994,6 @@ class ProxyFetchServiceTest {
 
         when(blobStoreManager.get("default")).thenReturn(blobStore);
         when(extractor.extractFromPath(path)).thenReturn(Optional.empty());
-        when(assetRepository.findByRepositoryIdAndPath(REPO_ID, path)).thenReturn(Optional.empty());
-        when(assetRepository.save(any(AssetEntity.class))).thenAnswer(inv -> inv.getArgument(0));
 
         Optional<FormatResponse> result = service.fetchAndCache(repo, path, extractor);
 
@@ -1035,16 +1029,4 @@ class ProxyFetchServiceTest {
                 Map.of("proxy", Map.of("remoteUrl", REMOTE_URL)));
     }
 
-    private ComponentEntity createComponent() {
-        var component = new ComponentEntity();
-        component.setId(UUID.randomUUID());
-        component.setRepositoryId(REPO_ID);
-        component.setFormat("maven2");
-        component.setNamespace("com.example");
-        component.setName("artifact");
-        component.setVersion("1.0");
-        component.setCreatedAt(Instant.now());
-        component.setUpdatedAt(Instant.now());
-        return component;
-    }
 }

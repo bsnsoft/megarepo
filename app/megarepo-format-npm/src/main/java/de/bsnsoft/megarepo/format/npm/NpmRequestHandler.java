@@ -5,21 +5,17 @@ import de.bsnsoft.megarepo.core.format.FormatResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.ContentResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.NotFoundResponse;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
-import de.bsnsoft.megarepo.core.storage.Blob;
-import de.bsnsoft.megarepo.core.storage.BlobRef;
-import de.bsnsoft.megarepo.core.storage.BlobStore;
 import de.bsnsoft.megarepo.database.entity.AssetEntity;
 import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.format.npm.proxy.NpmProxyUrlRewriter;
 import de.bsnsoft.megarepo.format.npm.publish.NpmPublishHandler;
 import de.bsnsoft.megarepo.format.npm.registry.NpmPackageMaintenance;
 import de.bsnsoft.megarepo.format.npm.registry.NpmPackageMetadataBuilder;
-import de.bsnsoft.megarepo.repository.DownloadTracker;
 import de.bsnsoft.megarepo.repository.RepositoryMetrics;
 import de.bsnsoft.megarepo.repository.RepositoryRouter;
+import de.bsnsoft.megarepo.repository.assets.AssetStore;
 import de.bsnsoft.megarepo.repository.proxy.ProxyCacheChecker;
 import de.bsnsoft.megarepo.repository.proxy.ProxyFetchService;
-import de.bsnsoft.megarepo.storage.BlobStoreManager;
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -30,7 +26,6 @@ import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -42,7 +37,6 @@ import java.util.regex.Pattern;
 public class NpmRequestHandler implements FormatRequestHandler {
 
     private static final Logger log = LoggerFactory.getLogger(NpmRequestHandler.class);
-    private static final String DEFAULT_CONTENT_TYPE = "application/octet-stream";
 
     /** The media type npm and pnpm use to request the abbreviated packument. */
     static final String ABBREVIATED_MEDIA_TYPE = NpmPackageMetadataBuilder.ABBREVIATED_MEDIA_TYPE;
@@ -64,7 +58,7 @@ public class NpmRequestHandler implements FormatRequestHandler {
     private static final Pattern REVISION_PATH = Pattern.compile("(.+)/-rev/([^/]+)");
 
     private final AssetJpaRepository assetRepository;
-    private final BlobStoreManager blobStoreManager;
+    private final AssetStore assetStore;
     private final NpmPackageMetadataBuilder metadataBuilder;
     private final NpmPublishHandler publishHandler;
     private final NpmPackageMaintenance maintenance;
@@ -77,19 +71,16 @@ public class NpmRequestHandler implements FormatRequestHandler {
     @Autowired(required = false)
     private ProxyCacheChecker proxyCacheChecker;
 
-    @Autowired(required = false)
-    private DownloadTracker downloadTracker;
-
     public NpmRequestHandler(
             AssetJpaRepository assetRepository,
-            BlobStoreManager blobStoreManager,
+            AssetStore assetStore,
             NpmPackageMetadataBuilder metadataBuilder,
             NpmPublishHandler publishHandler,
             NpmPackageMaintenance maintenance,
             NpmCoordinateExtractor coordinateExtractor,
             NpmProxyUrlRewriter proxyUrlRewriter) {
         this.assetRepository = assetRepository;
-        this.blobStoreManager = blobStoreManager;
+        this.assetStore = assetStore;
         this.metadataBuilder = metadataBuilder;
         this.publishHandler = publishHandler;
         this.maintenance = maintenance;
@@ -160,7 +151,7 @@ public class NpmRequestHandler implements FormatRequestHandler {
                 AssetEntity asset = cachedAsset.get();
                 boolean expired = proxyCacheChecker != null && proxyCacheChecker.isExpired(asset, repo);
                 if (!expired) {
-                    FormatResponse cached = serveCachedAsset(repo, asset);
+                    FormatResponse cached = assetStore.serve(asset);
                     if (!cached.isNotFound()) {
                         log.debug("npm proxy cache hit for repo={} path={}", repo.name(), path);
                         RepositoryMetrics.countCacheHit();
@@ -253,7 +244,7 @@ public class NpmRequestHandler implements FormatRequestHandler {
                 && staleCandidate.get().getBlobRef() != null) {
             FormatResponse stale = isMetadata
                     ? serveRewrittenMetadata(repo, staleCandidate.get(), request)
-                    : serveCachedAsset(repo, staleCandidate.get());
+                    : assetStore.serve(staleCandidate.get());
             if (!stale.isNotFound()) {
                 log.info("Upstream unavailable, serving stale cache for repo={} path={}", repo.name(), path);
                 return stale;
@@ -275,7 +266,7 @@ public class NpmRequestHandler implements FormatRequestHandler {
      */
     private FormatResponse serveRewrittenMetadata(
             RepositoryConfig repo, AssetEntity asset, HttpServletRequest request) {
-        FormatResponse cached = serveCachedAsset(repo, asset);
+        FormatResponse cached = assetStore.serve(asset);
         if (cached instanceof ContentResponse content) {
             return rewriteMetadata(repo, content, request);
         }
@@ -447,54 +438,8 @@ public class NpmRequestHandler implements FormatRequestHandler {
     }
 
     private FormatResponse lookupAsset(RepositoryConfig repo, String path) {
-        Optional<AssetEntity> assetOpt = assetRepository.findByRepositoryIdAndPath(repo.id(), path);
-        if (assetOpt.isEmpty()) {
-            return new NotFoundResponse("Asset not found: " + path);
-        }
-
-        AssetEntity asset = assetOpt.get();
-        if (asset.getBlobRef() == null) {
-            return new NotFoundResponse("Asset has no content: " + path);
-        }
-
-        return serveCachedAsset(repo, asset);
-    }
-
-    private FormatResponse serveCachedAsset(RepositoryConfig repo, AssetEntity asset) {
-        BlobRef blobRef = BlobRef.parse(asset.getBlobRef());
-        BlobStore blobStore = blobStoreManager.get(repo.blobStoreName());
-        Optional<Blob> blobOpt = blobStore.get(blobRef);
-
-        if (blobOpt.isEmpty()) {
-            return new NotFoundResponse("Blob not found for cached asset: " + asset.getPath());
-        }
-
-        Blob blob = blobOpt.get();
-        if (downloadTracker != null) {
-            downloadTracker.recordDownload(asset);
-        }
-
-        String contentType = asset.getContentType() != null ? asset.getContentType() : DEFAULT_CONTENT_TYPE;
-        long size = asset.getSize() != null ? asset.getSize() : blob.properties().size();
-
-        Map<String, String> checksums = buildChecksumMap(asset);
-        return new ContentResponse(blob.inputStream(), contentType, size, Map.of(), checksums);
-    }
-
-    private Map<String, String> buildChecksumMap(AssetEntity asset) {
-        Map<String, String> checksums = new HashMap<>();
-        if (asset.getChecksumMd5() != null) {
-            checksums.put("md5", asset.getChecksumMd5());
-        }
-        if (asset.getChecksumSha1() != null) {
-            checksums.put("sha1", asset.getChecksumSha1());
-        }
-        if (asset.getChecksumSha256() != null) {
-            checksums.put("sha256", asset.getChecksumSha256());
-        }
-        if (asset.getChecksumSha512() != null) {
-            checksums.put("sha512", asset.getChecksumSha512());
-        }
-        return checksums;
+        return assetRepository.findByRepositoryIdAndPath(repo.id(), path)
+                .map(assetStore::serve)
+                .orElseGet(() -> new NotFoundResponse("Asset not found: " + path));
     }
 }

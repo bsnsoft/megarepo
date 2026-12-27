@@ -4,17 +4,13 @@ import de.bsnsoft.megarepo.core.format.FormatResponse.ContentResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.ErrorResponse;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.core.repository.RepositoryType;
-import de.bsnsoft.megarepo.core.storage.Blob;
-import de.bsnsoft.megarepo.core.storage.BlobProperties;
-import de.bsnsoft.megarepo.core.storage.BlobRef;
-import de.bsnsoft.megarepo.core.storage.BlobStore;
 import de.bsnsoft.megarepo.database.entity.AssetEntity;
 import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.format.pypi.naming.PythonNameNormalizer;
 import de.bsnsoft.megarepo.format.pypi.simple.PypiProxyUrlRewriter;
+import de.bsnsoft.megarepo.repository.assets.AssetStore;
 import de.bsnsoft.megarepo.repository.proxy.ProxyCacheChecker;
 import de.bsnsoft.megarepo.repository.proxy.ProxyFetchService;
-import de.bsnsoft.megarepo.storage.BlobStoreManager;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -35,7 +31,6 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -54,15 +49,14 @@ class PypiProxyRequestTest {
     private static final String PAGE = "<a href=\"" + WHEEL_URL + "\">numpy</a>";
 
     @Mock private AssetJpaRepository assetRepository;
-    @Mock private BlobStoreManager blobStoreManager;
-    @Mock private BlobStore blobStore;
+    @Mock private AssetStore assetStore;
     @Mock private ProxyFetchService proxyFetchService;
 
     private PypiRequestHandler handler;
 
     @BeforeEach
     void setUp() {
-        handler = new PypiRequestHandler(assetRepository, blobStoreManager, null, null, null,
+        handler = new PypiRequestHandler(assetRepository, assetStore, null, null, null,
                 new PypiCoordinateExtractor(new PythonNameNormalizer()), new PypiProxyUrlRewriter());
         ReflectionTestUtils.setField(handler, "proxyFetchService", proxyFetchService);
         ReflectionTestUtils.setField(handler, "proxyCacheChecker", new ProxyCacheChecker());
@@ -75,21 +69,7 @@ class PypiProxyRequestTest {
         String cached = rewriteThroughHandler(PAGE);
 
         assertEquals("<a href=\"../../" + WHEEL + "\">numpy</a>", cached);
-        var placeholder = ArgumentCaptor.forClass(AssetEntity.class);
-        verify(assetRepository).save(placeholder.capture());
-        assertEquals(WHEEL, placeholder.getValue().getPath());
-        assertEquals(WHEEL_URL, placeholder.getValue().getAttributes().get("upstreamUrl"));
-    }
-
-    /** The row also holds the downloaded file. Writing it back for nothing could undo a download in progress. */
-    @Test
-    void refreshingAnIndexPage_leavesKnownFilesAlone() throws IOException {
-        when(assetRepository.findByRepositoryIdAndPath(REPO_ID, "simple/numpy")).thenReturn(Optional.empty());
-        when(assetRepository.findByRepositoryIdAndPath(REPO_ID, WHEEL)).thenReturn(Optional.of(wheel()));
-
-        rewriteThroughHandler(PAGE);
-
-        verify(assetRepository, never()).save(any());
+        verify(assetStore).describe(PROXY, "proxy", Map.of(WHEEL, Map.of("upstreamUrl", WHEEL_URL)));
     }
 
     /** What the default repository {@code pypi-proxy} is configured with. It used to ask for /simple/simple/numpy. */
@@ -114,10 +94,8 @@ class PypiProxyRequestTest {
         when(assetRepository.findByRepositoryIdAndPath(REPO_ID, WHEEL)).thenReturn(Optional.of(wheel));
         when(proxyFetchService.fetchFromUrl(eq(PROXY), eq(WHEEL), eq(WHEEL_URL), any()))
                 .thenReturn(new ErrorResponse(502, "upstream timeout"));
-        when(blobStoreManager.get("default")).thenReturn(blobStore);
-        when(blobStore.get(new BlobRef("default", "wheel"))).thenReturn(Optional.of(new Blob(
-                new BlobRef("default", "wheel"), new ByteArrayInputStream(new byte[3]),
-                new BlobProperties(3, "application/zip", Map.of(), Instant.now(), Map.of()))));
+        when(assetStore.serve(wheel)).thenReturn(
+                new ContentResponse(new ByteArrayInputStream(new byte[3]), "application/zip", 3, Map.of(), Map.of()));
 
         assertInstanceOf(ContentResponse.class, handler.handleProxyGet(PROXY, WHEEL, null));
     }

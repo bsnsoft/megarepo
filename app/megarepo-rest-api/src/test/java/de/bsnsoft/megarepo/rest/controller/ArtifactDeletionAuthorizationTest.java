@@ -15,10 +15,9 @@ import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
 import de.bsnsoft.megarepo.database.repository.GroupMemberJpaRepository;
 import de.bsnsoft.megarepo.database.repository.RepositoryJpaRepository;
 import de.bsnsoft.megarepo.repository.ActivityBroadcaster;
-import de.bsnsoft.megarepo.repository.AssetService;
 import de.bsnsoft.megarepo.repository.AuditService;
 import de.bsnsoft.megarepo.repository.ComponentAssetFinder;
-import de.bsnsoft.megarepo.repository.ComponentService;
+import de.bsnsoft.megarepo.repository.assets.AssetStore;
 import de.bsnsoft.megarepo.repository.group.GroupMemberResolver;
 import de.bsnsoft.megarepo.repository.proxy.ProxySettingsValidator;
 import de.bsnsoft.megarepo.repository.proxy.UpstreamAvailability;
@@ -159,8 +158,7 @@ class ArtifactDeletionAuthorizationTest {
     @Autowired private ComponentJpaRepository componentRepo;
     @Autowired private AssetJpaRepository assetRepo;
     @Autowired private GroupMemberJpaRepository groupMemberRepo;
-    @Autowired private ComponentService componentService;
-    @Autowired private AssetService assetService;
+    @Autowired private AssetStore assetStore;
     @Autowired private FormatRegistry formatRegistry;
     @Autowired private RepositoryConfigService repositoryConfigService;
     @Autowired private AuditService auditService;
@@ -179,8 +177,7 @@ class ArtifactDeletionAuthorizationTest {
                 componentRepo,
                 assetRepo,
                 groupMemberRepo,
-                componentService,
-                assetService,
+                assetStore,
                 formatRegistry,
                 repositoryConfigService,
                 auditService,
@@ -216,8 +213,9 @@ class ArtifactDeletionAuthorizationTest {
         entity.setId(UUID.randomUUID());
         entity.setName(REPO_NAME);
         when(repositoryRepo.findByName(REPO_NAME)).thenReturn(Optional.of(entity));
-        when(componentService.deleteComponentWithAssets(COMPONENT_ID)).thenReturn(true);
-        when(assetService.deleteAsset(ASSET_ID)).thenReturn(true);
+        when(componentRepo.findById(COMPONENT_ID)).thenReturn(Optional.of(new ComponentEntity()));
+        when(assetStore.deleteComponent(COMPONENT_ID, List.of())).thenReturn(true);
+        when(assetStore.delete(ASSET_ID)).thenReturn(true);
 
         mockMvc.perform(delete(REPOSITORY).with(admin())).andExpect(status().isNoContent());
         mockMvc.perform(delete(COMPONENT).with(admin())).andExpect(status().isNoContent());
@@ -226,8 +224,8 @@ class ArtifactDeletionAuthorizationTest {
         // Reaching the handler is the point: without these the class would pass
         // against a chain that denied the deletes to everyone.
         verify(repositoryRepo).delete(entity);
-        verify(componentService).deleteComponentWithAssets(COMPONENT_ID);
-        verify(assetService).deleteAsset(ASSET_ID);
+        verify(assetStore).deleteComponent(COMPONENT_ID, List.of());
+        verify(assetStore).delete(ASSET_ID);
     }
 
     /**
@@ -371,8 +369,8 @@ class ArtifactDeletionAuthorizationTest {
     private void assertNothingWasDeleted() {
         verify(repositoryRepo, never()).delete(any());
         verify(repositoryRepo, never()).deleteById(any());
-        verify(componentService, never()).deleteComponentWithAssets(any());
-        verify(assetService, never()).deleteAsset(any());
+        verify(assetStore, never()).deleteComponent(any(), any());
+        verify(assetStore, never()).delete(any());
     }
 
     private static MockHttpServletRequestBuilder json(MockHttpServletRequestBuilder builder, String body) {
@@ -410,24 +408,30 @@ class ArtifactDeletionAuthorizationTest {
                 ComponentJpaRepository componentRepo,
                 RepositoryJpaRepository repositoryRepo,
                 RepositoryConfigService configService,
-                ComponentService componentService,
+                AssetStore assetStore,
+                ComponentAssetFinder componentAssetFinder,
                 ComponentViews componentViews) {
             return new ComponentController(
                     componentRepo, repositoryRepo, configService, new GroupMemberResolver(configService),
-                    componentService, componentViews,
+                    assetStore, componentAssetFinder, componentViews,
                     new RepositoryAccess(mock(AccessData.class), null, null, null));
         }
 
         @Bean
-        ComponentViews componentViews(AssetJpaRepository assetRepo) {
-            return new ComponentViews(new ComponentAssetFinder(assetRepo, List.of()));
+        ComponentAssetFinder componentAssetFinder(AssetJpaRepository assetRepo) {
+            return new ComponentAssetFinder(assetRepo, List.of());
+        }
+
+        @Bean
+        ComponentViews componentViews(ComponentAssetFinder componentAssetFinder) {
+            return new ComponentViews(componentAssetFinder);
         }
 
         @Bean
         AssetController assetController(
-                AssetJpaRepository assetRepo, RepositoryJpaRepository repositoryRepo, AssetService assetService) {
+                AssetJpaRepository assetRepo, RepositoryJpaRepository repositoryRepo, AssetStore assetStore) {
             return new AssetController(
-                    assetRepo, repositoryRepo, assetService,
+                    assetRepo, repositoryRepo, assetStore,
                     new RepositoryAccess(mock(AccessData.class), null, null, null));
         }
 
@@ -479,13 +483,8 @@ class ArtifactDeletionAuthorizationTest {
         }
 
         @Bean
-        ComponentService componentService() {
-            return mock(ComponentService.class);
-        }
-
-        @Bean
-        AssetService assetService() {
-            return mock(AssetService.class);
+        AssetStore assetStore() {
+            return mock(AssetStore.class);
         }
 
         @Bean

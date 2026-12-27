@@ -217,6 +217,7 @@ public class RepositoryController {
         var entity = repositoryJpaRepository
                 .findByName(name)
                 .orElseThrow(() -> new NotFoundException("Repository not found: " + name));
+        // Its assets go with it, and the database notes their blobs for deletion (V27).
         repositoryJpaRepository.delete(entity);
         return ResponseEntity.noContent().build();
     }

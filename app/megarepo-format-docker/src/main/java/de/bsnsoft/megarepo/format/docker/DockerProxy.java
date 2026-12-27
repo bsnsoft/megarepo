@@ -3,12 +3,15 @@ package de.bsnsoft.megarepo.format.docker;
 import de.bsnsoft.megarepo.core.format.FormatResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.ContentResponse;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
+import de.bsnsoft.megarepo.core.storage.BlobContent;
 import de.bsnsoft.megarepo.database.entity.AssetEntity;
 import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.format.docker.DockerAssets.Origin;
+import de.bsnsoft.megarepo.format.docker.DockerAssets.WrongDigestException;
 import de.bsnsoft.megarepo.format.docker.DockerProxyClient.UpstreamRateLimitException;
 import de.bsnsoft.megarepo.format.docker.DockerProxyClient.UpstreamResponse;
 import de.bsnsoft.megarepo.repository.RepositoryMetrics;
+import de.bsnsoft.megarepo.repository.assets.AssetStore;
 import de.bsnsoft.megarepo.repository.proxy.ProxyCacheChecker;
 import de.bsnsoft.megarepo.repository.proxy.UpstreamPatience;
 import org.slf4j.Logger;
@@ -19,9 +22,6 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.security.MessageDigest;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
@@ -63,7 +63,7 @@ public class DockerProxy {
 
     private final DockerProxyClient client;
     private final DockerAssets assets;
-    private final DockerComponents components;
+    private final AssetStore assetStore;
     private final AssetJpaRepository assetRepository;
     private final ProxyCacheChecker cacheChecker;
 
@@ -76,12 +76,12 @@ public class DockerProxy {
     public DockerProxy(
             DockerProxyClient client,
             DockerAssets assets,
-            DockerComponents components,
+            AssetStore assetStore,
             AssetJpaRepository assetRepository,
             ProxyCacheChecker cacheChecker) {
         this.client = client;
         this.assets = assets;
-        this.components = components;
+        this.assetStore = assetStore;
         this.assetRepository = assetRepository;
         this.cacheChecker = cacheChecker;
     }
@@ -116,7 +116,7 @@ public class DockerProxy {
     private Optional<AssetEntity> cached(RepositoryConfig repo, String image, String reference) {
         return assetRepository
                 .findByRepositoryIdAndPath(repo.id(), DockerAssets.manifestPath(image, reference))
-                .filter(asset -> assets.hasContent(asset.getBlobRef()));
+                .filter(asset -> assetStore.hasContent(asset.getBlobRef()));
     }
 
     private boolean isCurrent(RepositoryConfig repo, Optional<AssetEntity> cached, String reference) {
@@ -183,7 +183,6 @@ public class DockerProxy {
         }
         String tag = DockerDigest.isValid(reference) ? null : reference;
         assets.cacheManifest(repo, image, tag, digest, contentType, manifest);
-        components.register(repo, DockerAssets.manifestPath(image, reference));
         RepositoryMetrics.countCacheMiss();
         log.info("Docker proxy cached manifest: repo={} image={} ref={} digest={}", repo.name(), image, reference, digest);
     }
@@ -231,7 +230,7 @@ public class DockerProxy {
     boolean hasBlob(RepositoryConfig repo, String digest) {
         return DockerDigest.hex(digest).stream()
                 .flatMap(checksum -> assetRepository.findByRepositoryIdAndChecksumSha256(repo.id(), checksum).stream())
-                .anyMatch(asset -> asset.getPath().contains("/blobs/") && assets.hasContent(asset.getBlobRef()));
+                .anyMatch(asset -> asset.getPath().contains("/blobs/") && assetStore.hasContent(asset.getBlobRef()));
     }
 
     private UpstreamResponse requestBlob(String method, RepositoryConfig repo, String image, String digest)
@@ -240,34 +239,55 @@ public class DockerProxy {
         return client.send(method, repo, upstreamImage, "/v2/" + upstreamImage + "/blobs/" + digest, Map.of());
     }
 
-    /** By way of a temporary file: layers are too large for the memory, and unchecked until the last byte. */
     private void storeBlob(RepositoryConfig repo, String image, String digest, UpstreamResponse answer)
             throws IOException {
-        Path file = Files.createTempFile("docker-proxy-blob-", ".tmp");
+        var transfer = new Transfer(answer.body());
         try {
-            MessageDigest received = DockerDigest.newMessageDigest();
-            try (OutputStream out = Files.newOutputStream(file)) {
-                byte[] buffer = new byte[8192];
-                int count;
-                while ((count = answer.body().read(buffer)) != -1) {
-                    out.write(buffer, 0, count);
-                    received.update(buffer, 0, count);
-                }
-            } catch (IOException e) {
-                throw new IOException("The transfer broke off after %d of %d bytes: %s"
-                        .formatted(Files.size(file), answer.contentLength(), e.getMessage()), e);
-            }
-            String actual = DockerDigest.of(received);
-            if (!actual.equals(digest)) {
-                throw new IOException("The upstream sent " + Files.size(file) + " bytes with the digest " + actual
-                        + " instead of " + digest);
-            }
-            assets.storeBlob(repo, image, digest, file, Origin.PROXY);
+            long size = assets.storeBlob(repo, image, digest, transfer, Origin.PROXY);
             RepositoryMetrics.countCacheMiss();
             log.info("Docker proxy cached blob: repo={} image={} digest={} size={}",
-                    repo.name(), image, digest, Files.size(file));
-        } finally {
-            Files.deleteIfExists(file);
+                    repo.name(), image, digest, size);
+        } catch (WrongDigestException e) {
+            throw new IOException("The upstream sent " + e.size() + " bytes with the digest " + e.actual()
+                    + " instead of " + digest);
+        } catch (RuntimeException e) {
+            // The blob stores wrap what goes wrong while they copy
+            if (transfer.failure != null) {
+                throw new IOException("The transfer broke off after %d of %d bytes: %s".formatted(
+                        transfer.received, answer.contentLength(), transfer.failure.getMessage()), transfer.failure);
+            }
+            throw e;
+        }
+    }
+
+    /** Remembers whether it was the upstream that broke off, or something went wrong here. */
+    private static final class Transfer implements BlobContent {
+
+        private final InputStream upstream;
+        private long received;
+        private IOException failure;
+
+        Transfer(InputStream upstream) {
+            this.upstream = upstream;
+        }
+
+        @Override
+        public void writeTo(OutputStream out) throws IOException {
+            byte[] buffer = new byte[64 * 1024];
+            int count;
+            while ((count = read(buffer)) != -1) {
+                out.write(buffer, 0, count);
+                received += count;
+            }
+        }
+
+        private int read(byte[] buffer) throws IOException {
+            try {
+                return upstream.read(buffer);
+            } catch (IOException e) {
+                failure = e;
+                throw e;
+            }
         }
     }
 

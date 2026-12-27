@@ -4,10 +4,12 @@ import de.bsnsoft.megarepo.core.exception.NotFoundException;
 import de.bsnsoft.megarepo.core.exception.ValidationException;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfigService;
+import de.bsnsoft.megarepo.database.entity.AssetEntity;
 import de.bsnsoft.megarepo.database.entity.RepositoryEntity;
 import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
 import de.bsnsoft.megarepo.database.repository.RepositoryJpaRepository;
-import de.bsnsoft.megarepo.repository.ComponentService;
+import de.bsnsoft.megarepo.repository.ComponentAssetFinder;
+import de.bsnsoft.megarepo.repository.assets.AssetStore;
 import de.bsnsoft.megarepo.repository.group.GroupMemberResolver;
 import de.bsnsoft.megarepo.rest.dto.common.PageResponse;
 import de.bsnsoft.megarepo.rest.dto.component.ComponentXO;
@@ -46,7 +48,8 @@ public class ComponentController {
     private final RepositoryJpaRepository repositoryJpaRepository;
     private final RepositoryConfigService repositoryConfigService;
     private final GroupMemberResolver groupMemberResolver;
-    private final ComponentService componentService;
+    private final AssetStore assetStore;
+    private final ComponentAssetFinder componentAssetFinder;
     private final ComponentViews componentViews;
     private final RepositoryAccess repositoryAccess;
 
@@ -55,14 +58,16 @@ public class ComponentController {
             RepositoryJpaRepository repositoryJpaRepository,
             RepositoryConfigService repositoryConfigService,
             GroupMemberResolver groupMemberResolver,
-            ComponentService componentService,
+            AssetStore assetStore,
+            ComponentAssetFinder componentAssetFinder,
             ComponentViews componentViews,
             RepositoryAccess repositoryAccess) {
         this.componentJpaRepository = componentJpaRepository;
         this.repositoryJpaRepository = repositoryJpaRepository;
         this.repositoryConfigService = repositoryConfigService;
         this.groupMemberResolver = groupMemberResolver;
-        this.componentService = componentService;
+        this.assetStore = assetStore;
+        this.componentAssetFinder = componentAssetFinder;
         this.componentViews = componentViews;
         this.repositoryAccess = repositoryAccess;
     }
@@ -152,11 +157,13 @@ public class ComponentController {
 
     @DeleteMapping("/{id}")
     public ResponseEntity<Void> delete(@PathVariable UUID id) {
-        // Deletes the component together with all of its assets and their blobs,
-        // keeping storage and database consistent (raw deleteById would orphan the
-        // component's assets and leak their blobs).
-        boolean deleted = componentService.deleteComponentWithAssets(id);
-        if (!deleted) {
+        var component = componentJpaRepository
+                .findById(id)
+                .orElseThrow(() -> new NotFoundException("Component not found: " + id));
+        // Without its tag an image would disappear from the component list only, and could still be
+        // pulled. Its layers can belong to other tags as well: the garbage collection takes those.
+        var unlinked = componentAssetFinder.unlinkedMainAsset(component).map(AssetEntity::getId);
+        if (!assetStore.deleteComponent(id, unlinked.stream().toList())) {
             throw new NotFoundException("Component not found: " + id);
         }
         return ResponseEntity.noContent().build();

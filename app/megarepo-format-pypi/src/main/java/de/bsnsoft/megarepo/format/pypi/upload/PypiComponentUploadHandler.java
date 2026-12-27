@@ -10,8 +10,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
-import java.io.IOException;
-import java.io.InputStream;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -71,17 +69,12 @@ public class PypiComponentUploadHandler implements ComponentUploadHandler {
 
         String contentType = file.contentType() != null ? file.contentType() : "application/octet-stream";
 
-        try (InputStream in = file.content().open()) {
-            FormatResponse result = uploadHandler.storeDistribution(
-                    repo, name, version, filename, in, file.size(), contentType,
-                    upload.username(), upload.clientIp());
-            if (result instanceof FormatResponse.CreatedResponse) {
-                log.info("Manual upload of PyPI package {}=={} to repository {}", name, version, repo.name());
-            }
-            return result;
-        } catch (IOException e) {
-            return new ErrorResponse(400, "Failed to read uploaded file: " + e.getMessage());
+        FormatResponse result = uploadHandler.storeDistribution(
+                repo, name, version, filename, file.content(), contentType, upload.username(), upload.clientIp());
+        if (result instanceof FormatResponse.CreatedResponse) {
+            log.info("Manual upload of PyPI package {}=={} to repository {}", name, version, repo.name());
         }
+        return result;
     }
 
     private static Matcher matchDistributionFilename(String filename) {

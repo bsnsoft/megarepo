@@ -2,7 +2,7 @@ package de.bsnsoft.megarepo.format.docker;
 
 import de.bsnsoft.megarepo.database.repository.RepositoryJpaRepository;
 import de.bsnsoft.megarepo.format.docker.DockerAssets.ManifestRow;
-import de.bsnsoft.megarepo.format.docker.DockerAssets.StoredRow;
+import de.bsnsoft.megarepo.repository.assets.AssetRows.StoredRow;
 import de.bsnsoft.megarepo.tasks.TaskRunner;
 import jakarta.annotation.PostConstruct;
 import org.slf4j.Logger;

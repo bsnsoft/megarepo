@@ -13,13 +13,12 @@ import de.bsnsoft.megarepo.rest.advice.GlobalExceptionHandler;
 import de.bsnsoft.megarepo.rest.dto.cleanup.CreateCleanupPolicyRequest;
 import de.bsnsoft.megarepo.tasks.cleanup.CleanupAssignments;
 import de.bsnsoft.megarepo.tasks.cleanup.CleanupPolicyEvaluator;
+import de.bsnsoft.megarepo.tasks.cleanup.CleanupSelection;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.data.domain.PageImpl;
-import org.springframework.data.domain.Pageable;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 
@@ -28,6 +27,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.IntStream;
 
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasSize;
@@ -64,15 +64,15 @@ class CleanupPolicyControllerTest {
     private ComponentJpaRepository componentJpaRepository;
 
     @Mock
-    private CleanupPolicyEvaluator evaluator;
-
-    @Mock
     private CleanupAssignments assignments;
 
     @BeforeEach
     void setUp() {
         var controller = new CleanupPolicyController(
-                cleanupPolicyRepository, repositoryJpaRepository, assetJpaRepository, componentJpaRepository, evaluator, assignments);
+                cleanupPolicyRepository,
+                repositoryJpaRepository,
+                new CleanupSelection(new CleanupPolicyEvaluator(), assetJpaRepository, componentJpaRepository),
+                assignments);
         mockMvc = Jackson2MockMvc.standaloneSetup(controller)
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
@@ -278,11 +278,7 @@ class CleanupPolicyControllerTest {
         when(cleanupPolicyRepository.findById("cleanup-old")).thenReturn(Optional.of(policy));
         when(repositoryJpaRepository.findByName("maven-releases")).thenReturn(Optional.of(repo));
 
-        var assetPage = new PageImpl<>(List.of(asset));
-        when(assetJpaRepository.findByRepositoryId(eq(repo.getId()), any(Pageable.class))).thenReturn(assetPage);
-
-        when(evaluator.evaluateForDeletion(eq(policy), any(), eq(repo.getId()), eq(componentJpaRepository)))
-                .thenReturn(List.of(asset));
+        when(assetJpaRepository.findByRepositoryIdOrderByPath(eq(repo.getId()), any())).thenReturn(List.of(asset));
 
         mockMvc.perform(post("/api/v1/cleanup-policies/cleanup-old/preview")
                         .param("repository", "maven-releases"))
@@ -291,6 +287,31 @@ class CleanupPolicyControllerTest {
                 .andExpect(jsonPath("$.totalSize").value(1024))
                 .andExpect(jsonPath("$.assetsToDelete", hasSize(1)))
                 .andExpect(jsonPath("$.assetsToDelete[0].path").value("com/example/lib/1.0/lib-1.0.jar"));
+    }
+
+    @Test
+    void preview_worksBeforeThePolicyIsSaved_andCountsMoreThanItLists() throws Exception {
+        var repo = createRepositoryEntity("maven-releases");
+        when(repositoryJpaRepository.findByName("maven-releases")).thenReturn(Optional.of(repo));
+        var stored = IntStream.range(0, 1200)
+                .mapToObj(i -> createAssetEntity(repo.getId(), "old/%04d.jar".formatted(i), 10L))
+                .toList();
+        when(assetJpaRepository.findByRepositoryIdOrderByPath(eq(repo.getId()), any())).thenReturn(stored);
+
+        mockMvc.perform(post("/api/v1/cleanup-policies/preview")
+                        .param("repository", "maven-releases")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"criteria\": {\"regex\": \"old/.*\"}}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.count").value(1200))
+                .andExpect(jsonPath("$.totalSize").value(12000))
+                .andExpect(jsonPath("$.assetsToDelete", hasSize(1000)));
+        mockMvc.perform(post("/api/v1/cleanup-policies/preview")
+                        .param("repository", "maven-releases")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"criteria\": {\"regex\": \"old/(\"}}"))
+                .andExpect(status().isBadRequest());
+        verify(cleanupPolicyRepository, never()).saveAndFlush(any());
     }
 
     @Test

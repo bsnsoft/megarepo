@@ -7,13 +7,16 @@ import de.bsnsoft.megarepo.core.format.FormatResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.CreatedResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.ErrorResponse;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
+import de.bsnsoft.megarepo.core.storage.BlobContent;
 import de.bsnsoft.megarepo.format.maven.metadata.MavenMetadataGenerator;
+import de.bsnsoft.megarepo.format.maven.policy.ValidationException;
 import de.bsnsoft.megarepo.format.maven.pom.PomParser;
+import de.bsnsoft.megarepo.repository.assets.AssetStore;
+import de.bsnsoft.megarepo.repository.assets.AssetUpload;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -29,8 +32,8 @@ import java.util.regex.Pattern;
  *
  * <p>Accepts one or more asset files plus GAV coordinates. Coordinates can
  * alternatively be derived from an uploaded POM ({@code .pom} asset). After
- * storing the assets through the same validation/storage pipeline as
- * {@code mvn deploy} ({@link MavenRequestHandler#putContent}), the
+ * storing the assets with the same validation as {@code mvn deploy}
+ * ({@link MavenRequestHandler#uploadOf}), the
  * {@code maven-metadata.xml} for the artifact is regenerated — something a
  * Maven client normally does itself during deploy.
  *
@@ -48,14 +51,17 @@ public class MavenUploadHandler implements ComponentUploadHandler {
     private static final Pattern COORDINATE_PATTERN = Pattern.compile("[a-zA-Z0-9._-]+");
 
     private final MavenRequestHandler requestHandler;
+    private final AssetStore assetStore;
     private final MavenMetadataGenerator metadataGenerator;
     private final PomParser pomParser;
 
     public MavenUploadHandler(
             MavenRequestHandler requestHandler,
+            AssetStore assetStore,
             MavenMetadataGenerator metadataGenerator,
             PomParser pomParser) {
         this.requestHandler = requestHandler;
+        this.assetStore = assetStore;
         this.metadataGenerator = metadataGenerator;
         this.pomParser = pomParser;
     }
@@ -116,70 +122,47 @@ public class MavenUploadHandler implements ComponentUploadHandler {
                 ? assetPath(basePath, artifactId, version, null, "pom")
                 : null;
 
-        // Refuse the upload as a whole rather than halfway through
-        List<String> paths = new ArrayList<>(targets.keySet());
-        if (generatedPomPath != null) {
-            paths.add(generatedPomPath);
-        }
-        for (String path : paths) {
-            Optional<FormatResponse> refusal = requestHandler.refuseStore(repo, path);
-            if (refusal.isPresent()) {
-                return refusal.get();
+        // Stored together: either all of them or none
+        List<AssetUpload> uploads = new ArrayList<>();
+        try {
+            for (Map.Entry<String, UploadFile> target : targets.entrySet()) {
+                UploadFile file = target.getValue();
+                uploads.add(requestHandler.uploadOf(
+                        repo,
+                        target.getKey(),
+                        file.contentType() != null ? file.contentType() : "application/octet-stream",
+                        file.content(),
+                        upload.username(),
+                        upload.clientIp()));
             }
-        }
-        paths.forEach(path -> requestHandler.askFirewall(repo, path));
-
-        // Store all uploaded assets through the regular deploy pipeline
-        for (Map.Entry<String, UploadFile> target : targets.entrySet()) {
-            FormatResponse stored = storeFile(repo, target.getKey(), target.getValue(), upload);
-            if (!(stored instanceof CreatedResponse)) {
-                return stored;
+            if (generatedPomPath != null) {
+                uploads.add(requestHandler.uploadOf(
+                        repo,
+                        generatedPomPath,
+                        "application/xml",
+                        BlobContent.of(generateMinimalPom(groupId, artifactId, version)),
+                        upload.username(),
+                        upload.clientIp()));
             }
+        } catch (ValidationException e) {
+            return new ErrorResponse(400, e.getMessage());
         }
-
-        if (generatedPomPath != null) {
-            byte[] pom = generateMinimalPom(groupId, artifactId, version);
-            FormatResponse stored = requestHandler.putContent(
-                    repo,
-                    generatedPomPath,
-                    new ByteArrayInputStream(pom),
-                    pom.length,
-                    "application/xml",
-                    upload.username(),
-                    upload.clientIp());
-            if (!(stored instanceof CreatedResponse)) {
-                return stored;
-            }
+        FormatResponse stored = assetStore.store(uploads, components -> {});
+        if (!(stored instanceof CreatedResponse)) {
+            return stored;
         }
 
         // Regenerate maven-metadata.xml — a Maven client uploads this itself
         // during `mvn deploy`, manual uploads must trigger it server-side.
-        metadataGenerator.generateMetadata(repo.id(), repo.blobStoreName(), groupId, artifactId);
+        metadataGenerator.generateMetadata(repo, groupId, artifactId);
         if (version.endsWith("-SNAPSHOT")) {
-            metadataGenerator.generateSnapshotMetadata(
-                    repo.id(), repo.blobStoreName(), groupId, artifactId, version);
+            metadataGenerator.generateSnapshotMetadata(repo, groupId, artifactId, version);
         }
 
         log.info(
                 "Manual upload of {}:{}:{} ({} file(s)) to repository {}",
                 groupId, artifactId, version, upload.files().size(), repo.name());
         return new CreatedResponse(mainPath != null ? mainPath : basePath, Map.of());
-    }
-
-    private FormatResponse storeFile(
-            RepositoryConfig repo, String path, UploadFile file, ComponentUpload upload) {
-        try (InputStream in = file.content().open()) {
-            return requestHandler.putContent(
-                    repo,
-                    path,
-                    in,
-                    file.size(),
-                    file.contentType() != null ? file.contentType() : "application/octet-stream",
-                    upload.username(),
-                    upload.clientIp());
-        } catch (IOException e) {
-            return new ErrorResponse(400, "Failed to read uploaded file '" + file.filename() + "': " + e.getMessage());
-        }
     }
 
     private UploadFile findPomFile(ComponentUpload upload) {

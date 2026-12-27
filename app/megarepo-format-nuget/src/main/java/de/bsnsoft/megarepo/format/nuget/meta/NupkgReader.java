@@ -1,5 +1,8 @@
 package de.bsnsoft.megarepo.format.nuget.meta;
 
+import javax.xml.XMLConstants;
+import javax.xml.parsers.DocumentBuilderFactory;
+import javax.xml.parsers.ParserConfigurationException;
 import org.springframework.stereotype.Component;
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
@@ -7,11 +10,9 @@ import org.w3c.dom.Node;
 import org.w3c.dom.NodeList;
 import org.xml.sax.SAXException;
 
-import javax.xml.XMLConstants;
-import javax.xml.parsers.DocumentBuilderFactory;
-import javax.xml.parsers.ParserConfigurationException;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.zip.ZipEntry;
@@ -39,8 +40,8 @@ public class NupkgReader {
      * @throws IOException if the file is not a valid ZIP, has no root-level
      *                     nuspec, or the manifest is not parseable
      */
-    public NupkgContent read(byte[] nupkgData) throws IOException {
-        byte[] nuspecBytes = extractNuspec(nupkgData);
+    public NupkgContent read(InputStream nupkg) throws IOException {
+        byte[] nuspecBytes = extractNuspec(nupkg);
         if (nuspecBytes == null) {
             throw new IOException("Package contains no root-level .nuspec manifest — not a valid .nupkg");
         }
@@ -48,8 +49,8 @@ public class NupkgReader {
         return new NupkgContent(metadata, nuspecBytes);
     }
 
-    private byte[] extractNuspec(byte[] nupkgData) throws IOException {
-        try (ZipInputStream zip = new ZipInputStream(new ByteArrayInputStream(nupkgData))) {
+    private byte[] extractNuspec(InputStream nupkg) throws IOException {
+        try (ZipInputStream zip = new ZipInputStream(nupkg)) {
             ZipEntry entry;
             while ((entry = zip.getNextEntry()) != null) {
                 String name = entry.getName();

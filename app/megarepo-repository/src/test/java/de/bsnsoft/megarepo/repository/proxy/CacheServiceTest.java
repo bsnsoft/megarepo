@@ -2,14 +2,11 @@ package de.bsnsoft.megarepo.repository.proxy;
 
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.core.repository.RepositoryType;
-import de.bsnsoft.megarepo.core.storage.BlobRef;
-import de.bsnsoft.megarepo.core.storage.BlobStore;
 import de.bsnsoft.megarepo.database.entity.AssetEntity;
 import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.database.repository.NegativeCacheJpaRepository;
-import de.bsnsoft.megarepo.repository.UnreferencedBlobs;
+import de.bsnsoft.megarepo.repository.assets.AssetStore;
 import de.bsnsoft.megarepo.repository.proxy.CacheService.CacheInfo;
-import de.bsnsoft.megarepo.storage.BlobStoreManager;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -19,15 +16,12 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -41,10 +35,7 @@ class CacheServiceTest {
     private NegativeCacheJpaRepository negativeCacheRepository;
 
     @Mock
-    private BlobStoreManager blobStoreManager;
-
-    @Mock
-    private BlobStore blobStore;
+    private AssetStore assetStore;
 
     private CacheService service;
 
@@ -52,8 +43,7 @@ class CacheServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new CacheService(
-                assetRepository, negativeCacheRepository, new UnreferencedBlobs(assetRepository, blobStoreManager));
+        service = new CacheService(assetRepository, negativeCacheRepository, assetStore);
     }
 
     @Test
@@ -98,111 +88,32 @@ class CacheServiceTest {
     }
 
     @Test
-    void invalidateAsset_existingAsset_deletesAndReturnsTrue() {
+    void invalidateAsset_reportsWhetherItWasThere() {
         RepositoryConfig repo = createProxyRepo();
-        String path = "com/example/artifact-1.0.jar";
-        AssetEntity asset = createAsset(path, "default@blob-123");
+        when(assetStore.delete(REPO_ID, "com/example/artifact-1.0.jar")).thenReturn(true);
 
-        when(assetRepository.findByRepositoryIdAndPath(REPO_ID, path)).thenReturn(Optional.of(asset));
-        when(blobStoreManager.get("default")).thenReturn(blobStore);
-        when(blobStore.delete(any(BlobRef.class))).thenReturn(true);
-
-        boolean result = service.invalidateAsset(repo, path);
-
-        assertTrue(result);
-        verify(assetRepository).delete(asset);
-        verify(blobStore).delete(new BlobRef("default", "blob-123"));
-    }
-
-    @Test
-    void invalidateAsset_notFound_returnsFalse() {
-        RepositoryConfig repo = createProxyRepo();
-        String path = "com/example/nonexistent.jar";
-
-        when(assetRepository.findByRepositoryIdAndPath(REPO_ID, path)).thenReturn(Optional.empty());
-
-        boolean result = service.invalidateAsset(repo, path);
-
-        assertFalse(result);
-        verify(assetRepository, never()).delete(any(AssetEntity.class));
+        assertTrue(service.invalidateAsset(repo, "com/example/artifact-1.0.jar"));
+        assertFalse(service.invalidateAsset(repo, "com/example/nonexistent.jar"));
     }
 
     @Test
     void invalidateAll_deletesAllAssetsAndNegativeCache() {
-        RepositoryConfig repo = createProxyRepo();
-        AssetEntity asset1 = createAsset("path1.jar", "default@blob-1");
-        AssetEntity asset2 = createAsset("path2.jar", "default@blob-2");
+        when(assetStore.deleteAll(REPO_ID)).thenReturn(2);
 
-        when(assetRepository.findAllByRepositoryId(REPO_ID)).thenReturn(List.of(asset1, asset2));
-        when(blobStoreManager.get("default")).thenReturn(blobStore);
-        when(blobStore.delete(any(BlobRef.class))).thenReturn(true);
+        assertEquals(2, service.invalidateAll(createProxyRepo()));
 
-        int count = service.invalidateAll(repo);
-
-        assertEquals(2, count);
-        verify(assetRepository).deleteAll(List.of(asset1, asset2));
-        verify(negativeCacheRepository).deleteByRepositoryId(REPO_ID);
-        verify(blobStore).delete(new BlobRef("default", "blob-1"));
-        verify(blobStore).delete(new BlobRef("default", "blob-2"));
-    }
-
-    @Test
-    void invalidateAll_emptyRepo_returnsZero() {
-        RepositoryConfig repo = createProxyRepo();
-
-        when(assetRepository.findAllByRepositoryId(REPO_ID)).thenReturn(List.of());
-
-        int count = service.invalidateAll(repo);
-
-        assertEquals(0, count);
         verify(negativeCacheRepository).deleteByRepositoryId(REPO_ID);
     }
 
     @Test
-    void invalidateByPattern_matchingAssets_deleted() {
-        RepositoryConfig repo = createProxyRepo();
+    void invalidateByPattern_deletesTheMatchingAssets() {
         AssetEntity snapshot1 = createAsset("com/example/1.0-SNAPSHOT/artifact.jar", "default@blob-s1");
         AssetEntity release1 = createAsset("com/example/1.0/artifact.jar", "default@blob-r1");
         AssetEntity snapshot2 = createAsset("com/other/2.0-SNAPSHOT/other.jar", "default@blob-s2");
+        when(assetRepository.findAllByRepositoryId(REPO_ID)).thenReturn(List.of(snapshot1, release1, snapshot2));
+        when(assetStore.deleteAll(List.of(snapshot1.getId(), snapshot2.getId()))).thenReturn(2);
 
-        when(assetRepository.findAllByRepositoryId(REPO_ID))
-                .thenReturn(List.of(snapshot1, release1, snapshot2));
-        when(blobStoreManager.get("default")).thenReturn(blobStore);
-        when(blobStore.delete(any(BlobRef.class))).thenReturn(true);
-
-        int count = service.invalidateByPattern(repo, ".*SNAPSHOT.*");
-
-        assertEquals(2, count);
-        verify(blobStore).delete(new BlobRef("default", "blob-s1"));
-        verify(blobStore).delete(new BlobRef("default", "blob-s2"));
-        verify(blobStore, never()).delete(new BlobRef("default", "blob-r1"));
-    }
-
-    @Test
-    void invalidateByPattern_noMatches_returnsZero() {
-        RepositoryConfig repo = createProxyRepo();
-        AssetEntity release = createAsset("com/example/1.0/artifact.jar", "default@blob-r1");
-
-        when(assetRepository.findAllByRepositoryId(REPO_ID)).thenReturn(List.of(release));
-
-        int count = service.invalidateByPattern(repo, ".*SNAPSHOT.*");
-
-        assertEquals(0, count);
-    }
-
-    @Test
-    void invalidateAsset_blobDeleteFails_stillDeletesAsset() {
-        RepositoryConfig repo = createProxyRepo();
-        String path = "com/example/artifact-1.0.jar";
-        AssetEntity asset = createAsset(path, "default@blob-123");
-
-        when(assetRepository.findByRepositoryIdAndPath(REPO_ID, path)).thenReturn(Optional.of(asset));
-        when(blobStoreManager.get("default")).thenThrow(new IllegalArgumentException("Blob store not found"));
-
-        boolean result = service.invalidateAsset(repo, path);
-
-        assertTrue(result);
-        verify(assetRepository).delete(asset);
+        assertEquals(2, service.invalidateByPattern(createProxyRepo(), ".*SNAPSHOT.*"));
     }
 
     private RepositoryConfig createProxyRepo() {

@@ -10,7 +10,13 @@ import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.database.repository.CleanupPolicyJpaRepository;
 import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
 import de.bsnsoft.megarepo.database.repository.RepositoryJpaRepository;
-import de.bsnsoft.megarepo.repository.UnreferencedBlobs;
+import de.bsnsoft.megarepo.repository.DownloadTracker;
+import de.bsnsoft.megarepo.repository.assets.AssetContents;
+import de.bsnsoft.megarepo.repository.assets.AssetRows;
+import de.bsnsoft.megarepo.repository.assets.AssetStore;
+import de.bsnsoft.megarepo.repository.assets.BlobDeletions;
+import de.bsnsoft.megarepo.repository.assets.StorageProperties;
+import de.bsnsoft.megarepo.repository.firewall.FirewallUploadGate;
 import de.bsnsoft.megarepo.storage.BlobStoreManager;
 import de.bsnsoft.megarepo.tasks.TaskDatabase;
 import de.bsnsoft.megarepo.tasks.TaskRunner;
@@ -22,9 +28,10 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
-import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
 
 import java.sql.SQLException;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
@@ -57,10 +64,12 @@ class CleanupTaskTest {
     @Autowired private RepositoryJpaRepository repositories;
     @Autowired private CleanupPolicyJpaRepository policies;
     @Autowired private JdbcTemplate jdbcTemplate;
-    @Autowired private TransactionTemplate transactionTemplate;
+    @Autowired private PlatformTransactionManager transactionManager;
 
     private final List<String> deletedBlobs = new ArrayList<>();
     private final BlobStore blobStore = mock(BlobStore.class);
+    private BlobDeletions blobDeletions;
+    private AssetStore assetStore;
     private CleanupTask cleanup;
     private UUID repositoryId;
 
@@ -77,10 +86,15 @@ class CleanupTaskTest {
         when(blobStoreManager.get("default")).thenReturn(blobStore);
         when(blobStore.delete(any())).thenAnswer(call -> deletedBlobs.add(
                 call.getArgument(0, BlobRef.class).toExternalForm()));
+        jdbcTemplate.update("DELETE FROM blob_deletions");
+        blobDeletions = new BlobDeletions(
+                jdbcTemplate, transactionManager, blobStoreManager, new StorageProperties(Duration.ZERO, false));
+        assetStore = new AssetStore(
+                blobStoreManager, new AssetContents(blobStoreManager), blobDeletions, new AssetRows(jdbcTemplate),
+                assets, mock(FirewallUploadGate.class), mock(DownloadTracker.class), transactionManager);
         cleanup = new CleanupTask(
-                new CleanupPolicyEvaluator(), policies, assets, components, repositories,
-                new UnreferencedBlobs(assets, blobStoreManager), transactionTemplate, new CleanupAssignments(jdbcTemplate),
-                mock(TaskRunner.class));
+                new CleanupSelection(new CleanupPolicyEvaluator(), assets, components), policies, repositories,
+                assetStore, new CleanupAssignments(jdbcTemplate), mock(TaskRunner.class));
     }
 
     /** Each page used to be found by its number, and every deletion moved unseen assets to a page already done. */
@@ -91,7 +105,7 @@ class CleanupTaskTest {
         assets.saveAll(IntStream.range(0, 1750).mapToObj(i -> asset("old/%05d".formatted(i))).toList());
         assets.saveAll(IntStream.range(0, 700).mapToObj(i -> asset("new/%05d".formatted(i))).toList());
 
-        cleanup.execute();
+        cleanUp();
 
         assertThat(assets.findAll()).hasSize(700).allMatch(asset -> asset.getPath().startsWith("new/"));
         assertThat(deletedBlobs).hasSize(1750);
@@ -106,7 +120,7 @@ class CleanupTaskTest {
         doAnswer(call -> rowsAtDeletion.add(committedRowsUsing(call.getArgument(0, BlobRef.class).toExternalForm())))
                 .when(blobStore).delete(any());
 
-        cleanup.execute();
+        cleanUp();
 
         assertThat(rowsAtDeletion).hasSize(5).containsOnly(0L);
     }
@@ -130,6 +144,7 @@ class CleanupTaskTest {
             jdbcTemplate.execute("DROP FUNCTION refuse()");
         }
 
+        blobDeletions.purge();
         assertThat(assets.count()).isEqualTo(5);
         assertThat(deletedBlobs).isEmpty();
     }
@@ -145,7 +160,7 @@ class CleanupTaskTest {
         other.setBlobRef(shared.getBlobRef());
         assets.save(other);
 
-        cleanup.execute();
+        cleanUp();
 
         assertThat(assets.findAll()).extracting(AssetEntity::getPath).containsExactly("keep/shared");
         assertThat(deletedBlobs).isEmpty();
@@ -160,7 +175,7 @@ class CleanupTaskTest {
         second.setBlobRef(first.getBlobRef());
         assets.save(second);
 
-        cleanup.execute();
+        cleanUp();
 
         assertThat(assets.count()).isZero();
         assertThat(deletedBlobs).contains(first.getBlobRef()).containsOnly(first.getBlobRef());
@@ -176,8 +191,9 @@ class CleanupTaskTest {
         var newBlob = newBlobRef();
         jdbcTemplate.update("UPDATE assets SET blob_ref = ? WHERE id = ?", newBlob, first.getId());
 
-        assertThat(assets.deleteIfUnchanged(seen.getId(), seen.getBlobRef(), seen.getUpdatedAt())).isZero();
-        assertThat(assets.deleteIfUnchanged(seen.getId(), newBlob, seen.getUpdatedAt())).isEqualTo(1);
+        assertThat(assetStore.deleteUnchanged(List.of(seen))).isEmpty();
+        seen.setBlobRef(newBlob);
+        assertThat(assetStore.deleteUnchanged(List.of(seen))).hasSize(1);
     }
 
     @Test
@@ -188,7 +204,7 @@ class CleanupTaskTest {
         asset.setBlobRef(null);
         assets.save(asset);
 
-        cleanup.execute();
+        cleanUp();
 
         assertThat(assets.count()).isZero();
         assertThat(deletedBlobs).isEmpty();
@@ -216,7 +232,7 @@ class CleanupTaskTest {
             }).toList());
         }
 
-        cleanup.execute();
+        cleanUp();
 
         assertThat(assets.findAll()).hasSize(600)
                 .allMatch(asset -> asset.getPath().startsWith("v3/") || asset.getPath().startsWith("v4/"));
@@ -233,6 +249,12 @@ class CleanupTaskTest {
         assertThatThrownBy(cleanup::execute).isInstanceOf(CancellationException.class);
         assertThat(Thread.interrupted()).isFalse();
         assertThat(assets.count()).isEqualTo(1);
+    }
+
+    /** The cleanup, and what the task "Compact blob store" does when the grace period is over. */
+    private void cleanUp() {
+        cleanup.execute();
+        blobDeletions.purge();
     }
 
     private static long committedRowsUsing(String blobRef) throws SQLException {

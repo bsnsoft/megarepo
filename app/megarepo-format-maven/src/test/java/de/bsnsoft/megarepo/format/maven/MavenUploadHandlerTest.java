@@ -7,17 +7,24 @@ import de.bsnsoft.megarepo.core.format.FormatResponse.CreatedResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.ErrorResponse;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.core.repository.RepositoryType;
+import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
+import de.bsnsoft.megarepo.format.maven.checksum.ChecksumFileHandler;
 import de.bsnsoft.megarepo.format.maven.metadata.MavenMetadataGenerator;
+import de.bsnsoft.megarepo.format.maven.metadata.MavenMetadataMerger;
+import de.bsnsoft.megarepo.format.maven.policy.LayoutValidator;
+import de.bsnsoft.megarepo.format.maven.policy.VersionPolicyEnforcer;
 import de.bsnsoft.megarepo.format.maven.pom.PomParser;
+import de.bsnsoft.megarepo.repository.assets.AssetStore;
+import de.bsnsoft.megarepo.repository.assets.AssetUpload;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.Captor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.io.ByteArrayInputStream;
-import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
@@ -25,15 +32,14 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class MavenUploadHandlerTest {
@@ -43,20 +49,28 @@ class MavenUploadHandlerTest {
             REPO_ID, "maven-releases", "maven2", RepositoryType.HOSTED, true, "default", Map.of());
 
     @Mock
-    private MavenRequestHandler requestHandler;
+    private AssetStore assetStore;
 
     @Mock
     private MavenMetadataGenerator metadataGenerator;
+
+    @Captor
+    private ArgumentCaptor<List<AssetUpload>> uploads;
 
     private MavenUploadHandler handler;
 
     @BeforeEach
     void setUp() {
-        handler = new MavenUploadHandler(requestHandler, metadataGenerator, new PomParser());
-        lenient()
-                .when(requestHandler.putContent(
-                        eq(REPO), anyString(), any(InputStream.class), anyLong(), anyString(), any(), any()))
-                .thenAnswer(invocation -> new CreatedResponse(invocation.getArgument(1), Map.of()));
+        var requestHandler = new MavenRequestHandler(
+                mock(AssetJpaRepository.class), assetStore, new MavenCoordinateExtractor(),
+                mock(ChecksumFileHandler.class), new VersionPolicyEnforcer(), new LayoutValidator(),
+                mock(MavenMetadataMerger.class), metadataGenerator);
+        handler = new MavenUploadHandler(requestHandler, assetStore, metadataGenerator, new PomParser());
+        lenient().when(assetStore.store(uploads.capture(), any())).thenReturn(new CreatedResponse("first", Map.of()));
+    }
+
+    private List<String> storedPaths() {
+        return uploads.getValue().stream().map(AssetUpload::path).toList();
     }
 
     private static UploadFile file(String fieldName, String filename, byte[] content) {
@@ -83,19 +97,11 @@ class MavenUploadHandlerTest {
         assertInstanceOf(CreatedResponse.class, result);
         assertEquals("com/example/my-lib/1.0.0/my-lib-1.0.0.jar", ((CreatedResponse) result).path());
 
-        verify(requestHandler)
-                .putContent(
-                        eq(REPO),
-                        eq("com/example/my-lib/1.0.0/my-lib-1.0.0.jar"),
-                        any(InputStream.class),
-                        eq(3L),
-                        anyString(),
-                        eq("admin"),
-                        eq("127.0.0.1"));
+        assertEquals(List.of("com/example/my-lib/1.0.0/my-lib-1.0.0.jar"), storedPaths());
         // metadata is regenerated server-side — a maven client would have uploaded it itself
-        verify(metadataGenerator).generateMetadata(REPO_ID, "default", "com.example", "my-lib");
+        verify(metadataGenerator).generateMetadata(REPO, "com.example", "my-lib");
         verify(metadataGenerator, never())
-                .generateSnapshotMetadata(any(), anyString(), anyString(), anyString(), anyString());
+                .generateSnapshotMetadata(any(), anyString(), anyString(), anyString());
     }
 
     @Test
@@ -112,15 +118,7 @@ class MavenUploadHandlerTest {
                         file("asset0", "whatever.bin", new byte[] {1})));
 
         assertInstanceOf(CreatedResponse.class, result);
-        verify(requestHandler)
-                .putContent(
-                        eq(REPO),
-                        eq("com/example/my-lib/1.0.0/my-lib-1.0.0-sources.jar"),
-                        any(InputStream.class),
-                        anyLong(),
-                        anyString(),
-                        any(),
-                        any());
+        assertEquals(List.of("com/example/my-lib/1.0.0/my-lib-1.0.0-sources.jar"), storedPaths());
     }
 
     @Test
@@ -138,16 +136,8 @@ class MavenUploadHandlerTest {
         var result = handler.handleUpload(REPO, upload(Map.of(), file("asset0", "widget-2.5.pom", pom)));
 
         assertInstanceOf(CreatedResponse.class, result);
-        verify(requestHandler)
-                .putContent(
-                        eq(REPO),
-                        eq("org/acme/widget/2.5/widget-2.5.pom"),
-                        any(InputStream.class),
-                        anyLong(),
-                        anyString(),
-                        any(),
-                        any());
-        verify(metadataGenerator).generateMetadata(REPO_ID, "default", "org.acme", "widget");
+        assertEquals(List.of("org/acme/widget/2.5/widget-2.5.pom"), storedPaths());
+        verify(metadataGenerator).generateMetadata(REPO, "org.acme", "widget");
     }
 
     @Test
@@ -164,10 +154,9 @@ class MavenUploadHandlerTest {
 
         assertInstanceOf(CreatedResponse.class, result);
 
-        ArgumentCaptor<String> pathCaptor = ArgumentCaptor.forClass(String.class);
-        verify(requestHandler, org.mockito.Mockito.times(2))
-                .putContent(eq(REPO), pathCaptor.capture(), any(InputStream.class), anyLong(), anyString(), any(), any());
-        assertTrue(pathCaptor.getAllValues().contains("com/example/my-lib/1.0.0/my-lib-1.0.0.pom"));
+        assertEquals(
+                List.of("com/example/my-lib/1.0.0/my-lib-1.0.0.jar", "com/example/my-lib/1.0.0/my-lib-1.0.0.pom"),
+                storedPaths());
     }
 
     @Test
@@ -179,9 +168,9 @@ class MavenUploadHandlerTest {
                         file("asset0", "my-lib-1.1-SNAPSHOT.jar", new byte[] {1})));
 
         assertInstanceOf(CreatedResponse.class, result);
-        verify(metadataGenerator).generateMetadata(REPO_ID, "default", "com.example", "my-lib");
+        verify(metadataGenerator).generateMetadata(REPO, "com.example", "my-lib");
         verify(metadataGenerator)
-                .generateSnapshotMetadata(REPO_ID, "default", "com.example", "my-lib", "1.1-SNAPSHOT");
+                .generateSnapshotMetadata(REPO, "com.example", "my-lib", "1.1-SNAPSHOT");
     }
 
     @Test
@@ -215,9 +204,7 @@ class MavenUploadHandlerTest {
 
     @Test
     void upload_storeFails_propagatesErrorAndSkipsMetadata() {
-        org.mockito.Mockito.when(requestHandler.putContent(
-                        eq(REPO), anyString(), any(InputStream.class), anyLong(), anyString(), any(), any()))
-                .thenReturn(new ErrorResponse(400, "version policy violation"));
+        when(assetStore.store(any(), any())).thenReturn(new ErrorResponse(400, "read only"));
 
         FormatResponse result = handler.handleUpload(
                 REPO,
@@ -227,5 +214,21 @@ class MavenUploadHandlerTest {
 
         assertInstanceOf(ErrorResponse.class, result);
         verifyNoInteractions(metadataGenerator);
+    }
+
+    @Test
+    void upload_violatingTheVersionPolicy_storesNothing() {
+        var releasesOnly = new RepositoryConfig(
+                REPO_ID, "maven-releases", "maven2", RepositoryType.HOSTED, true, "default",
+                Map.of("maven", Map.of("versionPolicy", "RELEASE")));
+
+        FormatResponse result = handler.handleUpload(
+                releasesOnly,
+                upload(
+                        Map.of("groupId", "com.example", "artifactId", "my-lib", "version", "1.0-SNAPSHOT"),
+                        file("asset0", "my-lib-1.0-SNAPSHOT.jar", new byte[] {1})));
+
+        assertEquals(400, assertInstanceOf(ErrorResponse.class, result).statusCode());
+        verifyNoInteractions(assetStore, metadataGenerator);
     }
 }

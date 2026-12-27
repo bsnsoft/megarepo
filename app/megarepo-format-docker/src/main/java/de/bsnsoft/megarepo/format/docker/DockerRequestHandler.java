@@ -13,18 +13,19 @@ import de.bsnsoft.megarepo.core.format.FormatResponse.NotFoundResponse;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.core.repository.WritePolicy;
 import de.bsnsoft.megarepo.core.storage.Blob;
-import de.bsnsoft.megarepo.core.storage.BlobRef;
 import de.bsnsoft.megarepo.database.entity.AssetEntity;
 import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
+import de.bsnsoft.megarepo.format.docker.DockerAssets.TagExistsException;
+import de.bsnsoft.megarepo.format.docker.DockerAssets.WrongDigestException;
 import de.bsnsoft.megarepo.format.docker.model.DockerManifestList;
 import de.bsnsoft.megarepo.repository.DownloadTracker;
 import de.bsnsoft.megarepo.repository.RepositoryRouter;
-import de.bsnsoft.megarepo.repository.hosted.WritePolicyGuard;
+import de.bsnsoft.megarepo.repository.assets.AssetStore;
+import de.bsnsoft.megarepo.repository.assets.WritePolicyGuard;
 import de.bsnsoft.megarepo.security.auth.AccessTokens;
 import de.bsnsoft.megarepo.security.auth.DockerTokenChallenge;
 import de.bsnsoft.megarepo.security.auth.GuestAuthenticationToken;
 import de.bsnsoft.megarepo.security.auth.JwtTokenProvider;
-import de.bsnsoft.megarepo.storage.BlobStoreManager;
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -48,9 +49,7 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.MessageDigest;
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -101,11 +100,10 @@ public class DockerRequestHandler implements FormatRequestHandler {
     private static final String BLOB_TYPE = "application/octet-stream";
 
     private final AssetJpaRepository assetRepository;
-    private final DockerComponents components;
     private final DockerAssets assets;
     private final DockerUploads uploads;
     private final DockerProxy proxy;
-    private final BlobStoreManager blobStoreManager;
+    private final AssetStore assetStore;
     private final ObjectMapper objectMapper;
     private final JwtTokenProvider jwtTokenProvider;
     private final AccessTokens accessTokens;
@@ -115,22 +113,20 @@ public class DockerRequestHandler implements FormatRequestHandler {
 
     public DockerRequestHandler(
             AssetJpaRepository assetRepository,
-            DockerComponents components,
             DockerAssets assets,
             DockerUploads uploads,
             DockerProxy proxy,
-            BlobStoreManager blobStoreManager,
+            AssetStore assetStore,
             JwtTokenProvider jwtTokenProvider,
             AccessTokens accessTokens,
             AuthenticationProvider authenticationProvider,
             DownloadTracker downloadTracker,
             DockerGroup group) {
         this.assetRepository = assetRepository;
-        this.components = components;
         this.assets = assets;
         this.uploads = uploads;
         this.proxy = proxy;
-        this.blobStoreManager = blobStoreManager;
+        this.assetStore = assetStore;
         this.jwtTokenProvider = jwtTokenProvider;
         this.accessTokens = accessTokens;
         this.authenticationProvider = authenticationProvider;
@@ -567,7 +563,8 @@ public class DockerRequestHandler implements FormatRequestHandler {
 
         // Older versions could delete the content of one row together with another. The same
         // manifest is usually stored under a tag and under its digest.
-        Optional<Blob> stored = open(asset).or(() -> openFirst(copies(repo, asset.getChecksumSha256(), "/manifests/")));
+        Optional<Blob> stored = assetStore.open(asset)
+                .or(() -> openFirst(copies(repo, asset.getChecksumSha256(), "/manifests/")));
         if (stored.isEmpty()) {
             log.error("Manifest {} in '{}' has no content: blob {} is missing",
                     asset.getPath(), repo.name(), asset.getBlobRef());
@@ -607,16 +604,8 @@ public class DockerRequestHandler implements FormatRequestHandler {
         (names.isEmpty() ? List.of(asset) : names).forEach(downloadTracker::recordDownload);
     }
 
-    private Optional<Blob> open(AssetEntity asset) {
-        if (asset.getBlobRef() == null) {
-            return Optional.empty();
-        }
-        BlobRef blobRef = BlobRef.parse(asset.getBlobRef());
-        return blobStoreManager.get(blobRef.blobStoreName()).get(blobRef);
-    }
-
     private Optional<Blob> openFirst(List<AssetEntity> copies) {
-        return copies.stream().map(this::open).flatMap(Optional::stream).findFirst();
+        return copies.stream().map(assetStore::open).flatMap(Optional::stream).findFirst();
     }
 
     /** All manifests, or all blobs, of the repository with this content. */
@@ -642,7 +631,7 @@ public class DockerRequestHandler implements FormatRequestHandler {
      */
     private FormatResponse headBlob(RepositoryConfig repo, String imageName, String digest) {
         AssetEntity asset = findBlob(repo, imageName, digest).stream()
-                .filter(candidate -> assets.hasContent(candidate.getBlobRef()))
+                .filter(candidate -> assetStore.hasContent(candidate.getBlobRef()))
                 .findFirst()
                 .orElse(null);
         if (asset == null) {
@@ -706,23 +695,20 @@ public class DockerRequestHandler implements FormatRequestHandler {
 
             boolean isManifestList = DockerManifestList.isManifestListMediaType(contentType);
 
-            boolean once = repo.writePolicy() == WritePolicy.ALLOW_ONCE;
-            if ((once || repo.replacingDenied()) && movesExistingTag(repo, imageName, reference, digestString)) {
-                String reason = "the tag " + imageName + ":" + reference + " already exists";
-                return once
-                        ? writeRefused(400, "Repository does not allow updating assets: " + repo.name()
-                                + " (" + reason + ")")
-                        : writeRefused(403, WritePolicyGuard.replacingDeniedMessage(repo, reason));
+            boolean mayMoveTag = repo.writePolicy() != WritePolicy.ALLOW_ONCE && !repo.replacingDenied();
+            if (!mayMoveTag && movesExistingTag(repo, imageName, reference, digestString)) {
+                return tagMustStay(repo, imageName, reference);
             }
 
+            String tag = byDigest ? null : reference;
             Set<String> missing = assets.storeManifest(
-                    repo, imageName, byDigest ? null : reference, digestString, contentType, manifestBytes, content,
+                    repo, imageName, tag, digestString, contentType, manifestBytes, content, mayMoveTag,
                     origin(request));
             String requested = RepositoryRouter.requestedRepository(request, repo);
             if (!missing.isEmpty() && !requested.equals(repo.name())) {
                 group.bring(requested, repo, imageName, missing, origin(request));
                 missing = assets.storeManifest(
-                        repo, imageName, byDigest ? null : reference, digestString, contentType, manifestBytes, content,
+                        repo, imageName, tag, digestString, contentType, manifestBytes, content, mayMoveTag,
                         origin(request));
             }
             if (!missing.isEmpty()) {
@@ -732,9 +718,7 @@ public class DockerRequestHandler implements FormatRequestHandler {
                         "blob unknown to registry: " + String.join(", ", missing));
             }
 
-            // Create/update component for this image:tag
             String tagPath = DockerAssets.manifestPath(imageName, reference);
-            components.register(repo, tagPath);
 
             // Parse manifest to log layer/platform info (best-effort)
             parseManifestInfo(manifestBytes, imageName, reference, isManifestList);
@@ -746,10 +730,20 @@ public class DockerRequestHandler implements FormatRequestHandler {
 
             return new CreatedResponse(tagPath, headers);
 
+        } catch (TagExistsException e) {
+            // Another push has been faster than this one.
+            return tagMustStay(repo, imageName, reference);
         } catch (IOException e) {
             log.error("Failed to read manifest upload for {}/{}", imageName, reference, e);
             return DockerErrors.error(500, "UNKNOWN", "Failed to read manifest");
         }
+    }
+
+    private FormatResponse tagMustStay(RepositoryConfig repo, String imageName, String tag) {
+        String reason = "the tag " + imageName + ":" + tag + " already exists";
+        return repo.writePolicy() == WritePolicy.ALLOW_ONCE
+                ? writeRefused(400, "Repository does not allow updating assets: " + repo.name() + " (" + reason + ")")
+                : writeRefused(403, WritePolicyGuard.replacingDeniedMessage(repo, reason));
     }
 
     private static DockerAssets.Origin origin(HttpServletRequest request) {
@@ -864,18 +858,13 @@ public class DockerRequestHandler implements FormatRequestHandler {
             return DockerErrors.error(500, "UNKNOWN", "Failed to complete blob upload");
         }
         try {
-            String computedDigest = computeDigest(upload.file());
-            if (!computedDigest.equals(digest)) {
-                log.warn("Blob digest mismatch: expected={} computed={}", digest, computedDigest);
-                return DockerErrors.error(400, "DIGEST_INVALID", "provided digest does not match uploaded content");
-            }
-            assets.storeBlob(repo, imageName, digest, upload.file(), origin(request));
+            assets.storeBlob(repo, imageName, digest, out -> Files.copy(upload.file(), out), origin(request));
             log.info("Docker blob upload complete: repo={} image={} digest={} size={}",
                     repo.name(), imageName, digest, upload.length());
             return blobCreated(repo, imageName, digest, request);
-        } catch (IOException e) {
-            log.error("Failed to complete blob upload {}", upload.id(), e);
-            return DockerErrors.error(500, "UNKNOWN", "Failed to complete blob upload");
+        } catch (WrongDigestException e) {
+            log.warn("Blob digest mismatch: expected={} computed={}", digest, e.actual());
+            return DockerErrors.error(400, "DIGEST_INVALID", "provided digest does not match uploaded content");
         } finally {
             uploads.discard(upload);
         }
@@ -997,21 +986,6 @@ public class DockerRequestHandler implements FormatRequestHandler {
         }
 
         return headerContentType;
-    }
-
-    /**
-     * Computes the digest by streaming from a file — never loads the full file into memory.
-     */
-    private static String computeDigest(Path file) throws IOException {
-        MessageDigest digest = DockerDigest.newMessageDigest();
-        try (InputStream in = Files.newInputStream(file)) {
-            byte[] buf = new byte[8192];
-            int n;
-            while ((n = in.read(buf)) != -1) {
-                digest.update(buf, 0, n);
-            }
-        }
-        return DockerDigest.of(digest);
     }
 
     private String formatJson(Map<String, ?> map) {

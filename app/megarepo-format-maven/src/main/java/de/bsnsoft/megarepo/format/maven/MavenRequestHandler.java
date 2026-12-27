@@ -8,27 +8,23 @@ import de.bsnsoft.megarepo.core.format.FormatResponse.CreatedResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.ErrorResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.NotFoundResponse;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
-import de.bsnsoft.megarepo.core.storage.Blob;
-import de.bsnsoft.megarepo.core.storage.BlobRef;
-import de.bsnsoft.megarepo.core.storage.BlobStore;
+import de.bsnsoft.megarepo.core.storage.BlobContent;
 import de.bsnsoft.megarepo.database.entity.AssetEntity;
-import de.bsnsoft.megarepo.database.entity.ComponentEntity;
 import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
-import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
 import de.bsnsoft.megarepo.format.maven.checksum.ChecksumFileHandler;
 import de.bsnsoft.megarepo.format.maven.metadata.MavenMetadataGenerator;
-import de.bsnsoft.megarepo.format.maven.metadata.MavenMetadataModel;
 import de.bsnsoft.megarepo.format.maven.metadata.MavenMetadataMerger;
+import de.bsnsoft.megarepo.format.maven.metadata.MavenMetadataModel;
 import de.bsnsoft.megarepo.format.maven.policy.LayoutValidator;
 import de.bsnsoft.megarepo.format.maven.policy.ValidationException;
 import de.bsnsoft.megarepo.format.maven.policy.VersionPolicyEnforcer;
-import de.bsnsoft.megarepo.repository.DownloadTracker;
 import de.bsnsoft.megarepo.repository.RepositoryMetrics;
-import de.bsnsoft.megarepo.repository.firewall.FirewallUploadGate;
-import de.bsnsoft.megarepo.repository.hosted.WritePolicyGuard;
+import de.bsnsoft.megarepo.repository.assets.AssetStore;
+import de.bsnsoft.megarepo.repository.assets.AssetUpload;
+import de.bsnsoft.megarepo.repository.assets.ReplaceRule;
+import de.bsnsoft.megarepo.repository.assets.WritePolicyGuard;
 import de.bsnsoft.megarepo.repository.proxy.ProxyCacheChecker;
 import de.bsnsoft.megarepo.repository.proxy.ProxyFetchService;
-import de.bsnsoft.megarepo.storage.BlobStoreManager;
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -40,7 +36,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HexFormat;
@@ -52,19 +47,16 @@ import java.util.Optional;
 public class MavenRequestHandler implements FormatRequestHandler {
 
     private static final Logger log = LoggerFactory.getLogger(MavenRequestHandler.class);
-    private static final String FORMAT = "maven2";
     private static final String DEFAULT_CONTENT_TYPE = "application/octet-stream";
 
     private final AssetJpaRepository assetRepository;
-    private final ComponentJpaRepository componentRepository;
-    private final BlobStoreManager blobStoreManager;
+    private final AssetStore assetStore;
     private final MavenCoordinateExtractor coordinateExtractor;
     private final ChecksumFileHandler checksumFileHandler;
     private final VersionPolicyEnforcer versionPolicyEnforcer;
     private final LayoutValidator layoutValidator;
     private final MavenMetadataMerger metadataMerger;
     private final MavenMetadataGenerator metadataGenerator;
-    private final FirewallUploadGate firewall;
 
     @Autowired(required = false)
     private ProxyFetchService proxyFetchService;
@@ -72,30 +64,23 @@ public class MavenRequestHandler implements FormatRequestHandler {
     @Autowired(required = false)
     private ProxyCacheChecker proxyCacheChecker;
 
-    @Autowired(required = false)
-    private DownloadTracker downloadTracker;
-
     public MavenRequestHandler(
             AssetJpaRepository assetRepository,
-            ComponentJpaRepository componentRepository,
-            BlobStoreManager blobStoreManager,
+            AssetStore assetStore,
             MavenCoordinateExtractor coordinateExtractor,
             ChecksumFileHandler checksumFileHandler,
             VersionPolicyEnforcer versionPolicyEnforcer,
             LayoutValidator layoutValidator,
             MavenMetadataMerger metadataMerger,
-            MavenMetadataGenerator metadataGenerator,
-            FirewallUploadGate firewall) {
+            MavenMetadataGenerator metadataGenerator) {
         this.assetRepository = assetRepository;
-        this.componentRepository = componentRepository;
-        this.blobStoreManager = blobStoreManager;
+        this.assetStore = assetStore;
         this.coordinateExtractor = coordinateExtractor;
         this.checksumFileHandler = checksumFileHandler;
         this.versionPolicyEnforcer = versionPolicyEnforcer;
         this.layoutValidator = layoutValidator;
         this.metadataMerger = metadataMerger;
         this.metadataGenerator = metadataGenerator;
-        this.firewall = firewall;
     }
 
     @Override
@@ -110,123 +95,63 @@ public class MavenRequestHandler implements FormatRequestHandler {
 
     @Override
     public FormatResponse handleHostedPut(RepositoryConfig repo, String path, HttpServletRequest request) {
+        // Checksums are computed here; an uploaded one is accepted and never stored
+        if (checksumFileHandler.isChecksumPath(path)) {
+            return WritePolicyGuard.refuseWrite(repo).orElseGet(() -> new CreatedResponse(path, Map.of()));
+        }
         try {
-            Optional<FormatResponse> refusal = refuseStore(repo, path);
-            if (refusal.isPresent()) {
-                WritePolicyGuard.drain(request.getInputStream());
-                return refusal.get();
-            }
-            return putContent(
+            return assetStore.store(uploadOf(
                     repo,
                     path,
-                    request.getInputStream(),
-                    request.getContentLengthLong(),
                     determineContentType(request, path),
+                    BlobContent.of(request.getInputStream()),
                     request.getRemoteUser(),
-                    request.getRemoteAddr());
+                    request.getRemoteAddr()));
+        } catch (ValidationException e) {
+            return new ErrorResponse(400, e.getMessage());
         } catch (IOException e) {
             return new ErrorResponse(500, "Failed to read upload: " + e.getMessage());
         }
     }
 
     /**
-     * The refusal if the write policy does not let this path be stored now.
+     * What has to be stored for a file at the given repository path, after full Maven validation
+     * (layout policy, coordinate extraction, version policy). For {@code mvn deploy} and for the
+     * manual upload ({@link MavenUploadHandler}).
      *
-     * <p>Metadata and snapshots are written again with every deployment. Checksums are computed
-     * here and an uploaded one is never stored, so there is nothing it could replace.
+     * @throws ValidationException if the file must not be there
      */
-    Optional<FormatResponse> refuseStore(RepositoryConfig repo, String path) {
-        boolean replaceable = isMetadataPath(path)
-                || checksumFileHandler.isChecksumPath(path)
-                || coordinateExtractor.extractFromPath(path)
-                        .filter(coords -> versionPolicyEnforcer.isSnapshotVersion(coords.version()))
-                        .isPresent();
-        return replaceable
-                ? WritePolicyGuard.refuseWrite(repo)
-                : WritePolicyGuard.refuseStore(repo, assetRepository.findByRepositoryIdAndPath(repo.id(), path));
-    }
-
-    /** Throws if the repository firewall refuses the component. Metadata and checksums are none. */
-    void askFirewall(RepositoryConfig repo, String path) {
-        if (isMetadataPath(path) || checksumFileHandler.isChecksumPath(path)) {
-            return;
-        }
-        coordinateExtractor.extractFromPath(path)
-                .ifPresent(coords -> firewall.check(repo, path, coords, () -> null));
-    }
-
-    /**
-     * Stores content at the given repository path with full Maven validation
-     * (layout policy, coordinate extraction, version policy) — the same logic
-     * a {@code mvn deploy} PUT goes through. Servlet-independent so the
-     * manual upload path ({@link MavenUploadHandler}) can reuse it.
-     */
-    public FormatResponse putContent(
+    AssetUpload uploadOf(
             RepositoryConfig repo,
             String path,
-            InputStream content,
-            long contentLength,
             String contentType,
+            BlobContent content,
             String username,
             String clientIp) {
-        Optional<FormatResponse> refusal = refuseStore(repo, path);
-        if (refusal.isPresent()) {
-            return refusal.get();
-        }
+        AssetUpload upload = new AssetUpload(repo, username, clientIp).file(path, contentType, content);
 
-        // Ignore checksum uploads - we compute checksums, don't store them
-        if (checksumFileHandler.isChecksumPath(path)) {
-            return new CreatedResponse(path, Map.of());
-        }
-
-        // Skip validation for metadata files
+        // Metadata is written again with every deployment. It belongs to no version, so there is
+        // nothing to validate.
         if (isMetadataPath(path)) {
-            return storeAsset(repo, path, content, contentLength, contentType, username, clientIp, null);
+            return upload.replace(ReplaceRule.ALWAYS);
         }
 
-        // Validate layout
-        try {
-            layoutValidator.validatePath(repo, path);
-        } catch (ValidationException e) {
-            return new ErrorResponse(400, e.getMessage());
+        layoutValidator.validatePath(repo, path);
+        ComponentCoordinates coords = coordinateExtractor.extractFromPath(path)
+                .orElseThrow(() -> new ValidationException("Cannot extract Maven coordinates from path: " + path));
+        versionPolicyEnforcer.enforceVersionPolicy(repo, coords.version());
+
+        if (versionPolicyEnforcer.isSnapshotVersion(coords.version())) {
+            upload.replace(ReplaceRule.ALWAYS);
         }
-
-        // Extract coordinates from path
-        Optional<ComponentCoordinates> coordinates = coordinateExtractor.extractFromPath(path);
-        if (coordinates.isEmpty()) {
-            return new ErrorResponse(400, "Cannot extract Maven coordinates from path: " + path);
-        }
-
-        ComponentCoordinates coords = coordinates.get();
-
-        // Enforce version policy (RELEASE vs SNAPSHOT)
-        try {
-            versionPolicyEnforcer.enforceVersionPolicy(repo, coords.version());
-        } catch (ValidationException e) {
-            return new ErrorResponse(400, e.getMessage());
-        }
-
-        askFirewall(repo, path);
-        return storeAsset(repo, path, content, contentLength, contentType, username, clientIp, coords);
+        return upload.component(coords);
     }
 
     @Override
     public FormatResponse handleHostedDelete(RepositoryConfig repo, String path, HttpServletRequest request) {
-        Optional<AssetEntity> assetOpt = assetRepository.findByRepositoryIdAndPath(repo.id(), path);
-        if (assetOpt.isEmpty()) {
+        if (!assetStore.delete(repo.id(), path)) {
             return new NotFoundResponse("Asset not found: " + path);
         }
-
-        AssetEntity asset = assetOpt.get();
-
-        if (asset.getBlobRef() != null) {
-            BlobRef blobRef = BlobRef.parse(asset.getBlobRef());
-            BlobStore blobStore = blobStoreManager.get(repo.blobStoreName());
-            blobStore.delete(blobRef);
-        }
-
-        assetRepository.delete(asset);
-
         return new ContentResponse(InputStream.nullInputStream(), "application/json", 0, Map.of(), Map.of());
     }
 
@@ -248,7 +173,7 @@ public class MavenRequestHandler implements FormatRequestHandler {
                 expired = proxyCacheChecker != null && proxyCacheChecker.isExpired(asset, repo);
             }
             if (!expired) {
-                FormatResponse cached = serveCachedAsset(repo, asset);
+                FormatResponse cached = assetStore.serve(asset);
                 if (!cached.isNotFound()) {
                     log.debug("Maven proxy cache hit for repo={} path={}", repo.name(), path);
                     RepositoryMetrics.countCacheHit();
@@ -281,7 +206,7 @@ public class MavenRequestHandler implements FormatRequestHandler {
         if (response.isServerError()
                 && cachedAsset.isPresent()
                 && cachedAsset.get().getBlobRef() != null) {
-            FormatResponse stale = serveCachedAsset(repo, cachedAsset.get());
+            FormatResponse stale = assetStore.serve(cachedAsset.get());
             if (!stale.isNotFound()) {
                 log.info("Upstream unavailable, serving stale cache for repo={} path={}",
                         repo.name(), cachedAsset.get().getPath());
@@ -364,162 +289,10 @@ public class MavenRequestHandler implements FormatRequestHandler {
         return HexFormat.of().formatHex(hash);
     }
 
-    private FormatResponse storeAsset(
-            RepositoryConfig repo,
-            String path,
-            InputStream inputStream,
-            long contentLength,
-            String contentType,
-            String username,
-            String clientIp,
-            ComponentCoordinates coords) {
-        try {
-            ComponentEntity component = null;
-            if (coords != null) {
-                component = findOrCreateComponent(repo, coords);
-            }
-
-            BlobStore blobStore = blobStoreManager.get(repo.blobStoreName());
-            Map<String, String> headers = Map.of("Content-Type", contentType);
-            BlobRef blobRef;
-
-            if (contentLength > 0) {
-                blobRef = blobStore.store(inputStream, contentLength, headers);
-            } else {
-                blobRef = blobStore.store(inputStream, headers);
-            }
-
-            Optional<Blob> storedBlob = blobStore.get(blobRef);
-            if (storedBlob.isEmpty()) {
-                return new ErrorResponse(500, "Failed to store blob");
-            }
-
-            // Another upload of the same file may have finished while this one was transferred.
-            Optional<FormatResponse> refusal = refuseStore(repo, path);
-            if (refusal.isPresent()) {
-                storedBlob.get().close();
-                blobStore.delete(blobRef);
-                return refusal.get();
-            }
-
-            Instant now = Instant.now();
-            try (Blob blob = storedBlob.get()) {
-                AssetEntity asset =
-                        assetRepository.findByRepositoryIdAndPath(repo.id(), path).orElseGet(() -> {
-                            var newAsset = new AssetEntity();
-                            newAsset.setRepositoryId(repo.id());
-                            newAsset.setPath(path);
-                            newAsset.setFormat(FORMAT);
-                            newAsset.setCreatedAt(now);
-                            return newAsset;
-                        });
-
-                if (component != null) {
-                    asset.setComponentId(component.getId());
-                }
-                asset.setBlobRef(blobRef.toExternalForm());
-                asset.setContentType(contentType);
-                asset.setSize(blob.properties().size());
-                asset.setLastModified(now);
-                asset.setUpdatedAt(now);
-                asset.setCreatedBy(username);
-                asset.setCreatedByIp(clientIp);
-
-                Map<String, String> checksums = blob.properties().checksums();
-                if (checksums != null) {
-                    asset.setChecksumMd5(checksums.get("md5"));
-                    asset.setChecksumSha1(checksums.get("sha1"));
-                    asset.setChecksumSha256(checksums.get("sha256"));
-                    asset.setChecksumSha512(checksums.get("sha512"));
-                }
-
-                assetRepository.save(asset);
-            }
-
-            return new CreatedResponse(path, Map.of());
-
-        } catch (IOException e) {
-            return new ErrorResponse(500, "Failed to read upload: " + e.getMessage());
-        }
-    }
-
     private FormatResponse lookupAsset(RepositoryConfig repo, String path) {
-        Optional<AssetEntity> assetOpt = assetRepository.findByRepositoryIdAndPath(repo.id(), path);
-        if (assetOpt.isEmpty()) {
-            return new NotFoundResponse("Asset not found: " + path);
-        }
-
-        AssetEntity asset = assetOpt.get();
-        if (asset.getBlobRef() == null) {
-            return new NotFoundResponse("Asset has no content: " + path);
-        }
-
-        return serveCachedAsset(repo, asset);
-    }
-
-    private FormatResponse serveCachedAsset(RepositoryConfig repo, AssetEntity asset) {
-        BlobRef blobRef = BlobRef.parse(asset.getBlobRef());
-        BlobStore blobStore = blobStoreManager.get(repo.blobStoreName());
-        Optional<Blob> blobOpt = blobStore.get(blobRef);
-
-        if (blobOpt.isEmpty()) {
-            return new NotFoundResponse("Blob not found for cached asset: " + asset.getPath());
-        }
-
-        Blob blob = blobOpt.get();
-        if (downloadTracker != null) {
-            downloadTracker.recordDownload(asset);
-        }
-
-        String contentType = asset.getContentType() != null ? asset.getContentType() : DEFAULT_CONTENT_TYPE;
-        long size = asset.getSize() != null ? asset.getSize() : blob.properties().size();
-
-        Map<String, String> checksums = buildChecksumMap(asset);
-        return new ContentResponse(blob.inputStream(), contentType, size, Map.of(), checksums);
-    }
-
-    private Map<String, String> buildChecksumMap(AssetEntity asset) {
-        Map<String, String> checksums = new HashMap<>();
-        if (asset.getChecksumMd5() != null) {
-            checksums.put("md5", asset.getChecksumMd5());
-        }
-        if (asset.getChecksumSha1() != null) {
-            checksums.put("sha1", asset.getChecksumSha1());
-        }
-        if (asset.getChecksumSha256() != null) {
-            checksums.put("sha256", asset.getChecksumSha256());
-        }
-        if (asset.getChecksumSha512() != null) {
-            checksums.put("sha512", asset.getChecksumSha512());
-        }
-        return checksums;
-    }
-
-    private ComponentEntity findOrCreateComponent(RepositoryConfig repo, ComponentCoordinates coords) {
-        return componentRepository
-                .findByRepositoryIdAndNamespaceAndNameAndVersion(
-                        repo.id(), coords.namespace(), coords.name(), coords.version())
-                .orElseGet(() -> {
-                    try {
-                        var component = new ComponentEntity();
-                        component.setRepositoryId(repo.id());
-                        component.setFormat(FORMAT);
-                        component.setNamespace(coords.namespace());
-                        component.setName(coords.name());
-                        component.setVersion(coords.version());
-
-                        Instant now = Instant.now();
-                        component.setCreatedAt(now);
-                        component.setUpdatedAt(now);
-                        return componentRepository.save(component);
-                    } catch (org.springframework.dao.DataIntegrityViolationException e) {
-                        // Concurrent insert — component was created by another request (e.g., POM before JAR)
-                        return componentRepository
-                                .findByRepositoryIdAndNamespaceAndNameAndVersion(
-                                        repo.id(), coords.namespace(), coords.name(), coords.version())
-                                .orElseThrow(() -> e);
-                    }
-                });
+        return assetRepository.findByRepositoryIdAndPath(repo.id(), path)
+                .map(assetStore::serve)
+                .orElseGet(() -> new NotFoundResponse("Asset not found: " + path));
     }
 
     private String determineContentType(HttpServletRequest request, String path) {

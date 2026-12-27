@@ -8,7 +8,6 @@ import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.core.repository.RepositoryType;
 import de.bsnsoft.megarepo.core.storage.Blob;
 import de.bsnsoft.megarepo.core.storage.BlobRef;
-import de.bsnsoft.megarepo.core.storage.BlobStore;
 import de.bsnsoft.megarepo.database.entity.AssetEntity;
 import de.bsnsoft.megarepo.database.entity.ComponentEntity;
 import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
@@ -17,7 +16,7 @@ import de.bsnsoft.megarepo.database.repository.NpmDistTagJpaRepository;
 import de.bsnsoft.megarepo.format.npm.scope.ScopedPackageResolver;
 import de.bsnsoft.megarepo.format.npm.upload.NpmTarballReader;
 import de.bsnsoft.megarepo.format.npm.upload.TestTarball;
-import de.bsnsoft.megarepo.storage.BlobStoreManager;
+import de.bsnsoft.megarepo.repository.assets.AssetStore;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -57,10 +56,7 @@ class NpmPackageMetadataBuilderTest {
     private NpmDistTagJpaRepository distTagRepository;
 
     @Mock
-    private BlobStoreManager blobStoreManager;
-
-    @Mock
-    private BlobStore blobStore;
+    private AssetStore assetStore;
 
     private NpmPackageMetadataBuilder builder;
     private final ObjectMapper objectMapper = new ObjectMapper();
@@ -82,7 +78,7 @@ class NpmPackageMetadataBuilderTest {
         builder = new NpmPackageMetadataBuilder(
                 new NpmHostedPackages(componentRepository, assetRepository, new ScopedPackageResolver()),
                 new NpmManifestBackfill(
-                        componentRepository, assetRepository, blobStoreManager, new NpmTarballReader()),
+                        componentRepository, assetRepository, assetStore, new NpmTarballReader()),
                 new NpmDistTags(distTagRepository));
     }
 
@@ -134,7 +130,7 @@ class NpmPackageMetadataBuilderTest {
         assertEquals("^2.0.0", document("pkg", true).at("/versions/1.0.0/dependencies/dep").asText());
         assertEquals("cli.js", document("pkg", false).at("/versions/1.0.0/bin/pkg").asText());
 
-        verify(blobStore).get(any()); // once for both documents
+        verify(assetStore).open(any(AssetEntity.class)); // once for both documents
         verify(componentRepository).addAttributesIfAbsent(
                 eq(component.getId()), eq("manifest"), contains("\"dep\":\"^2.0.0\""));
     }
@@ -151,7 +147,7 @@ class NpmPackageMetadataBuilderTest {
         assertEquals("from publish", json.at("/versions/1.0.0/description").asText());
         assertEquals("abc123sha1", json.at("/versions/1.0.0/dist/shasum").asText());
         assertEquals("^1.0.0", json.at("/versions/1.1.0/dependencies/dep").asText());
-        verify(blobStore).get(any());
+        verify(assetStore).open(any(AssetEntity.class));
         verify(componentRepository).addAttributesIfAbsent(
                 eq(broken.getId()), eq("manifest"), contains("manifestError"));
     }
@@ -159,11 +155,9 @@ class NpmPackageMetadataBuilderTest {
     @Test
     void buildMetadata_unreachableBlobStore_isTriedAgain() throws IOException {
         givenVersions("pkg", version("pkg", "1.0.0", Map.of()));
-        when(blobStoreManager.get("default"))
+        when(assetStore.open(any(AssetEntity.class)))
                 .thenThrow(new IllegalStateException("not mounted"))
-                .thenReturn(blobStore);
-        when(blobStore.get(any())).thenAnswer(call -> blob(TestTarball.withPackageJson(
-                "{\"dependencies\":{\"dep\":\"^2.0.0\"}}")));
+                .thenAnswer(call -> blob(TestTarball.withPackageJson("{\"dependencies\":{\"dep\":\"^2.0.0\"}}")));
 
         assertTrue(document("pkg", false).at("/versions/1.0.0/dependencies").isMissingNode());
         verify(componentRepository, never()).addAttributesIfAbsent(any(), any(), any());
@@ -231,8 +225,7 @@ class NpmPackageMetadataBuilderTest {
     }
 
     private void givenTarball(byte[] tarball) {
-        when(blobStoreManager.get("default")).thenReturn(blobStore);
-        when(blobStore.get(any())).thenAnswer(call -> blob(tarball));
+        when(assetStore.open(any(AssetEntity.class))).thenAnswer(call -> blob(tarball));
     }
 
     private static Optional<Blob> blob(byte[] content) {

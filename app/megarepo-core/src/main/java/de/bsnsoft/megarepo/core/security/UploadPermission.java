@@ -9,8 +9,8 @@ import jakarta.servlet.http.HttpServletRequest;
  *
  * <p>The chain knows who is asking, but not whether the file is there already; which file an
  * upload becomes is only known to the format, sometimes after reading the body. So the chain
- * leaves a note on the request, and {@code WritePolicyGuard} applies it where every format
- * asks before it stores something.
+ * leaves a note on the request, and {@code AssetStore} applies it in the transaction that
+ * records the file: until its row is locked, another upload can still create it.
  */
 public final class UploadPermission {
 

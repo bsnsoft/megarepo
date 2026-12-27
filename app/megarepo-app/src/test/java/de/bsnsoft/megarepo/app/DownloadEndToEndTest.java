@@ -117,7 +117,7 @@ class DownloadEndToEndTest {
     @DisplayName("a download writes nothing to the asset but the date, in every format")
     void writesOnlyTheDate(String repository, String path) throws Exception {
         var blobs = app.getBean(BlobStoreManager.class);
-        var blob = blobs.get(repository).store(new ByteArrayInputStream("content".getBytes()), 7, Map.of());
+        var blob = blobs.get(repository).store(new ByteArrayInputStream("content".getBytes()), Map.of());
         execute("""
                 INSERT INTO assets (repository_id, format, path, blob_ref, content_type, size)
                 SELECT id, format, '%s', '%s', 'application/octet-stream', 7 FROM repositories WHERE name = '%s'

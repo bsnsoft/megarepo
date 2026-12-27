@@ -9,26 +9,22 @@ import de.bsnsoft.megarepo.core.repository.RepositoryConfigService;
 import de.bsnsoft.megarepo.core.repository.RepositoryType;
 import de.bsnsoft.megarepo.core.security.RepositoryAction;
 import de.bsnsoft.megarepo.core.storage.Blob;
-import de.bsnsoft.megarepo.core.storage.BlobRef;
-import de.bsnsoft.megarepo.database.entity.AssetEntity;
+import de.bsnsoft.megarepo.core.storage.BlobContent;
 import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.format.docker.DockerAssets.Origin;
+import de.bsnsoft.megarepo.format.docker.DockerAssets.WrongDigestException;
+import de.bsnsoft.megarepo.repository.assets.AssetStore;
 import de.bsnsoft.megarepo.repository.group.GroupMemberResolver;
 import de.bsnsoft.megarepo.repository.routing.RoutingRules;
 import de.bsnsoft.megarepo.security.rbac.RepositoryAccess;
-import de.bsnsoft.megarepo.storage.BlobStoreManager;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
-import java.io.InputStream;
-import java.io.OutputStream;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
@@ -48,7 +44,7 @@ public class DockerGroup {
     private final GroupMemberResolver groupMemberResolver;
     private final RepositoryConfigService repositories;
     private final AssetJpaRepository assetRepository;
-    private final BlobStoreManager blobStoreManager;
+    private final AssetStore assetStore;
     private final DockerAssets assets;
     private final DockerProxy proxy;
     private final RoutingRules routingRules;
@@ -59,7 +55,7 @@ public class DockerGroup {
             GroupMemberResolver groupMemberResolver,
             RepositoryConfigService repositories,
             AssetJpaRepository assetRepository,
-            BlobStoreManager blobStoreManager,
+            AssetStore assetStore,
             DockerAssets assets,
             DockerProxy proxy,
             RoutingRules routingRules,
@@ -67,7 +63,7 @@ public class DockerGroup {
         this.groupMemberResolver = groupMemberResolver;
         this.repositories = repositories;
         this.assetRepository = assetRepository;
-        this.blobStoreManager = blobStoreManager;
+        this.assetStore = assetStore;
         this.assets = assets;
         this.proxy = proxy;
         this.routingRules = routingRules;
@@ -199,25 +195,12 @@ public class DockerGroup {
         if (source == null) {
             return false;
         }
-        Path file = Files.createTempFile("docker-group-blob-", ".tmp");
-        try {
-            var received = DockerDigest.newMessageDigest();
-            try (source; InputStream in = source.inputStream(); OutputStream out = Files.newOutputStream(file)) {
-                byte[] buffer = new byte[8192];
-                int count;
-                while ((count = in.read(buffer)) != -1) {
-                    out.write(buffer, 0, count);
-                    received.update(buffer, 0, count);
-                }
-            }
-            if (!DockerDigest.of(received).equals(digest)) {
-                log.error("Layer {} in '{}' is damaged, not copying it", digest, from.name());
-                return false;
-            }
-            assets.storeBlob(to, image, digest, file, origin);
+        try (source) {
+            assets.storeBlob(to, image, digest, BlobContent.of(source.inputStream()), origin);
             return true;
-        } finally {
-            Files.deleteIfExists(file);
+        } catch (WrongDigestException e) {
+            log.error("Layer {} in '{}' is damaged, not copying it", digest, from.name());
+            return false;
         }
     }
 
@@ -225,10 +208,8 @@ public class DockerGroup {
         return DockerDigest.hex(digest).stream()
                 .flatMap(checksum -> assetRepository
                         .findByRepositoryIdAndChecksumSha256(repository.id(), checksum).stream())
-                .filter(asset -> asset.getPath().contains("/blobs/") && asset.getBlobRef() != null)
-                .map(AssetEntity::getBlobRef)
-                .map(BlobRef::parse)
-                .flatMap(ref -> blobStoreManager.get(ref.blobStoreName()).get(ref).stream())
+                .filter(asset -> asset.getPath().contains("/blobs/"))
+                .flatMap(asset -> assetStore.open(asset).stream())
                 .findFirst();
     }
 }
