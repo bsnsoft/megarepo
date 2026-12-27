@@ -229,6 +229,17 @@ class CleanupPolicyControllerTest {
     }
 
     @Test
+    void createPolicy_refusesAPatternThatCannotBeRead() throws Exception {
+        mockMvc.perform(post("/api/v1/cleanup-policies")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\": \"cleanup-old\", \"criteria\": {\"regex\": \"*.jar\"}}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message", containsString("regular expression")));
+
+        verify(cleanupPolicyRepository, never()).saveAndFlush(any());
+    }
+
+    @Test
     void updatePolicy_notFound_returns404() throws Exception {
         when(cleanupPolicyRepository.findById("nonexistent")).thenReturn(Optional.empty());
 

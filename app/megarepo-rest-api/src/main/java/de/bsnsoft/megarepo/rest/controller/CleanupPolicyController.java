@@ -32,8 +32,11 @@ import java.net.URI;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.regex.Pattern;
+import java.util.regex.PatternSyntaxException;
 
 @RestController
 @RequestMapping("/api/v1/cleanup-policies")
@@ -85,6 +88,7 @@ public class CleanupPolicyController {
         if (cleanupPolicyRepository.existsById(request.name())) {
             throw new ValidationException("Cleanup policy already exists: " + request.name());
         }
+        requireValidPattern(request.criteria());
         var repositoryIds = repositoryIds(request);
 
         var entity = new CleanupPolicyEntity();
@@ -106,6 +110,7 @@ public class CleanupPolicyController {
         var entity = cleanupPolicyRepository
                 .findById(name)
                 .orElseThrow(() -> new NotFoundException("Cleanup policy not found: " + name));
+        requireValidPattern(request.criteria());
         var repositoryIds = repositoryIds(request);
 
         entity.setFormat(request.format());
@@ -168,6 +173,17 @@ public class CleanupPolicyController {
         }
 
         return ResponseEntity.ok(new CleanupPreviewResponse(assetsToDelete, totalSize, assetsToDelete.size()));
+    }
+
+    /** The cleanup would stop at it every night, for all policies. */
+    private static void requireValidPattern(Map<String, Object> criteria) {
+        if (criteria.get("regex") instanceof String regex) {
+            try {
+                Pattern.compile(regex);
+            } catch (PatternSyntaxException e) {
+                throw new ValidationException("The path pattern is not a valid regular expression: " + e.getDescription());
+            }
+        }
     }
 
     /** @return empty if the request says nothing about repositories */
