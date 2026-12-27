@@ -20,6 +20,7 @@ import de.bsnsoft.megarepo.format.maven.metadata.MavenMetadataGenerator;
 import de.bsnsoft.megarepo.format.maven.metadata.MavenMetadataMerger;
 import de.bsnsoft.megarepo.format.maven.policy.LayoutValidator;
 import de.bsnsoft.megarepo.format.maven.policy.VersionPolicyEnforcer;
+import de.bsnsoft.megarepo.repository.firewall.FirewallUploadGate;
 import de.bsnsoft.megarepo.storage.BlobStoreManager;
 import jakarta.servlet.ReadListener;
 import jakarta.servlet.ServletInputStream;
@@ -100,7 +101,7 @@ class MavenRequestHandlerTest {
         LayoutValidator layoutValidator = new LayoutValidator();
         handler = new MavenRequestHandler(
                 assetRepository, componentRepository, blobStoreManager, extractor, checksumFileHandler,
-                policyEnforcer, layoutValidator, metadataMerger, metadataGenerator);
+                policyEnforcer, layoutValidator, metadataMerger, metadataGenerator, org.mockito.Mockito.mock(FirewallUploadGate.class));
     }
 
     // --- GET tests ---

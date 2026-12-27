@@ -16,6 +16,7 @@ import org.testcontainers.containers.wait.strategy.Wait;
 import org.testcontainers.utility.DockerImageName;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
@@ -37,6 +38,9 @@ import java.time.Duration;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.zip.GZIPOutputStream;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -167,7 +171,7 @@ abstract class HostedRepositoryTestBase {
 
     /** {@code multipart/form-data}; a {@code byte[]} value becomes a file named {@code filename}. */
     protected Response postForm(String path, String filename, Map<String, Object> fields) {
-        var body = new java.io.ByteArrayOutputStream();
+        var body = new ByteArrayOutputStream();
         fields.forEach((name, value) -> {
             boolean file = value instanceof byte[];
             body.writeBytes(("--boundary\r\nContent-Disposition: form-data; name=\"" + name + "\""
@@ -232,6 +236,43 @@ abstract class HostedRepositoryTestBase {
         request.put("blobStoreName", "default");
         request.put("attributes", attributes);
         return postJson("/api/v1/repositories", request);
+    }
+
+    /** What {@code npm pack} makes of a package that consists of its package.json. */
+    protected static byte[] tarball(Map<String, Object> packageJson) {
+        try {
+            byte[] content = JSON.writeValueAsBytes(packageJson);
+            byte[] header = new byte[512];
+            byte[] name = "package/package.json".getBytes(StandardCharsets.US_ASCII);
+            System.arraycopy(name, 0, header, 0, name.length);
+            byte[] size = "%011o".formatted(content.length).getBytes(StandardCharsets.US_ASCII);
+            System.arraycopy(size, 0, header, 124, size.length);
+            header[156] = '0';
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            try (GZIPOutputStream gzip = new GZIPOutputStream(bytes)) {
+                gzip.write(header);
+                gzip.write(content);
+                gzip.write(new byte[512 - content.length % 512 + 1024]);
+            }
+            return bytes.toByteArray();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    protected static byte[] nupkg(String id, String version) {
+        try {
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            try (ZipOutputStream zip = new ZipOutputStream(bytes)) {
+                zip.putNextEntry(new ZipEntry(id + ".nuspec"));
+                zip.write(("<package><metadata><id>" + id + "</id><version>" + version + "</version>"
+                        + "<authors>a</authors><description>d</description></metadata></package>")
+                        .getBytes(StandardCharsets.UTF_8));
+            }
+            return bytes.toByteArray();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
     }
 
     // ------------------------------------------------------------------ plumbing

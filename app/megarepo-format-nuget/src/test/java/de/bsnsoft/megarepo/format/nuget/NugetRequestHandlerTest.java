@@ -22,6 +22,7 @@ import de.bsnsoft.megarepo.format.nuget.proxy.NugetProxyUrlRewriter;
 import de.bsnsoft.megarepo.format.nuget.push.MultipartNupkgExtractor;
 import de.bsnsoft.megarepo.format.nuget.push.NugetPushHandler;
 import de.bsnsoft.megarepo.format.nuget.search.NugetSearchService;
+import de.bsnsoft.megarepo.repository.firewall.FirewallUploadGate;
 import de.bsnsoft.megarepo.storage.BlobStoreManager;
 import jakarta.servlet.http.HttpServletRequest;
 import org.junit.jupiter.api.BeforeEach;
@@ -85,7 +86,8 @@ class NugetRequestHandlerTest {
                 new NugetPushHandler(
                         blobStoreManager, componentRepository, assetRepository,
                         new de.bsnsoft.megarepo.format.nuget.meta.NupkgReader(),
-                        new MultipartNupkgExtractor()),
+                        new MultipartNupkgExtractor(),
+                        org.mockito.Mockito.mock(FirewallUploadGate.class)),
                 new NugetCoordinateExtractor(),
                 new NugetProxyUrlRewriter(),
                 new de.bsnsoft.megarepo.format.nuget.v2.NugetV2FeedGenerator(

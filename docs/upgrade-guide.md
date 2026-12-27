@@ -344,6 +344,23 @@ can be switched back the same way. The admin guide describes the
 Scripts that create a repository and then upload the same file twice need `ALLOW` in the request:
 `"attributes": {"storage": {"writePolicy": "ALLOW"}}`.
 
+### Repository Firewall: Every Upload Is Judged
+
+*Since 0.11.0.* Only relevant if you use enforcement, that is, the master switch is on and a
+hosted repository is in `QUARANTINE` mode. The firewall was meant to judge uploads there, but only
+did for `mvn deploy` and `PUT`s to raw repositories. Now it judges every one: `npm publish`,
+`twine upload`, NuGet pushes, the Upload page and `POST /api/v1/components/upload`.
+
+**Uploads that were accepted until now can be refused with `403`.** The rules are the ones that
+already decided about the downloads, so a component refused now is one that could be uploaded but
+not downloaded. If a publishing job fails after the upgrade, its log names the component, the rule
+and the advisory. Request an exemption for the component, or set the repository to `AUDIT` until
+the policy fits. Versions stored before you switched enforcement on can still be published again
+where the write policy allows it.
+
+A refused upload now leaves the repository unchanged. Before, it removed an artifact of the same
+name that was already there.
+
 ### npm Packages Are Served With Their Dependencies
 
 *Since 0.11.0.* Packages in hosted npm repositories were served without `dependencies`, `bin`,

@@ -12,10 +12,6 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationContext;
 import org.springframework.test.util.ReflectionTestUtils;
 
-import java.io.ByteArrayOutputStream;
-import java.io.IOException;
-import java.io.UncheckedIOException;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashMap;
@@ -23,7 +19,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.Consumer;
-import java.util.zip.GZIPOutputStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -220,27 +215,6 @@ class NpmHostedEndToEndTest extends HostedRepositoryTestBase {
                 "_attachments", Map.of(name + "-" + version + ".tgz",
                         Map.of("data", Base64.getEncoder().encodeToString(tarball), "length", tarball.length))));
         assertThat(response.status()).as(response.body()).isEqualTo(201);
-    }
-
-    private static byte[] tarball(Map<String, Object> packageJson) {
-        try {
-            byte[] content = JSON.writeValueAsBytes(packageJson);
-            byte[] header = new byte[512];
-            byte[] name = "package/package.json".getBytes(StandardCharsets.US_ASCII);
-            System.arraycopy(name, 0, header, 0, name.length);
-            byte[] size = "%011o".formatted(content.length).getBytes(StandardCharsets.US_ASCII);
-            System.arraycopy(size, 0, header, 124, size.length);
-            header[156] = '0';
-            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-            try (GZIPOutputStream gzip = new GZIPOutputStream(bytes)) {
-                gzip.write(header);
-                gzip.write(content);
-                gzip.write(new byte[512 - content.length % 512 + 1024]);
-            }
-            return bytes.toByteArray();
-        } catch (IOException e) {
-            throw new UncheckedIOException(e);
-        }
     }
 
     private Map<?, ?> tags(String name) {

@@ -4,16 +4,11 @@ import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
-import java.io.ByteArrayOutputStream;
-import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipOutputStream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -213,12 +208,12 @@ class WritePolicyEndToEndTest extends HostedRepositoryTestBase {
     void nuget() {
         createHosted("wp-nuget", "nuget", ALLOW);
         String push = "/repository/wp-nuget/api/v2/package";
-        assertThat(put(push, nupkg("1.0.0")).status()).isEqualTo(201);
-        assertThat(put(push, nupkg("1.0.0")).status()).isEqualTo(409);
+        assertThat(put(push, nupkg("Acme.Pkg", "1.0.0")).status()).isEqualTo(201);
+        assertThat(put(push, nupkg("Acme.Pkg", "1.0.0")).status()).isEqualTo(409);
 
         update("wp-nuget", DENY);
-        assertThat(put(push, nupkg("2.0.0"))).satisfies(refusedAsReadOnly("wp-nuget"));
-        assertThat(postForm("/api/v1/components/upload?repository=wp-nuget", "p.nupkg", Map.of("file", nupkg("2.0.0"))).status())
+        assertThat(put(push, nupkg("Acme.Pkg", "2.0.0"))).satisfies(refusedAsReadOnly("wp-nuget"));
+        assertThat(postForm("/api/v1/components/upload?repository=wp-nuget", "p.nupkg", Map.of("file", nupkg("Acme.Pkg", "2.0.0"))).status())
                 .isEqualTo(400);
     }
 
@@ -334,20 +329,5 @@ class WritePolicyEndToEndTest extends HostedRepositoryTestBase {
 
     private Response putManifest(String path, String manifest) {
         return put(path, manifest, "Content-Type", "application/vnd.docker.distribution.manifest.v2+json");
-    }
-
-    private static byte[] nupkg(String version) {
-        try {
-            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-            try (ZipOutputStream zip = new ZipOutputStream(bytes)) {
-                zip.putNextEntry(new ZipEntry("Acme.Pkg.nuspec"));
-                zip.write(("<package><metadata><id>Acme.Pkg</id><version>" + version + "</version>"
-                        + "<authors>a</authors><description>d</description></metadata></package>")
-                        .getBytes(StandardCharsets.UTF_8));
-            }
-            return bytes.toByteArray();
-        } catch (IOException e) {
-            throw new UncheckedIOException(e);
-        }
     }
 }

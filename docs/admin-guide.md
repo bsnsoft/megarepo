@@ -886,6 +886,14 @@ the rule and the advisory ids, so the reason is visible in a Maven/npm build log
 rather than only in MegaRepo. The same facts are repeated in the
 `X-MegaRepo-Firewall-*` response headers for clients that hide error bodies.
 
+**An upload is judged like a download**, whichever way it takes into a hosted
+repository in `QUARANTINE` mode: the native client, the Upload page or
+`POST /api/v1/components/upload`. Through a group, the writable member's mode and
+policy decide. A refused upload answers the same `403` and changes nothing; an
+artifact it would have replaced stays. Exemptions and releases from quarantine count
+for uploads as well. `maven-metadata.xml` and checksums are not judged, and neither
+are Docker images, which no advisory names by package.
+
 **If the firewall cannot answer in time** (`megarepo.firewall.enforcement.evaluation-timeout`,
 default 2s), the repository's `fail_mode` decides: `FAIL_OPEN` (the default)
 serves the artifact, `FAIL_CLOSED` denies it. Evaluation only reads the local

@@ -11,6 +11,12 @@ import org.springframework.stereotype.Component;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
+import java.io.UncheckedIOException;
+import java.security.DigestOutputStream;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
@@ -57,6 +63,7 @@ public class RawUploadHandler implements ComponentUploadHandler {
             }
             targets.put(target, file);
         }
+        targets.forEach((target, file) -> requestHandler.askFirewall(repo, target, () -> sha256(file)));
 
         FormatResponse last = null;
         for (Map.Entry<String, UploadFile> entry : targets.entrySet()) {
@@ -78,6 +85,18 @@ public class RawUploadHandler implements ComponentUploadHandler {
             }
         }
         return last;
+    }
+
+    private static String sha256(UploadFile file) {
+        try (InputStream in = file.content().open()) {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            in.transferTo(new DigestOutputStream(OutputStream.nullOutputStream(), digest));
+            return HexFormat.of().formatHex(digest.digest());
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     private static String normalizeDirectory(String directory) {

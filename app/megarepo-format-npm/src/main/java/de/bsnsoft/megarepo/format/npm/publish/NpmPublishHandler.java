@@ -3,6 +3,7 @@ package de.bsnsoft.megarepo.format.npm.publish;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import de.bsnsoft.megarepo.core.format.ComponentCoordinates;
 import de.bsnsoft.megarepo.core.format.FormatResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.CreatedResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.ErrorResponse;
@@ -22,6 +23,8 @@ import de.bsnsoft.megarepo.format.npm.registry.NpmPackageMaintenance;
 import de.bsnsoft.megarepo.format.npm.scope.ScopedPackageResolver;
 import de.bsnsoft.megarepo.format.npm.upload.NpmTarball;
 import de.bsnsoft.megarepo.format.npm.upload.NpmTarballReader;
+import de.bsnsoft.megarepo.repository.firewall.FirewallUploadGate;
+import de.bsnsoft.megarepo.repository.firewall.UploadBlockedException;
 import de.bsnsoft.megarepo.repository.hosted.WritePolicyGuard;
 import de.bsnsoft.megarepo.storage.BlobStoreManager;
 import jakarta.servlet.http.HttpServletRequest;
@@ -55,6 +58,7 @@ public class NpmPublishHandler {
     private final NpmDistTags distTags;
     private final NpmPackageMaintenance maintenance;
     private final NpmTarballReader tarballReader;
+    private final FirewallUploadGate firewall;
     private final ObjectMapper objectMapper;
 
     public NpmPublishHandler(
@@ -65,7 +69,8 @@ public class NpmPublishHandler {
             NpmHostedPackages packages,
             NpmDistTags distTags,
             NpmPackageMaintenance maintenance,
-            NpmTarballReader tarballReader) {
+            NpmTarballReader tarballReader,
+            FirewallUploadGate firewall) {
         this.blobStoreManager = blobStoreManager;
         this.componentRepository = componentRepository;
         this.assetRepository = assetRepository;
@@ -74,6 +79,7 @@ public class NpmPublishHandler {
         this.distTags = distTags;
         this.maintenance = maintenance;
         this.tarballReader = tarballReader;
+        this.firewall = firewall;
         this.objectMapper = new ObjectMapper();
     }
 
@@ -110,6 +116,7 @@ public class NpmPublishHandler {
                     return refusal.get();
                 }
             }
+            versionsNode.fieldNames().forEachRemaining(version -> askFirewall(repo, packageName, version));
             List<Version> before = packages.versions(repo, packageName);
             Map<String, UUID> published = new LinkedHashMap<>();
 
@@ -131,6 +138,8 @@ public class NpmPublishHandler {
 
             return new CreatedResponse(packageName, Map.of());
 
+        } catch (UploadBlockedException e) {
+            throw e;
         } catch (IOException e) {
             log.error("Failed to read npm publish body for package={}: {}", packageName, e.getMessage());
             return new ErrorResponse(400, "Failed to read publish payload: " + e.getMessage());
@@ -219,6 +228,7 @@ public class NpmPublishHandler {
         if (refusal.isPresent()) {
             return refusal.get();
         }
+        askFirewall(repo, packageName, version);
         List<Version> before = packages.versions(repo, packageName);
         Map<String, UUID> published = new LinkedHashMap<>();
         FormatResponse result = storeVersion(
@@ -341,11 +351,26 @@ public class NpmPublishHandler {
     }
 
     private Optional<FormatResponse> refuseStore(RepositoryConfig repo, String packageName, String version) {
-        String path = NpmHostedPackages.tarballPath(
+        return WritePolicyGuard.refuseStore(repo, assetRepository.findByRepositoryIdAndPath(
+                repo.id(), tarballPath(coordinates(packageName, version))));
+    }
+
+    /** Throws if the repository firewall refuses the version. */
+    private void askFirewall(RepositoryConfig repo, String packageName, String version) {
+        ComponentCoordinates coords = coordinates(packageName, version);
+        firewall.check(repo, tarballPath(coords), coords, () -> null);
+    }
+
+    private ComponentCoordinates coordinates(String packageName, String version) {
+        return new ComponentCoordinates(
                 scopeResolver.isScoped(packageName) ? scopeResolver.getScope(packageName) : null,
                 scopeResolver.getPackageName(packageName),
-                version);
-        return WritePolicyGuard.refuseStore(repo, assetRepository.findByRepositoryIdAndPath(repo.id(), path));
+                version,
+                Map.of());
+    }
+
+    private static String tarballPath(ComponentCoordinates coords) {
+        return NpmHostedPackages.tarballPath(coords.namespace(), coords.name(), coords.version());
     }
 
     private ComponentEntity findOrCreateComponent(

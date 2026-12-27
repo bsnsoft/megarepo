@@ -14,6 +14,15 @@
   redeployments** unless a policy was set through the API; the upgrade guide says how
   to check that and how to protect your releases. The web UI has a field for it.
 
+- **The repository firewall judges every upload** — in a repository in `QUARANTINE`
+  mode it only looked at `mvn deploy` and `PUT`s to raw repositories. `npm publish`,
+  `twine upload`, NuGet pushes and everything uploaded in the web UI or through
+  `POST /api/v1/components/upload` went through unjudged, also when a group passed the
+  upload on. They are now refused with `403` like a deployment: **if you use
+  enforcement, expect uploads to be blocked that were accepted until now.** Nothing
+  changes while the firewall is off, which is the default. A refused upload no longer
+  removes the artifact it would have replaced, and npm prints the reason.
+
 ### Fixed
 - **npm packages from hosted repositories bring their dependencies** — the package
   document contained only name, version and checksums, so `npm install` left out

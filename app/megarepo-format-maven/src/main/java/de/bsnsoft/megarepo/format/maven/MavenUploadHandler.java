@@ -127,6 +127,7 @@ public class MavenUploadHandler implements ComponentUploadHandler {
                 return refusal.get();
             }
         }
+        paths.forEach(path -> requestHandler.askFirewall(repo, path));
 
         // Store all uploaded assets through the regular deploy pipeline
         for (Map.Entry<String, UploadFile> target : targets.entrySet()) {

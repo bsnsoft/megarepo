@@ -14,7 +14,6 @@ import de.bsnsoft.megarepo.repository.RepositoryRouter;
 import de.bsnsoft.megarepo.repository.firewall.FirewallBlockProperties;
 import de.bsnsoft.megarepo.repository.firewall.FirewallDownloadObserver;
 import de.bsnsoft.megarepo.repository.firewall.FirewallEnforcementService;
-import de.bsnsoft.megarepo.repository.firewall.FirewallUploadGate;
 import de.bsnsoft.megarepo.repository.group.GroupHandler;
 import de.bsnsoft.megarepo.repository.nvd.NvdFirewallService;
 import de.bsnsoft.megarepo.rest.controller.DockerV2Controller;
@@ -100,7 +99,6 @@ class UploadBodyIntegrityTest {
     @MockitoBean private NvdFirewallService nvdFirewallService;
     @MockitoBean private FirewallDownloadObserver firewallDownloadObserver;
     @MockitoBean private FirewallEnforcementService firewallEnforcementService;
-    @MockitoBean private FirewallUploadGate firewallUploadGate;
 
     private final AtomicReference<byte[]> stored = new AtomicReference<>();
 

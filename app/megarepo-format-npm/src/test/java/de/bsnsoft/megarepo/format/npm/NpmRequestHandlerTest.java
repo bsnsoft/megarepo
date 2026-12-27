@@ -189,7 +189,6 @@ class NpmRequestHandlerTest {
 
         verify(maintenance).unpublish(REPO_CONFIG, "@acme/tool", "3-abc");
         // Without a revision this is an asset path like any other, and there is no such asset.
-        // The firewall retracts a refused publish with this path; it must not take the package.
         verify(maintenance).unpublishVersion(REPO_CONFIG, "lodash");
         verifyNoMoreInteractions(maintenance);
     }

@@ -26,7 +26,7 @@ class PypiUploadHandlerTest {
         var repo = new RepositoryConfig(
                 UUID.randomUUID(), "pypi-hosted", "pypi", RepositoryType.HOSTED, true, "default", Map.of());
 
-        var response = new PypiUploadHandler(null, null, null, null).handleUpload(repo, request);
+        var response = new PypiUploadHandler(null, null, null, null, null).handleUpload(repo, request);
 
         assertThat(response).isInstanceOfSatisfying(
                 ErrorResponse.class, error -> assertThat(error.statusCode()).isEqualTo(413));

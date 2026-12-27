@@ -16,6 +16,7 @@ import de.bsnsoft.megarepo.format.npm.registry.NpmHostedPackages;
 import de.bsnsoft.megarepo.format.npm.registry.NpmPackageMaintenance;
 import de.bsnsoft.megarepo.format.npm.scope.ScopedPackageResolver;
 import de.bsnsoft.megarepo.format.npm.upload.NpmTarballReader;
+import de.bsnsoft.megarepo.repository.firewall.FirewallUploadGate;
 import de.bsnsoft.megarepo.storage.BlobStoreManager;
 import jakarta.servlet.ReadListener;
 import jakarta.servlet.ServletInputStream;
@@ -86,7 +87,8 @@ class NpmPublishHandlerTest {
                 new NpmHostedPackages(componentRepository, assetRepository, scopeResolver),
                 distTags,
                 maintenance,
-                new NpmTarballReader());
+                new NpmTarballReader(),
+                org.mockito.Mockito.mock(FirewallUploadGate.class));
     }
 
     @Test

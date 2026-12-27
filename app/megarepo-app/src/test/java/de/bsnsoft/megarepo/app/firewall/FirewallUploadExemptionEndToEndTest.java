@@ -94,7 +94,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  *
  * <h2>Getting an enforced artifact into the repository</h2>
  *
- * A refused publish is retracted, so there is nothing left to download and no
+ * A refused publish stores nothing, so there is nothing to download and no
  * way to compare the two directions. {@link #stage(String)} therefore drops the
  * repository to {@code AUDIT} for one PUT and arms it again: the artifact is
  * stored, the master switch has been on the whole time — so the asset does not
@@ -223,10 +223,6 @@ class FirewallUploadExemptionEndToEndTest {
                 .isEqualTo(HttpStatus.FORBIDDEN);
         assertThat(publish(EXEMPTED).getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
 
-        // The publish above retracted the artifact. Put it back, so that "after"
-        // compares the same stored component and not an empty path.
-        stage(EXEMPTED);
-
         // ── The operator approves the exemption the 403 asked them for ───────
         UUID exemption = approveExemption(
                 purl(EXEMPTED), FirewallExemptionScope.VERSION, hostedId, FirewallRuleType.CVSS_THRESHOLD);
@@ -241,7 +237,7 @@ class FirewallUploadExemptionEndToEndTest {
                         + "the report this work package answers")
                 .isTrue();
         assertThat(storedAsset(EXEMPTED))
-                .as("and nothing was retracted — an accepted publish leaves the artifact where a "
+                .as("and it is stored — an accepted publish leaves the artifact where a "
                         + "consumer can resolve it")
                 .isPresent();
 
@@ -284,8 +280,8 @@ class FirewallUploadExemptionEndToEndTest {
                         + "for a different one")
                 .isEqualTo(HttpStatus.FORBIDDEN);
         assertThat(storedAsset(SIBLING))
-                .as("the refused publish is retracted, exactly as an unexempted one is")
-                .isEmpty();
+                .as("the refusal is about the new upload; what was stored before is not its to delete")
+                .isPresent();
     }
 
     @Test

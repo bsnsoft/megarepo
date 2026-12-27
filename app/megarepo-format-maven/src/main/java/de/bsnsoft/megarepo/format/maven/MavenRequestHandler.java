@@ -22,6 +22,7 @@ import de.bsnsoft.megarepo.format.maven.metadata.MavenMetadataMerger;
 import de.bsnsoft.megarepo.format.maven.policy.LayoutValidator;
 import de.bsnsoft.megarepo.format.maven.policy.ValidationException;
 import de.bsnsoft.megarepo.format.maven.policy.VersionPolicyEnforcer;
+import de.bsnsoft.megarepo.repository.firewall.FirewallUploadGate;
 import de.bsnsoft.megarepo.repository.hosted.WritePolicyGuard;
 import de.bsnsoft.megarepo.repository.proxy.ProxyCacheChecker;
 import de.bsnsoft.megarepo.repository.proxy.ProxyFetchService;
@@ -61,6 +62,7 @@ public class MavenRequestHandler implements FormatRequestHandler {
     private final LayoutValidator layoutValidator;
     private final MavenMetadataMerger metadataMerger;
     private final MavenMetadataGenerator metadataGenerator;
+    private final FirewallUploadGate firewall;
 
     @Autowired(required = false)
     private ProxyFetchService proxyFetchService;
@@ -77,7 +79,8 @@ public class MavenRequestHandler implements FormatRequestHandler {
             VersionPolicyEnforcer versionPolicyEnforcer,
             LayoutValidator layoutValidator,
             MavenMetadataMerger metadataMerger,
-            MavenMetadataGenerator metadataGenerator) {
+            MavenMetadataGenerator metadataGenerator,
+            FirewallUploadGate firewall) {
         this.assetRepository = assetRepository;
         this.componentRepository = componentRepository;
         this.blobStoreManager = blobStoreManager;
@@ -87,6 +90,7 @@ public class MavenRequestHandler implements FormatRequestHandler {
         this.layoutValidator = layoutValidator;
         this.metadataMerger = metadataMerger;
         this.metadataGenerator = metadataGenerator;
+        this.firewall = firewall;
     }
 
     @Override
@@ -135,6 +139,15 @@ public class MavenRequestHandler implements FormatRequestHandler {
         return replaceable
                 ? WritePolicyGuard.refuseWrite(repo)
                 : WritePolicyGuard.refuseStore(repo, assetRepository.findByRepositoryIdAndPath(repo.id(), path));
+    }
+
+    /** Throws if the repository firewall refuses the component. Metadata and checksums are none. */
+    void askFirewall(RepositoryConfig repo, String path) {
+        if (isMetadataPath(path) || checksumFileHandler.isChecksumPath(path)) {
+            return;
+        }
+        coordinateExtractor.extractFromPath(path)
+                .ifPresent(coords -> firewall.check(repo, path, coords, () -> null));
     }
 
     /**
@@ -188,6 +201,7 @@ public class MavenRequestHandler implements FormatRequestHandler {
             return new ErrorResponse(400, e.getMessage());
         }
 
+        askFirewall(repo, path);
         return storeAsset(repo, path, content, contentLength, contentType, username, clientIp, coords);
     }
 

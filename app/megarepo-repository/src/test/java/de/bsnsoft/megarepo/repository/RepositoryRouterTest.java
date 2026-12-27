@@ -19,7 +19,6 @@ import de.bsnsoft.megarepo.repository.firewall.FirewallEvaluation;
 import de.bsnsoft.megarepo.repository.firewall.FirewallRepositorySettings;
 import de.bsnsoft.megarepo.repository.firewall.FirewallRequestContext;
 import de.bsnsoft.megarepo.repository.firewall.FirewallRuleViolation;
-import de.bsnsoft.megarepo.repository.firewall.FirewallUploadGate;
 import de.bsnsoft.megarepo.repository.group.GroupHandler;
 import de.bsnsoft.megarepo.repository.nvd.NvdFirewallService;
 import jakarta.servlet.ServletOutputStream;
@@ -91,9 +90,6 @@ class RepositoryRouterTest {
     private FirewallEnforcementService firewallEnforcementService;
 
     @Mock
-    private FirewallUploadGate firewallUploadGate;
-
-    @Mock
     private HttpServletRequest request;
 
     @Mock
@@ -114,10 +110,7 @@ class RepositoryRouterTest {
                         Mockito.any(), Mockito.anyString(), Mockito.any(), Mockito.anyString(),
                         Mockito.any()))
                 .thenAnswer(invocation -> notEnforcing(invocation.getArgument(3)));
-        Mockito.lenient().when(firewallUploadGate.evaluate(
-                        Mockito.any(), Mockito.anyString(), Mockito.any()))
-                .thenAnswer(invocation -> notEnforcing(invocation.getArgument(1)));
-        router = new RepositoryRouter(repositoryConfigService, formatRegistry, groupHandler, auditService, activityBroadcaster, nvdFirewallService, firewallDownloadObserver, firewallEnforcementService, firewallUploadGate, FirewallBlockProperties.defaults());
+        router = new RepositoryRouter(repositoryConfigService, formatRegistry, groupHandler, auditService, activityBroadcaster, nvdFirewallService, firewallDownloadObserver, firewallEnforcementService, FirewallBlockProperties.defaults());
     }
 
     @AfterEach
