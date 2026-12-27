@@ -1,4 +1,4 @@
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import { AuthProvider, ADMIN_ROLE } from './auth/AuthContext';
 import { ToastProvider } from './components/Toast';
 import ErrorBoundary from './components/ErrorBoundary';
@@ -6,36 +6,41 @@ import ProtectedRoute from './auth/ProtectedRoute';
 import RequireRole from './auth/RequireRole';
 import AppLayout from './layout/AppLayout';
 import LoginPage from './auth/LoginPage';
-import DashboardPage from './pages/DashboardPage';
-import RepositoryListPage from './pages/repositories/RepositoryListPage';
-import RepositoryCreatePage from './pages/repositories/RepositoryCreatePage';
-import RepositoryDetailPage from './pages/repositories/RepositoryDetailPage';
-import RepositoryEditPage from './pages/repositories/RepositoryEditPage';
-import BrowsePage from './pages/browse/BrowsePage';
-import BrowseRepositoryPage from './pages/browse/BrowseRepositoryPage';
-import ComponentDetailPage from './pages/browse/ComponentDetailPage';
-import SearchPage from './pages/search/SearchPage';
-import UploadPage from './pages/upload/UploadPage';
-import BlobStoresPage from './pages/blobstores/BlobStoresPage';
-import UsersPage from './pages/security/UsersPage';
-import RolesPage from './pages/security/RolesPage';
-import LdapPage from './pages/security/LdapPage';
-import SslCertificatesPage from './pages/security/SslCertificatesPage';
-import AnonymousAccessPage from './pages/security/AnonymousAccessPage';
-import NvdFirewallPage from './pages/security/NvdFirewallPage';
-import RepositoryFirewallPage from './pages/security/RepositoryFirewallPage';
-import QuarantineQueuePage from './pages/security/firewall/QuarantineQueuePage';
-import PolicyListPage from './pages/security/firewall/PolicyListPage';
-import PolicyEditorPage from './pages/security/firewall/PolicyEditorPage';
-import ExemptionsPage from './pages/security/firewall/ExemptionsPage';
-import StatusPage from './pages/system/StatusPage';
-import TasksPage from './pages/system/TasksPage';
-import AuditLogPage from './pages/system/AuditLogPage';
-import AccountPage from './pages/account/AccountPage';
-import CachePage from './pages/cache/CachePage';
-import RoutingRulesPage from './pages/routing/RoutingRulesPage';
-import LicensePage from './pages/system/LicensePage';
-import HttpProxyPage from './pages/system/HttpProxyPage';
+import NotFoundPage from './layout/NotFoundPage';
+import { lazyPage } from './lib/lazyPage';
+
+// Each page is a file of its own, so opening one does not mean downloading all of them.
+const DashboardPage = lazyPage(() => import('./pages/DashboardPage'));
+const RepositoryListPage = lazyPage(() => import('./pages/repositories/RepositoryListPage'));
+const RepositoryCreatePage = lazyPage(() => import('./pages/repositories/RepositoryCreatePage'));
+const RepositoryDetailPage = lazyPage(() => import('./pages/repositories/RepositoryDetailPage'));
+const RepositoryEditPage = lazyPage(() => import('./pages/repositories/RepositoryEditPage'));
+const BrowsePage = lazyPage(() => import('./pages/browse/BrowsePage'));
+const BrowseRepositoryPage = lazyPage(() => import('./pages/browse/BrowseRepositoryPage'));
+const ComponentDetailPage = lazyPage(() => import('./pages/browse/ComponentDetailPage'));
+const SearchPage = lazyPage(() => import('./pages/search/SearchPage'));
+const UploadPage = lazyPage(() => import('./pages/upload/UploadPage'));
+const BlobStoresPage = lazyPage(() => import('./pages/blobstores/BlobStoresPage'));
+const UsersPage = lazyPage(() => import('./pages/security/UsersPage'));
+const RolesPage = lazyPage(() => import('./pages/security/RolesPage'));
+const LdapPage = lazyPage(() => import('./pages/security/LdapPage'));
+const SslCertificatesPage = lazyPage(() => import('./pages/security/SslCertificatesPage'));
+const AnonymousAccessPage = lazyPage(() => import('./pages/security/AnonymousAccessPage'));
+const NvdFirewallPage = lazyPage(() => import('./pages/security/NvdFirewallPage'));
+const RepositoryFirewallPage = lazyPage(() => import('./pages/security/RepositoryFirewallPage'));
+const QuarantineQueuePage = lazyPage(() => import('./pages/security/firewall/QuarantineQueuePage'));
+const PolicyListPage = lazyPage(() => import('./pages/security/firewall/PolicyListPage'));
+const PolicyEditorPage = lazyPage(() => import('./pages/security/firewall/PolicyEditorPage'));
+const ExemptionsPage = lazyPage(() => import('./pages/security/firewall/ExemptionsPage'));
+const StatusPage = lazyPage(() => import('./pages/system/StatusPage'));
+const TasksPage = lazyPage(() => import('./pages/system/TasksPage'));
+const AuditLogPage = lazyPage(() => import('./pages/system/AuditLogPage'));
+const AccountPage = lazyPage(() => import('./pages/account/AccountPage'));
+const CleanupPoliciesPage = lazyPage(() => import('./pages/cache/CleanupPoliciesPage'));
+const RoutingRulesPage = lazyPage(() => import('./pages/routing/RoutingRulesPage'));
+const LicensePage = lazyPage(() => import('./pages/system/LicensePage'));
+const HttpProxyPage = lazyPage(() => import('./pages/system/HttpProxyPage'));
+const MissingContentPage = lazyPage(() => import('./pages/system/MissingContentPage'));
 
 export default function App() {
   return (
@@ -112,17 +117,19 @@ export default function App() {
                 */}
                 <Route path="/admin/tasks" element={<TasksPage />} />
                 <Route path="/admin/blobstores" element={<BlobStoresPage />} />
-                <Route path="/admin/cleanup" element={<CachePage />} />
+                <Route path="/admin/cleanup" element={<CleanupPoliciesPage />} />
                 <Route path="/admin/routing-rules" element={<RoutingRulesPage />} />
                 <Route path="/admin/audit" element={<AuditLogPage />} />
+                <Route path="/admin/missing-content" element={<MissingContentPage />} />
               </Route>
 
               {/* Account */}
               <Route path="/account" element={<AccountPage />} />
+
+              {/* Saying so beats landing on the dashboard, which looks as if the click had gone wrong. */}
+              <Route path="*" element={<NotFoundPage />} />
             </Route>
 
-            {/* Catch-all */}
-            <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </ToastProvider>
       </AuthProvider>

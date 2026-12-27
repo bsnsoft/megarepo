@@ -42,7 +42,7 @@ it('hands the session to the browser when a download link is clicked', async () 
     },
   ]);
   render(<App />);
-  const link = await screen.findByRole('link', { name: 'Download' });
+  const link = await screen.findByRole('link', { name: 'Download lib-1.0.jar' });
   expect(link).toHaveAttribute('href', DOWNLOAD_URL);
   const cookie = vi.spyOn(document, 'cookie', 'set');
 

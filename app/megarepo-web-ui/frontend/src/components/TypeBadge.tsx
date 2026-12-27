@@ -1,17 +1,7 @@
 import Badge from './Badge';
 
-const typeVariants: Record<string, 'info' | 'success' | 'warning'> = {
-  hosted: 'info',
-  proxy: 'warning',
-  group: 'success',
-};
-
-interface TypeBadgeProps {
-  type: string;
-}
-
-export default function TypeBadge({ type }: TypeBadgeProps) {
-  const variant = typeVariants[type] || 'default';
-  const label = type.charAt(0).toUpperCase() + type.slice(1);
-  return <Badge variant={variant}>{label}</Badge>;
+/** Hosted, proxy or group, however the API writes it. Only one colour: the format has them all. */
+export default function TypeBadge({ type }: { type: string }) {
+  const lower = type.toLowerCase();
+  return <Badge>{lower.charAt(0).toUpperCase() + lower.slice(1)}</Badge>;
 }

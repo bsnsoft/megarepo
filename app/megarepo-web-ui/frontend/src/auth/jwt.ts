@@ -13,6 +13,8 @@ export interface TokenClaims {
   username: string | null;
   /** Role ids as they appear in the `roles` claim, e.g. `nx-admin`. */
   roles: string[];
+  /** When the token ends, or null if it does not say. */
+  expiresAt: Date | null;
 }
 
 function base64UrlDecode(segment: string): string {
@@ -61,6 +63,7 @@ export function decodeTokenClaims(token: string | null | undefined): TokenClaims
     return {
       username: typeof sub === 'string' && sub.length > 0 ? sub : null,
       roles: parseRoles(payload.roles),
+      expiresAt: typeof payload.exp === 'number' ? new Date(payload.exp * 1000) : null,
     };
   } catch {
     return null;

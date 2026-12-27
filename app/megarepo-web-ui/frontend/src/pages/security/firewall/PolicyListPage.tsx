@@ -100,10 +100,10 @@ export default function PolicyListPage() {
   }
 
   return (
-    <div className="p-6 sm:p-8 max-w-7xl space-y-6">
+    <div className="px-4 py-5 sm:px-6 max-w-[1600px] space-y-6">
       <div className="flex items-start justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-semibold text-gray-950">Repository Firewall</h1>
+          <h1 className="text-xl font-semibold text-gray-950">Repository Firewall</h1>
           <p className="text-sm text-gray-500 mt-1">
             A policy is a set of rules and what each one does when it matches. Repositories point at
             one; a repository policy <strong>replaces</strong> the default rather than adding to it.

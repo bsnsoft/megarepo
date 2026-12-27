@@ -1,6 +1,11 @@
-import { useState, useMemo, type ReactNode } from 'react';
+import { useMemo, useState, type MouseEvent, type ReactNode } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
+import Button from './Button';
+import Icon from './Icon';
+import SearchInput from './SearchInput';
 
 export type SortType = 'string' | 'number' | 'date';
+type SortDir = 'asc' | 'desc';
 
 export interface Column<T> {
   key: string;
@@ -8,7 +13,13 @@ export interface Column<T> {
   sortable?: boolean;
   sortType?: SortType;
   render?: (row: T) => ReactNode;
+  /** What the filter searches. The value under `key` if it is left out, which is right for plain text. */
+  text?: (row: T) => string;
   width?: string;
+  /** Numbers belong to the right, so that their digits line up. */
+  align?: 'left' | 'right';
+  /** Long text gives way and wraps; everything else stays on one line. */
+  wrap?: boolean;
 }
 
 interface DataTableProps<T> {
@@ -16,215 +27,238 @@ interface DataTableProps<T> {
   data: T[];
   keyField: keyof T;
   onRowClick?: (row: T) => void;
+  /** Makes the first column a link, so that rows can be opened with the keyboard and in a new tab. */
+  rowHref?: (row: T) => string;
   searchable?: boolean;
   searchPlaceholder?: string;
-  emptyMessage?: string;
+  /** What to say, and to offer, when there is nothing at all. */
+  emptyMessage?: ReactNode;
+  /** Further filters, next to the search field. The rows they leave are passed as `data`. */
+  filters?: ReactNode;
+  /** Set while `filters` hide rows, so an empty table is not taken for an empty list. */
+  filtered?: boolean;
+  onClearFilters?: () => void;
   actions?: ReactNode;
   pageSize?: number;
   defaultSortKey?: string;
   defaultSortDir?: SortDir;
 }
 
-type SortDir = 'asc' | 'desc';
-
 function compareValues(av: unknown, bv: unknown, sortType: SortType): number {
-  if (av == null && bv == null) return 0;
-  if (av == null) return 1;
-  if (bv == null) return -1;
-
-  switch (sortType) {
-    case 'number': {
-      const an = typeof av === 'number' ? av : Number(av);
-      const bn = typeof bv === 'number' ? bv : Number(bv);
-      if (isNaN(an) && isNaN(bn)) return 0;
-      if (isNaN(an)) return 1;
-      if (isNaN(bn)) return -1;
-      return an - bn;
-    }
-    case 'date': {
-      const ad = typeof av === 'number' ? av : new Date(String(av)).getTime();
-      const bd = typeof bv === 'number' ? bv : new Date(String(bv)).getTime();
-      if (isNaN(ad) && isNaN(bd)) return 0;
-      if (isNaN(ad)) return 1;
-      if (isNaN(bd)) return -1;
-      return ad - bd;
-    }
-    default:
-      return String(av).localeCompare(String(bv), undefined, { numeric: true });
+  if (av == null || bv == null) return av == null ? (bv == null ? 0 : 1) : -1;
+  if (sortType === 'string' && typeof av !== 'number') {
+    return String(av).localeCompare(String(bv), undefined, { numeric: true });
   }
+  const toNumber = (value: unknown) =>
+    sortType === 'date' && typeof value !== 'number' ? new Date(String(value)).getTime() : Number(value);
+  const an = toNumber(av);
+  const bn = toNumber(bv);
+  if (Number.isNaN(an) || Number.isNaN(bn)) return Number.isNaN(an) ? (Number.isNaN(bn) ? 0 : 1) : -1;
+  return an - bn;
 }
 
-function SortChevron({ active, direction }: { active: boolean; direction: SortDir }) {
-  return (
-    <svg
-      width="12"
-      height="12"
-      viewBox="0 0 12 12"
-      fill="none"
-      className={`transition-colors ${active ? 'text-gray-700' : 'text-gray-300'}`}
-    >
-      {direction === 'asc' ? (
-        <path d="M3 7.5L6 4.5L9 7.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-      ) : (
-        <path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-      )}
-    </svg>
-  );
+/** A click on a control in the row, or the end of selecting text, is not a click on the row. */
+function isRowClick(event: MouseEvent): boolean {
+  return !(event.target as HTMLElement).closest('a, button, input, select, label') && !window.getSelection()?.toString();
 }
 
-export default function DataTable<T extends Record<string, unknown>>({
+export default function DataTable<T extends object>({
   columns,
   data,
   keyField,
   onRowClick,
+  rowHref,
   searchable = true,
-  searchPlaceholder = 'Filter...',
+  searchPlaceholder = 'Filter',
   emptyMessage = 'No items found',
+  filters,
+  filtered: externallyFiltered = false,
+  onClearFilters,
   actions,
-  pageSize = 20,
+  pageSize = 50,
   defaultSortKey,
   defaultSortDir = 'asc',
 }: DataTableProps<T>) {
+  const navigate = useNavigate();
   const [filter, setFilter] = useState('');
   const [sortKey, setSortKey] = useState<string | null>(defaultSortKey ?? null);
   const [sortDir, setSortDir] = useState<SortDir>(defaultSortDir);
-  const [page, setPage] = useState(0);
+  const [requestedPage, setPage] = useState(0);
 
-  const filtered = useMemo(() => {
-    if (!filter) return data;
-    const lower = filter.toLowerCase();
-    return data.filter((row) =>
-      columns.some((col) => {
-        const val = row[col.key];
-        return val != null && String(val).toLowerCase().includes(lower);
-      }),
-    );
+  const matching = useMemo(() => {
+    const words = filter.toLowerCase().split(/\s+/).filter(Boolean);
+    if (words.length === 0) return data;
+    return data.filter((row) => {
+      const text = columns
+        .map((column) => (column.text ? column.text(row) : ((row as Record<string, unknown>)[column.key] ?? '')))
+        .join('\n')
+        .toLowerCase();
+      return words.every((word) => text.includes(word));
+    });
   }, [data, filter, columns]);
 
   const sorted = useMemo(() => {
-    if (!sortKey) return filtered;
-    const col = columns.find((c) => c.key === sortKey);
-    const sortType = col?.sortType ?? 'string';
-    return [...filtered].sort((a, b) => {
-      const cmp = compareValues(a[sortKey], b[sortKey], sortType);
-      return sortDir === 'asc' ? cmp : -cmp;
+    if (!sortKey) return matching;
+    const sortType = columns.find((column) => column.key === sortKey)?.sortType ?? 'string';
+    return [...matching].sort((a, b) => {
+      const order = compareValues(
+        (a as Record<string, unknown>)[sortKey],
+        (b as Record<string, unknown>)[sortKey],
+        sortType,
+      );
+      return sortDir === 'asc' ? order : -order;
     });
-  }, [filtered, sortKey, sortDir, columns]);
+  }, [matching, sortKey, sortDir, columns]);
 
-  const totalPages = Math.ceil(sorted.length / pageSize);
+  const totalPages = Math.max(1, Math.ceil(sorted.length / pageSize));
+  // Deleting the last row of the last page must not leave an empty page behind.
+  const page = Math.min(requestedPage, totalPages - 1);
   const paged = sorted.slice(page * pageSize, (page + 1) * pageSize);
 
   function handleSort(key: string) {
     if (sortKey === key) {
-      setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+      setSortDir((dir) => (dir === 'asc' ? 'desc' : 'asc'));
     } else {
       setSortKey(key);
       setSortDir('asc');
     }
   }
 
-  function handleFilterChange(value: string) {
-    setFilter(value);
-    setPage(0);
+  function clearFilters() {
+    setFilter('');
+    onClearFilters?.();
   }
+
+  const isFiltered = filter.trim() !== '' || externallyFiltered;
 
   return (
     <div className="w-full">
-      <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 sm:gap-4 px-4 py-3 border-b border-gray-200">
-        {searchable && (
-          <div className="flex items-center gap-2 flex-1 sm:max-w-xs">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#9CA3AF" strokeWidth="2">
-              <circle cx="11" cy="11" r="8" />
-              <path d="M21 21l-4.35-4.35" />
-            </svg>
-            <input
-              type="text"
-              placeholder={searchPlaceholder}
+      {(searchable || filters || actions) && (
+        <div className="flex flex-wrap items-center gap-2 border-b border-gray-200 px-3 py-2.5">
+          {searchable && (
+            <SearchInput
+              label={searchPlaceholder.replace(/\.\.\.$/, '')}
               value={filter}
-              onChange={(e) => handleFilterChange(e.target.value)}
-              className="w-full py-2 px-3 border border-gray-200 rounded-md text-sm bg-white text-gray-700 placeholder:text-gray-400 focus:outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600 transition-colors"
+              className="w-full sm:w-72"
+              onChange={(event) => {
+                setFilter(event.target.value);
+                setPage(0);
+              }}
             />
-          </div>
-        )}
-        {actions && <div className="flex gap-2 shrink-0">{actions}</div>}
-      </div>
+          )}
+          {filters}
+          {isFiltered && data.length > 0 && (
+            <span role="status" className="text-xs text-gray-500">
+              {matching.length.toLocaleString()} {matching.length === 1 ? 'match' : 'matches'}
+            </span>
+          )}
+          {actions && <div className="ml-auto flex flex-wrap gap-2">{actions}</div>}
+        </div>
+      )}
 
       <div className="overflow-x-auto">
         <table className="w-full">
           <thead>
             <tr>
-              {columns.map((col) => (
-                <th
-                  key={col.key}
-                  style={col.width ? { width: col.width } : undefined}
-                  className={`text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wider bg-gray-50 border-b border-gray-200 whitespace-nowrap select-none ${
-                    col.sortable ? 'cursor-pointer hover:text-gray-700' : ''
-                  }`}
-                  onClick={col.sortable ? () => handleSort(col.key) : undefined}
-                >
-                  <span className="inline-flex items-center gap-1">
-                    {col.label}
-                    {col.sortable && (
-                      <SortChevron
-                        active={sortKey === col.key}
-                        direction={sortKey === col.key ? sortDir : 'asc'}
-                      />
+              {columns.map((column) => {
+                const active = sortKey === column.key;
+                const right = column.align === 'right';
+                return (
+                  <th
+                    key={column.key}
+                    scope="col"
+                    style={column.width ? { width: column.width } : undefined}
+                    aria-sort={active ? (sortDir === 'asc' ? 'ascending' : 'descending') : undefined}
+                    className={`whitespace-nowrap border-b border-gray-200 bg-gray-50 px-3 py-2 text-xs font-semibold text-gray-600 ${right ? 'text-right' : 'text-left'}`}
+                  >
+                    {column.sortable ? (
+                      <button
+                        type="button"
+                        onClick={() => handleSort(column.key)}
+                        className={`group inline-flex items-center gap-1 uppercase tracking-wider hover:text-gray-900 ${right ? 'flex-row-reverse' : ''}`}
+                      >
+                        {column.label}
+                        <Icon
+                          name={active && sortDir === 'desc' ? 'arrowDown' : 'arrowUp'}
+                          size={12}
+                          className={active ? 'text-gray-800' : 'opacity-0 group-hover:opacity-60 group-focus-visible:opacity-60'}
+                        />
+                      </button>
+                    ) : (
+                      column.label || <span className="sr-only">Actions</span>
                     )}
-                  </span>
-                </th>
-              ))}
+                  </th>
+                );
+              })}
             </tr>
           </thead>
           <tbody>
             {paged.length === 0 ? (
               <tr>
-                <td colSpan={columns.length} className="text-center py-10 px-4 text-sm text-gray-400">
-                  {emptyMessage}
+                <td colSpan={columns.length} className="px-4 py-10 text-center text-sm text-gray-600">
+                  {isFiltered ? (
+                    <div className="space-y-3">
+                      <p>Nothing matches the filter.</p>
+                      <Button size="sm" onClick={clearFilters}>
+                        Clear filter
+                      </Button>
+                    </div>
+                  ) : (
+                    emptyMessage
+                  )}
                 </td>
               </tr>
             ) : (
-              paged.map((row) => (
-                <tr
-                  key={String(row[keyField])}
-                  className={`border-b border-gray-100 hover:bg-gray-50 transition-colors ${
-                    onRowClick ? 'cursor-pointer' : ''
-                  }`}
-                  onClick={onRowClick ? () => onRowClick(row) : undefined}
-                >
-                  {columns.map((col) => (
-                    <td key={col.key} className="px-4 py-3 text-sm text-gray-700 align-middle">
-                      {col.render ? col.render(row) : String(row[col.key] ?? '')}
-                    </td>
-                  ))}
-                </tr>
-              ))
+              paged.map((row) => {
+                const href = rowHref?.(row);
+                const open = onRowClick ? () => onRowClick(row) : href ? () => navigate(href) : undefined;
+                return (
+                  <tr
+                    key={String(row[keyField])}
+                    className={`border-b border-gray-100 last:border-b-0 ${open ? 'cursor-pointer' : ''}`}
+                    onClick={open && ((event) => isRowClick(event) && open())}
+                  >
+                    {columns.map((column, index) => {
+                      const content = column.render
+                        ? column.render(row)
+                        : String((row as Record<string, unknown>)[column.key] ?? '');
+                      return (
+                        <td
+                          key={column.key}
+                          className={`px-3 py-2 align-middle text-sm text-gray-700 ${column.wrap ? 'break-words' : 'whitespace-nowrap'} ${column.align === 'right' ? 'text-right tabular-nums' : ''}`}
+                        >
+                          {href && index === 0 ? (
+                            <Link to={href} className="font-medium text-gray-950 hover:text-blue-700 hover:underline">
+                              {content}
+                            </Link>
+                          ) : (
+                            content
+                          )}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                );
+              })
             )}
           </tbody>
         </table>
       </div>
 
       {totalPages > 1 && (
-        <div className="flex flex-col sm:flex-row items-center justify-between gap-2 px-4 py-3 border-t border-gray-200">
-          <span className="text-xs text-gray-500">
-            Showing {page * pageSize + 1}–{Math.min((page + 1) * pageSize, sorted.length)} of {sorted.length}
+        <nav aria-label="Pages" className="flex flex-wrap items-center justify-between gap-2 border-t border-gray-200 px-3 py-2">
+          <span className="text-xs text-gray-600">
+            {page * pageSize + 1}–{Math.min((page + 1) * pageSize, sorted.length)} of {sorted.length.toLocaleString()}
           </span>
           <div className="flex gap-1.5">
-            <button
-              className="inline-flex items-center px-3 py-1.5 text-xs font-medium text-gray-600 bg-white border border-gray-200 rounded-md hover:bg-gray-50 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-              disabled={page === 0}
-              onClick={() => setPage(page - 1)}
-            >
+            <Button size="sm" disabled={page === 0} onClick={() => setPage(page - 1)}>
               Previous
-            </button>
-            <button
-              className="inline-flex items-center px-3 py-1.5 text-xs font-medium text-gray-600 bg-white border border-gray-200 rounded-md hover:bg-gray-50 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
-              disabled={page >= totalPages - 1}
-              onClick={() => setPage(page + 1)}
-            >
+            </Button>
+            <Button size="sm" disabled={page >= totalPages - 1} onClick={() => setPage(page + 1)}>
               Next
-            </button>
+            </Button>
           </div>
-        </div>
+        </nav>
       )}
     </div>
   );

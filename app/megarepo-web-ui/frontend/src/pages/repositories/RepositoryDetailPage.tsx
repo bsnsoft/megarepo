@@ -1,361 +1,320 @@
-import { useState, useEffect } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../../api/client';
-import LoadingSpinner from '../../components/LoadingSpinner';
-import FormatBadge from '../../components/FormatBadge';
-import TypeBadge from '../../components/TypeBadge';
-import StatusDot from '../../components/StatusDot';
-import ConfirmDialog from '../../components/ConfirmDialog';
-import { useToast } from '../../components/Toast';
 import { useAuth } from '../../auth/AuthContext';
-import type { Repository } from '../../types/api';
+import Button, { LinkButton } from '../../components/Button';
+import ClientSetup from '../../components/ClientSetup';
+import ConfirmDialog from '../../components/ConfirmDialog';
+import CopyButton from '../../components/CopyButton';
+import FormatBadge from '../../components/FormatBadge';
+import Loadable from '../../components/Loadable';
+import Notice from '../../components/Notice';
+import Page, { Card, Fact, Facts } from '../../components/Page';
+import StatusDot from '../../components/StatusDot';
+import { useToast } from '../../components/Toast';
+import TypeBadge from '../../components/TypeBadge';
+import UpstreamState from '../../components/UpstreamState';
+import { writePolicyLabel } from '../../components/WritePolicyField';
+import { useRepositoryAccess } from '../../lib/access';
+import { clientUrl, installGuides, publishGuides } from '../../lib/clientSetup';
+import { errorMessage, formatBytes, formatCount } from '../../lib/format';
+import { groupsWith, kindOf, membersOf } from '../../lib/formats';
+import { useLoad } from '../../lib/useLoad';
+import { useSetupContext } from '../../lib/useSetupContext';
+import type { Repository, Upstream } from '../../types/api';
+import { settingsOf, storedCredentialsOf } from './repositorySettings';
 
-function GroupMembersSection({ repo }: { repo: Repository }) {
-  const { showToast } = useToast();
-
-  const [members, setMembers] = useState<string[]>([]);
-  const [availableRepos, setAvailableRepos] = useState<Repository[]>([]);
-  const [editing, setEditing] = useState(false);
-  const [editMembers, setEditMembers] = useState<string[]>([]);
-  const [saving, setSaving] = useState(false);
-
-  useEffect(() => {
-    api.get<string[]>(`/repositories/${repo.name}/members`).then(setMembers).catch(() => {});
-  }, [repo.name]);
-
-  function startEdit() {
-    setEditMembers([...members]);
-    setEditing(true);
-    // Fetch available repos for the picker
-    api.get<Repository[]>('/repositories').then((repos) => {
-      const eligible = repos.filter(
-        (r) =>
-          r.format.toLowerCase() === repo.format.toLowerCase() &&
-          r.type.toLowerCase() !== 'group' &&
-          r.name !== repo.name,
-      );
-      setAvailableRepos(eligible);
-    }).catch(() => {});
-  }
-
-  async function saveMembers() {
-    setSaving(true);
-    try {
-      const updated = await api.put<string[]>(`/repositories/${repo.name}/members`, editMembers);
-      setMembers(updated);
-      setEditing(false);
-      showToast('success', 'Group members updated');
-    } catch {
-      showToast('error', 'Failed to update group members');
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  if (editing) {
-    return (
-      <div className="bg-white rounded-lg border border-gray-200 overflow-hidden">
-        <div className="px-6 py-4 bg-gray-50 border-b border-gray-200 flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-gray-700">Group Members</h2>
-          <div className="flex gap-2">
-            <button
-              className="inline-flex items-center px-3 py-1.5 bg-white border border-gray-200 text-gray-600 text-xs font-medium rounded-md hover:bg-gray-50 transition-colors"
-              onClick={() => setEditing(false)}
-            >
-              Cancel
-            </button>
-            <button
-              className="inline-flex items-center px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium rounded-md transition-colors disabled:opacity-50"
-              onClick={saveMembers}
-              disabled={saving}
-            >
-              {saving ? 'Saving...' : 'Save Members'}
-            </button>
-          </div>
-        </div>
-        <div className="p-6">
-          <div className="flex gap-4">
-            {/* Available repos */}
-            <div className="flex-1">
-              <div className="text-xs font-medium text-gray-500 mb-1.5">Available</div>
-              <div className="border border-gray-200 rounded-md max-h-64 overflow-y-auto">
-                {availableRepos
-                  .filter((r) => !editMembers.includes(r.name))
-                  .map((r) => (
-                    <button
-                      key={r.name}
-                      type="button"
-                      className="w-full flex items-center justify-between px-3 py-2 text-sm text-left hover:bg-blue-50 border-b border-gray-100 last:border-b-0 transition-colors"
-                      onClick={() => setEditMembers((prev) => [...prev, r.name])}
-                    >
-                      <span className="text-gray-700">{r.name}</span>
-                      <TypeBadge type={r.type} />
-                    </button>
-                  ))}
-                {availableRepos.filter((r) => !editMembers.includes(r.name)).length === 0 && (
-                  <div className="px-3 py-2 text-xs text-gray-400 text-center">All added</div>
-                )}
-              </div>
-            </div>
-            {/* Selected members */}
-            <div className="flex-1">
-              <div className="text-xs font-medium text-gray-500 mb-1.5">
-                Members ({editMembers.length})
-              </div>
-              <div className="border border-gray-200 rounded-md max-h-64 overflow-y-auto">
-                {editMembers.map((memberName, idx) => (
-                  <div
-                    key={memberName}
-                    className="flex items-center justify-between px-3 py-2 text-sm border-b border-gray-100 last:border-b-0 bg-blue-50/50"
-                  >
-                    <span className="flex items-center gap-2 text-gray-700">
-                      <span className="text-xs text-gray-400 font-mono w-4">{idx + 1}</span>
-                      {memberName}
-                    </span>
-                    <button
-                      type="button"
-                      className="text-gray-400 hover:text-red-500 transition-colors text-xs"
-                      onClick={() => setEditMembers((prev) => prev.filter((n) => n !== memberName))}
-                    >
-                      Remove
-                    </button>
-                  </div>
-                ))}
-                {editMembers.length === 0 && (
-                  <div className="px-3 py-2 text-xs text-gray-400 text-center">No members selected</div>
-                )}
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    );
-  }
+export default function RepositoryDetailPage() {
+  const { name = '' } = useParams<{ name: string }>();
+  const repository = useLoad(() => api.get<Repository>(`/repositories/${name}`), [name]);
+  const accessTo = useRepositoryAccess();
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const data = repository.data;
+  const access = data && accessTo(data);
 
   return (
-    <div className="bg-white rounded-lg border border-gray-200 overflow-hidden">
-      <div className="px-6 py-4 bg-gray-50 border-b border-gray-200 flex items-center justify-between">
-        <h2 className="text-sm font-semibold text-gray-700">Group Members</h2>
-        <button
-          className="inline-flex items-center px-3 py-1.5 bg-white border border-gray-200 text-gray-600 text-xs font-medium rounded-md hover:bg-gray-50 transition-colors"
-          onClick={startEdit}
+    <Page
+      title={name}
+      badges={
+        data && (
+          <>
+            <FormatBadge format={data.format} />
+            <TypeBadge type={data.type} />
+          </>
+        )
+      }
+      back={{ to: '/admin/repositories', label: 'Repositories' }}
+      actions={
+        data && (
+          <>
+            <LinkButton to={`/browse/${data.name}`} variant="primary">
+              Browse content
+            </LinkButton>
+            {access?.upload && data.format !== 'docker' && (
+              <LinkButton to={`/upload?repository=${encodeURIComponent(data.name)}`}>Upload</LinkButton>
+            )}
+            {access?.edit && <LinkButton to={`/admin/repositories/${data.name}/edit`}>Edit</LinkButton>}
+            {access?.delete && (
+              <Button variant="danger" onClick={() => setConfirmDelete(true)}>
+                Delete repository
+              </Button>
+            )}
+          </>
+        )
+      }
+    >
+      <Loadable source={repository} what="the repository">
+        {(loaded) => <Details repository={loaded} />}
+      </Loadable>
+      {data && confirmDelete && <DeleteDialog repository={data} onCancel={() => setConfirmDelete(false)} />}
+    </Page>
+  );
+}
+
+function Details({ repository }: { repository: Repository }) {
+  const { isAdmin } = useAuth();
+  const context = useSetupContext(repository.format === 'docker');
+  const kind = kindOf(repository);
+  const publish = publishGuides(repository, context);
+  const url = clientUrl(context.origin, repository);
+  const settings = settingsOf(repository);
+  const members = membersOf(repository);
+  const { data } = useLoad(() => api.get<Repository[]>('/repositories'), []);
+  const repositories = Array.isArray(data) ? data : null;
+  const groups = kind === 'group' ? [] : groupsWith(repository.name, repositories ?? []);
+
+  return (
+    <div className="space-y-4">
+      {!repository.online && (
+        <Notice
+          tone="warning"
+          title="This repository is offline"
+          action={<LinkButton to={`/admin/repositories/${repository.name}/edit`}>Edit</LinkButton>}
         >
-          Edit Members
-        </button>
-      </div>
-      <div className="p-6">
-        {members.length === 0 ? (
-          <p className="text-sm text-gray-500">No members configured. Click "Edit Members" to add repositories to this group.</p>
-        ) : (
-          <div className="space-y-1">
-            {members.map((memberName, idx) => (
-              <div
-                key={memberName}
-                className="flex items-center gap-3 px-3 py-2 bg-gray-50 rounded-md"
-              >
-                <span className="text-xs text-gray-400 font-mono w-4">{idx + 1}</span>
-                <span className="text-sm text-gray-700 font-medium">{memberName}</span>
-              </div>
-            ))}
-          </div>
-        )}
+          It answers no requests, neither at its own address nor through a group.
+        </Notice>
+      )}
+      <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+        <div className="min-w-0 space-y-4">
+          <Card title="Overview">
+            <Facts>
+              <Fact label="Address">
+                <span className="flex items-center gap-1">
+                  <code className="min-w-0 break-all font-mono text-xs">{url}</code>
+                  <CopyButton text={url} what="address" />
+                </span>
+              </Fact>
+              <Fact label="Status">
+                <StatusDot
+                  status={repository.online ? 'online' : 'offline'}
+                  label={repository.online ? 'Online' : 'Offline'}
+                />
+              </Fact>
+              {kind !== 'group' && (
+                <Fact label="Content">
+                  {formatCount(repository.componentCount, 'component')}, {formatCount(repository.assetCount, 'file')},{' '}
+                  {formatBytes(repository.totalSize)}
+                </Fact>
+              )}
+              {kind === 'hosted' && <Fact label="Write policy">{writePolicyLabel(settings.writePolicy)}</Fact>}
+              {kind === 'group' && (
+                <Fact label="Uploads">
+                  {settings.writableMember ? (
+                    <>
+                      Go to <RepositoryLink name={settings.writableMember} />
+                    </>
+                  ) : (
+                    'Refused'
+                  )}
+                </Fact>
+              )}
+              {/* Without an answer the line is left out. A wrong "none" would mislead. */}
+              {kind !== 'group' && repositories && (
+                <Fact label="In groups">
+                  {groups.length === 0 ? 'None' : <RepositoryLinks names={groups.map((group) => group.name)} />}
+                </Fact>
+              )}
+              {repository.blobStoreName && <Fact label="Blob store">{repository.blobStoreName}</Fact>}
+            </Facts>
+          </Card>
+          {kind === 'proxy' && <UpstreamCard repository={repository} canCheck={isAdmin} />}
+          {kind === 'group' && (
+            <Card
+              title={`Group Members (${members.length})`}
+              description="Searched from top to bottom."
+              padded={false}
+              actions={
+                <LinkButton size="sm" to={`/admin/repositories/${repository.name}/edit`}>
+                  Edit members
+                </LinkButton>
+              }
+            >
+              {members.length === 0 ? (
+                <p className="p-4 text-sm text-gray-700">No members yet. An empty group delivers nothing.</p>
+              ) : (
+                <ol className="divide-y divide-gray-100">
+                  {members.map((member, index) => (
+                    <li key={member} className="flex gap-3 px-4 py-2 text-sm">
+                      <span className="w-5 text-right tabular-nums text-gray-500">{index + 1}</span>
+                      <RepositoryLink name={member} />
+                    </li>
+                  ))}
+                </ol>
+              )}
+            </Card>
+          )}
+        </div>
+        <div className="min-w-0 space-y-4">
+          <Card title="Use this repository">
+            {groups.length > 0 && (
+              <p className="mb-3 text-sm text-gray-700">
+                Most tools should use the group{' '}
+                <RepositoryLinks names={groups.map((group) => group.name)} />: it has everything in here, and the rest of
+                what a build needs.
+              </p>
+            )}
+            <ClientSetup guides={installGuides(repository, context)} label="Tool" />
+          </Card>
+          {publish.length > 0 && (
+            <Card title="Publish to this repository">
+              <ClientSetup guides={publish} label="Tool" />
+            </Card>
+          )}
+        </div>
       </div>
     </div>
   );
 }
 
-function formatBytes(bytes: number): string {
-  if (bytes === 0) return '0 B';
-  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-  const i = Math.floor(Math.log(bytes) / Math.log(1024));
-  const value = bytes / Math.pow(1024, i);
-  return `${value < 10 ? value.toFixed(1) : Math.round(value)} ${units[i]}`;
+function RepositoryLink({ name }: { name: string }) {
+  return (
+    <Link to={`/admin/repositories/${name}`} className="font-medium text-blue-700 hover:underline">
+      {name}
+    </Link>
+  );
 }
 
-export default function RepositoryDetailPage() {
-  const { name } = useParams<{ name: string }>();
-  const navigate = useNavigate();
-  const { showToast } = useToast();
-  /**
-   * Only Delete is administrator-only here — `DELETE /api/v1/repositories/*`.
-   * Reading the repository, editing it and rewriting a group's members are
-   * `authenticated()` and stay where they are. As everywhere on this side of
-   * the wire the hiding is cosmetic; the server enforces the rule itself.
-   */
-  const { isAdmin } = useAuth();
+function RepositoryLinks({ names }: { names: string[] }) {
+  return names.map((name, index) => (
+    <span key={name}>
+      {index > 0 && ', '}
+      <RepositoryLink name={name} />
+    </span>
+  ));
+}
 
-  const [repo, setRepo] = useState<Repository | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [showDelete, setShowDelete] = useState(false);
-  const [deleting, setDeleting] = useState(false);
+function UpstreamCard({ repository, canCheck }: { repository: Repository; canCheck: boolean }) {
+  const settings = settingsOf(repository);
+  const upstream = useLoad(
+    async () =>
+      canCheck
+        ? ((await api.get<Upstream[]>('/admin/upstreams')).find((item) => item.repository === repository.name) ?? null)
+        : null,
+    [canCheck, repository.name],
+  );
+  const [checking, setChecking] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (!name) return;
-    api
-      .get<Repository>(`/repositories/${name}`)
-      .then(setRepo)
-      .catch(() => {
-        showToast('error', `Repository "${name}" not found`);
-        navigate('/admin/repositories');
-      })
-      .finally(() => setLoading(false));
-  }, [name]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  async function handleDelete() {
-    if (!repo) return;
-    setDeleting(true);
+  async function check() {
+    setChecking(true);
+    setFailure(null);
     try {
-      await api.delete(`/repositories/${repo.name}`);
-      showToast('success', `Repository "${repo.name}" deleted`);
-      navigate('/admin/repositories');
-    } catch {
-      showToast('error', 'Failed to delete repository');
+      upstream.setData(await api.post<Upstream>(`/admin/upstreams/${repository.name}/check`));
+    } catch (error) {
+      setFailure(errorMessage(error, 'The upstream could not be checked.'));
     } finally {
-      setDeleting(false);
+      setChecking(false);
     }
   }
 
-  if (loading) {
-    return (
-      <div className="flex justify-center items-center py-20">
-        <LoadingSpinner message="Loading repository..." />
+  return (
+    <Card
+      title="Upstream"
+      actions={
+        canCheck && (
+          <Button size="sm" busy={checking} onClick={() => void check()}>
+            {checking ? 'Checking' : 'Check now'}
+          </Button>
+        )
+      }
+    >
+      <div className="space-y-3">
+        {failure && <Notice tone="danger">{failure}</Notice>}
+        {upstream.data?.state === 'FAILING' && (
+          <Notice tone="danger" title={`The upstream ${upstream.data.problem ?? 'does not work'}`}>
+            What is in the cache is still delivered.
+          </Notice>
+        )}
+        <Facts>
+          <Fact label="Remote URL">
+            <span className="break-all">{settings.remoteUrl}</span>
+          </Fact>
+          {canCheck && upstream.data && (
+            <Fact label="State">
+              <UpstreamState upstream={upstream.data} />
+            </Fact>
+          )}
+          <Fact label="Login">
+            {settings.username
+              ? `As ${settings.username}${storedCredentialsOf(repository).passwordStored ? '' : ', without a password'}`
+              : 'None'}
+          </Fact>
+          <Fact label="Cache">
+            Artifacts {settings.cacheTtlMinutes} min, metadata {settings.metadataCacheTtlMinutes} min
+          </Fact>
+        </Facts>
       </div>
-    );
+    </Card>
+  );
+}
+
+function DeleteDialog({ repository, onCancel }: { repository: Repository; onCancel: () => void }) {
+  const navigate = useNavigate();
+  const { showToast } = useToast();
+  const { data: repositories } = useLoad(() => api.get<Repository[]>('/repositories'), []);
+  const groups = Array.isArray(repositories) ? groupsWith(repository.name, repositories) : [];
+  const isGroup = kindOf(repository) === 'group';
+  const empty = isGroup || repository.assetCount === 0;
+
+  async function handleDelete() {
+    try {
+      await api.delete(`/repositories/${repository.name}`);
+      showToast('success', `Repository "${repository.name}" deleted`);
+      navigate('/admin/repositories', { replace: true });
+    } catch (error) {
+      showToast('error', errorMessage(error, 'Failed to delete repository'));
+    }
   }
 
-  if (!repo) return null;
-
+  // Confirmation: the content cannot be restored, and builds of other people depend on it.
   return (
-    <div className="p-6 sm:p-8 max-w-7xl">
-      <div className="flex items-start justify-between mb-6 gap-4">
-        <div>
-          <h1 className="text-2xl font-semibold text-gray-950">{repo.name}</h1>
-          <p className="text-sm text-gray-500 mt-1">Repository configuration and details</p>
-        </div>
-        <div className="flex gap-2 shrink-0">
-          <button
-            className="inline-flex items-center px-4 py-2 bg-white border border-gray-200 text-gray-700 text-sm font-medium rounded-md hover:bg-gray-50 transition-colors"
-            onClick={() => navigate('/admin/repositories')}
-          >
-            Back
-          </button>
-          <button
-            className="inline-flex items-center px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium rounded-md transition-colors"
-            onClick={() => navigate(`/admin/repositories/${repo.name}/edit`)}
-          >
-            Edit
-          </button>
-          {isAdmin && (
-            <button
-              className="inline-flex items-center px-4 py-2 bg-white border border-gray-200 hover:bg-red-50 text-red-600 text-sm font-medium rounded-md transition-colors"
-              onClick={() => setShowDelete(true)}
-            >
-              Delete
-            </button>
+    <ConfirmDialog
+      open
+      title={`Delete repository ${repository.name}?`}
+      message={
+        <>
+          {isGroup ? (
+            <p>Its members and their content stay. Clients that use the address of the group will fail.</p>
+          ) : (
+            <p>
+              {empty
+                ? 'It is empty.'
+                : `${formatCount(repository.componentCount, 'component')} with ${formatCount(repository.assetCount, 'file')} (${formatBytes(repository.totalSize)}) will be deleted with it. This cannot be undone.`}
+            </p>
           )}
-        </div>
-      </div>
-
-      <div className="space-y-5">
-        <div className="bg-white rounded-lg border border-gray-200 overflow-hidden">
-          <div className="px-6 py-4 bg-gray-50 border-b border-gray-200">
-            <h2 className="text-sm font-semibold text-gray-700">General</h2>
-          </div>
-          <div className="p-6">
-            <dl className="divide-y divide-gray-100">
-              <div className="flex py-3.5">
-                <dt className="w-40 shrink-0 text-sm font-medium text-gray-500">Name</dt>
-                <dd className="flex-1 text-sm font-medium text-gray-900">{repo.name}</dd>
-              </div>
-              <div className="flex py-3.5">
-                <dt className="w-40 shrink-0 text-sm font-medium text-gray-500">Format</dt>
-                <dd className="flex-1"><FormatBadge format={repo.format} /></dd>
-              </div>
-              <div className="flex py-3.5">
-                <dt className="w-40 shrink-0 text-sm font-medium text-gray-500">Type</dt>
-                <dd className="flex-1"><TypeBadge type={repo.type} /></dd>
-              </div>
-              <div className="flex py-3.5">
-                <dt className="w-40 shrink-0 text-sm font-medium text-gray-500">Status</dt>
-                <dd className="flex-1">
-                  <StatusDot
-                    status={repo.online ? 'online' : 'offline'}
-                    label={repo.online ? 'Online' : 'Offline'}
-                  />
-                </dd>
-              </div>
-              <div className="flex py-3.5">
-                <dt className="w-40 shrink-0 text-sm font-medium text-gray-500">URL</dt>
-                <dd className="flex-1">
-                  <code className="text-xs font-mono bg-gray-100 text-gray-600 px-1.5 py-0.5 rounded">{repo.url}</code>
-                </dd>
-              </div>
-            </dl>
-          </div>
-        </div>
-
-        <div className="bg-white rounded-lg border border-gray-200 overflow-hidden">
-          <div className="px-6 py-4 bg-gray-50 border-b border-gray-200">
-            <h2 className="text-sm font-semibold text-gray-700">Storage Statistics</h2>
-          </div>
-          <div className="p-6">
-            <div className="grid grid-cols-3 gap-6">
-              <div className="text-center p-4 bg-gray-50 rounded-lg">
-                <div className="text-2xl font-semibold text-gray-900 tabular-nums">
-                  {repo.componentCount.toLocaleString()}
-                </div>
-                <div className="text-xs font-medium text-gray-500 mt-1">Components</div>
-              </div>
-              <div className="text-center p-4 bg-gray-50 rounded-lg">
-                <div className="text-2xl font-semibold text-gray-900 tabular-nums">
-                  {repo.assetCount.toLocaleString()}
-                </div>
-                <div className="text-xs font-medium text-gray-500 mt-1">Assets</div>
-              </div>
-              <div className="text-center p-4 bg-gray-50 rounded-lg">
-                <div className="text-2xl font-semibold text-gray-900 tabular-nums">
-                  {formatBytes(repo.totalSize)}
-                </div>
-                <div className="text-xs font-medium text-gray-500 mt-1">Total Size</div>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {repo.type.toLowerCase() === 'group' && <GroupMembersSection repo={repo} />}
-
-        {repo.attributes && Object.entries(repo.attributes).filter(([key]) => key !== 'group').length > 0 && (
-          <div className="bg-white rounded-lg border border-gray-200 overflow-hidden">
-            <div className="px-6 py-4 bg-gray-50 border-b border-gray-200">
-              <h2 className="text-sm font-semibold text-gray-700">Configuration</h2>
-            </div>
-            <div className="p-6">
-              <dl className="divide-y divide-gray-100">
-                {Object.entries(repo.attributes).filter(([key]) => key !== 'group').map(([key, value]) => (
-                  <div className="flex py-3.5" key={key}>
-                    <dt className="w-40 shrink-0 text-sm font-medium text-gray-500">{key}</dt>
-                    <dd className="flex-1 text-sm text-gray-700">
-                      <code className="text-xs font-mono bg-gray-100 text-gray-600 px-1.5 py-0.5 rounded">
-                        {typeof value === 'object' ? JSON.stringify(value) : String(value)}
-                      </code>
-                    </dd>
-                  </div>
-                ))}
-              </dl>
-            </div>
-          </div>
-        )}
-      </div>
-
-      <ConfirmDialog
-        open={showDelete}
-        title="Delete Repository"
-        message={`Are you sure you want to delete "${repo.name}"? This will permanently remove the repository and all its contents.`}
-        confirmLabel={deleting ? 'Deleting...' : 'Delete'}
-        variant="danger"
-        onConfirm={handleDelete}
-        onCancel={() => setShowDelete(false)}
-      />
-    </div>
+          {groups.length > 0 && (
+            <p>
+              It is a member of {groups.map((group) => group.name).join(', ')}, which will no longer deliver its
+              content.
+            </p>
+          )}
+        </>
+      }
+      phrase={empty ? undefined : repository.name}
+      confirmLabel="Delete repository"
+      cancelLabel="Keep repository"
+      onConfirm={handleDelete}
+      onCancel={onCancel}
+    />
   );
 }

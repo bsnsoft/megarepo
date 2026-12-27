@@ -1,25 +1,22 @@
 import type { ReactNode } from 'react';
 
-type BadgeVariant = 'default' | 'primary' | 'success' | 'danger' | 'warning' | 'info';
+export type BadgeVariant = 'default' | 'primary' | 'success' | 'danger' | 'warning' | 'info' | 'accent';
 
-interface BadgeProps {
-  children: ReactNode;
-  variant?: BadgeVariant;
-}
-
+/** Dark text on a light ground: every pair has at least 4.5:1. */
 const variantClasses: Record<BadgeVariant, string> = {
-  default: 'bg-gray-100 text-gray-600',
-  primary: 'bg-blue-50 text-blue-600',
-  success: 'bg-emerald-50 text-emerald-600',
-  danger: 'bg-red-50 text-red-600',
-  warning: 'bg-amber-50 text-amber-600',
-  info: 'bg-blue-50 text-blue-600',
+  default: 'bg-gray-100 text-gray-700',
+  primary: 'bg-blue-50 text-blue-700',
+  success: 'bg-emerald-50 text-emerald-800',
+  danger: 'bg-red-50 text-red-700',
+  warning: 'bg-amber-100 text-amber-900',
+  info: 'bg-sky-50 text-sky-800',
+  accent: 'bg-violet-50 text-violet-800',
 };
 
-export default function Badge({ children, variant = 'default' }: BadgeProps) {
+export default function Badge({ children, variant = 'default' }: { children: ReactNode; variant?: BadgeVariant }) {
   return (
     <span
-      className={`inline-flex items-center px-2 py-0.5 rounded-sm text-xs font-medium whitespace-nowrap ${variantClasses[variant]}`}
+      className={`inline-flex items-center whitespace-nowrap rounded-sm px-1.5 py-0.5 text-xs font-medium ${variantClasses[variant]}`}
     >
       {children}
     </span>

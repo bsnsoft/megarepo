@@ -6,6 +6,8 @@ export interface Repository {
   type: string;
   url: string;
   online: boolean;
+  /** Missing from the answer of an older server. */
+  blobStoreName?: string;
   attributes: Record<string, unknown>;
   componentCount: number;
   assetCount: number;
@@ -50,6 +52,8 @@ export interface Asset {
 export interface PageResponse<T> {
   items: T[];
   continuationToken: string | null;
+  /** How many there are on all pages together. Only some lists say. */
+  total?: number | null;
 }
 
 export type UserStatus = 'ACTIVE' | 'CHANGE_PASSWORD' | 'LOCKED' | 'DISABLED';
@@ -81,6 +85,9 @@ export interface BlobStore {
   blobCount: number;
   totalSizeInBytes: number;
   availableSpaceInBytes: number | null;
+  /** Size of the disk the store is on. Other stores and programs use it as well. */
+  capacityInBytes?: number | null;
+  repositories?: string[];
   config: Record<string, unknown>;
 }
 
@@ -96,6 +103,39 @@ export interface TaskXO {
   lastRunResult: string | null;
   nextRun: string | null;
   message: string | null;
+}
+
+/** Whether the upstream of a proxy repository answers. */
+export interface Upstream {
+  repository: string;
+  format: string;
+  remoteUrl: string | null;
+  online: boolean;
+  /** UNKNOWN: nobody has asked it since the server was started. */
+  state: 'OK' | 'FAILING' | 'UNKNOWN';
+  lastSuccess: string | null;
+  lastFailure: string | null;
+  /** Goes on where "The upstream" ends, as in "does not answer within the time limit". */
+  problem: string | null;
+}
+
+/** An artifact in the database whose file is gone from the blob store. */
+export interface MissingBlob {
+  assetId: string;
+  repository: string;
+  format: string;
+  path: string;
+  blobRef: string;
+  size: number | null;
+  lastModified: string | null;
+  /** For Docker images: the layers that are gone. */
+  missingParts: string[];
+}
+
+export interface MissingBlobsResponse {
+  items: MissingBlob[];
+  checked: number;
+  continuationToken: string | null;
 }
 
 export interface AuditLogXO {
@@ -206,6 +246,10 @@ export interface CleanupPolicyXO {
   format: string;
   notes: string;
   criteria: CleanupCriteria;
+  /** Where the policy applies. Without any it deletes nothing. */
+  repositories?: string[];
+  /** Criteria this version does not know. The policy deletes nothing while it has any. */
+  unknownCriteria?: string[];
 }
 
 export interface CleanupCriteria {
@@ -221,6 +265,7 @@ export interface CreateCleanupPolicyRequest {
   format: string | null;
   notes: string | null;
   criteria: CleanupCriteria;
+  repositories: string[];
 }
 
 export interface CleanupPreviewResponse {

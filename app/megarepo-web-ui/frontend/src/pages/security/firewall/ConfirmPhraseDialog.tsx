@@ -1,4 +1,7 @@
 import { useState } from 'react';
+import Button from '../../../components/Button';
+import Dialog from '../../../components/Dialog';
+import { Field, TextInput } from '../../../components/Field';
 
 export interface ConfirmPrompt {
   title: string;
@@ -42,53 +45,42 @@ export default function ConfirmPhraseDialog({
   const matches = typed.trim() === prompt.phrase;
 
   return (
-    <div
-      className="fixed inset-0 bg-black/40 backdrop-blur-[2px] flex items-center justify-center z-[1000] animate-[fadeIn_0.15s_ease]"
-      onClick={onCancel}
-    >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={prompt.title}
-        className="bg-white rounded-lg p-6 w-[520px] max-w-[92vw] shadow-lg animate-[slideUp_0.15s_ease]"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <h3 className="text-base font-semibold mb-2 text-gray-900">{prompt.title}</h3>
-        <p className="text-sm text-gray-600 leading-relaxed mb-4">{prompt.body}</p>
-
-        <label htmlFor="firewall-confirm-phrase" className="block text-xs text-gray-500 mb-1.5">
-          Type{' '}
-          <code className="bg-gray-100 px-1 py-0.5 rounded font-mono text-gray-800">
-            {prompt.phrase}
-          </code>{' '}
-          to continue.
-        </label>
-        <input
-          id="firewall-confirm-phrase"
-          type="text"
-          autoFocus
-          autoComplete="off"
-          value={typed}
-          onChange={(e) => setTyped(e.target.value)}
-          className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm font-mono mb-5"
-        />
-
-        <div className="flex gap-2 justify-end">
-          <button
-            className="inline-flex items-center justify-center px-4 py-2 bg-white border border-gray-200 text-gray-700 text-sm font-medium rounded-md hover:bg-gray-50 transition-colors"
-            onClick={onCancel}
-          >
+    <Dialog
+      title={prompt.title}
+      busy={busy}
+      onClose={onCancel}
+      onSubmit={() => {
+        if (matches) onConfirm(typed.trim());
+      }}
+      footer={
+        <>
+          <Button onClick={onCancel} disabled={busy}>
             Cancel
-          </button>
-          <button
-            className="inline-flex items-center justify-center px-4 py-2 text-sm font-medium rounded-md bg-red-600 text-white hover:bg-red-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
-            disabled={!matches || busy}
-            onClick={() => onConfirm(typed.trim())}
-          >
+          </Button>
+          <Button type="submit" variant="dangerSolid" disabled={!matches} busy={busy}>
             {prompt.confirmLabel}
-          </button>
-        </div>
-      </div>
-    </div>
+          </Button>
+        </>
+      }
+    >
+      <p className="mb-4 text-sm leading-relaxed text-gray-700">{prompt.body}</p>
+      <Field
+        label={
+          <>
+            Type <code className="rounded bg-gray-100 px-1 py-0.5 font-mono">{prompt.phrase}</code> to continue.
+          </>
+        }
+      >
+        {(field) => (
+          <TextInput
+            {...field}
+            className="w-full font-mono"
+            autoComplete="off"
+            value={typed}
+            onChange={(event) => setTyped(event.target.value)}
+          />
+        )}
+      </Field>
+    </Dialog>
   );
 }

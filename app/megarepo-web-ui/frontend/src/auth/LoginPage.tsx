@@ -2,8 +2,15 @@ import { useState, type FormEvent } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from './AuthContext';
 import { NetworkError } from '../api/client';
+import { useDocumentTitle } from '../components/Page';
+
+/** Only a path of this application. Anything else could send the user to another site after the login. */
+function safeTarget(target: string | null): string {
+  return target && /^\/(?![/\\])/.test(target) && !target.startsWith('/login') ? target : '/';
+}
 
 export default function LoginPage() {
+  useDocumentTitle('Sign in');
   const { login } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
@@ -13,7 +20,9 @@ export default function LoginPage() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
-  const from = (location.state as { from?: string })?.from || '/';
+  const from = safeTarget(
+    (location.state as { from?: string } | null)?.from ?? new URLSearchParams(location.search).get('from'),
+  );
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -75,13 +84,13 @@ export default function LoginPage() {
               <span style={{ fontSize: '28px', fontWeight: 800, color: '#f59e0b', letterSpacing: '-0.02em' }}>Repo</span>
             </div>
           </div>
-          <p style={{ textAlign: 'center', fontSize: '14px', color: '#94a3b8', marginBottom: '32px', fontWeight: 400 }}>
+          <h1 style={{ textAlign: 'center', fontSize: '14px', color: '#64748b', marginBottom: '32px', fontWeight: 400 }}>
             Artifact Repository Manager
-          </p>
+          </h1>
 
           <form onSubmit={handleSubmit}>
             {error && (
-              <div style={{
+              <div role="alert" style={{
                 background: '#fef2f2',
                 border: '1px solid #fecaca',
                 color: '#b91c1c',
@@ -117,7 +126,7 @@ export default function LoginPage() {
                 style={{
                   width: '100%',
                   padding: '10px 14px',
-                  border: '1px solid #d1d5db',
+                  border: '1px solid #8a93a3',
                   borderRadius: '8px',
                   fontSize: '14px',
                   color: '#1e293b',
@@ -131,7 +140,7 @@ export default function LoginPage() {
                   e.target.style.boxShadow = '0 0 0 3px rgba(59, 130, 246, 0.1)';
                 }}
                 onBlur={(e) => {
-                  e.target.style.borderColor = '#d1d5db';
+                  e.target.style.borderColor = '#8a93a3';
                   e.target.style.boxShadow = 'none';
                 }}
               />
@@ -158,7 +167,7 @@ export default function LoginPage() {
                 style={{
                   width: '100%',
                   padding: '10px 14px',
-                  border: '1px solid #d1d5db',
+                  border: '1px solid #8a93a3',
                   borderRadius: '8px',
                   fontSize: '14px',
                   color: '#1e293b',
@@ -172,7 +181,7 @@ export default function LoginPage() {
                   e.target.style.boxShadow = '0 0 0 3px rgba(59, 130, 246, 0.1)';
                 }}
                 onBlur={(e) => {
-                  e.target.style.borderColor = '#d1d5db';
+                  e.target.style.borderColor = '#8a93a3';
                   e.target.style.boxShadow = 'none';
                 }}
               />
@@ -206,7 +215,7 @@ export default function LoginPage() {
         <p style={{
           textAlign: 'center',
           fontSize: '12px',
-          color: '#475569',
+          color: '#94a3b8',
           marginTop: '24px',
           letterSpacing: '0.02em',
         }}>

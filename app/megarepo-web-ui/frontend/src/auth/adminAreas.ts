@@ -34,8 +34,9 @@
  * | /admin/cleanup         | /api/v1/cleanup-policies/**          |
  * | /admin/routing-rules   | /api/v1/routing-rules/**             |
  * | /admin/audit           | /api/v1/audit/**                     |
+ * | /admin/missing-content | /api/v1/admin/missing-blobs          |
  *
- * The lower five are the operational screens. Each of them is a page with one
+ * The five from `/admin/tasks` to `/admin/audit` are the operational screens. Each is a page with one
  * subject and one prefix: the tasks page reads and writes `/tasks`, the blob
  * store page `/blobstores`, and so on for cleanup policies, routing rules and
  * the audit log. The chain closed those prefixes whole — reads included, for
@@ -94,6 +95,7 @@ export const ADMIN_ONLY_ROUTES = [
   '/admin/cleanup',
   '/admin/routing-rules',
   '/admin/audit',
+  '/admin/missing-content',
 ] as const;
 
 /**

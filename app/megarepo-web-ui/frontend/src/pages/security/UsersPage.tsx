@@ -321,10 +321,10 @@ export default function UsersPage() {
   }
 
   return (
-    <div className="p-6 sm:p-8 max-w-7xl">
+    <div className="px-4 py-5 sm:px-6 max-w-[1600px]">
       <div className="flex items-start justify-between mb-6 gap-4">
         <div>
-          <h1 className="text-2xl font-semibold text-gray-950">Users</h1>
+          <h1 className="text-xl font-semibold text-gray-950">Users</h1>
           <p className="text-sm text-gray-500 mt-1">
             {users.length} user{users.length !== 1 ? 's' : ''}
           </p>

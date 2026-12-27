@@ -1,57 +1,99 @@
+import { useState, type ReactNode } from 'react';
+import Button from './Button';
+import Dialog from './Dialog';
+import { Field, TextInput } from './Field';
+
 interface ConfirmDialogProps {
   open: boolean;
   title: string;
-  message: string;
+  message: ReactNode;
+  /** Names the action: "Delete repository", not "OK". */
   confirmLabel?: string;
   cancelLabel?: string;
   variant?: 'danger' | 'primary';
-  onConfirm: () => void;
+  /** Has to be typed first. For what cannot be undone and affects others. */
+  phrase?: string;
+  /** The buttons are locked until the returned promise is settled. */
+  onConfirm: () => unknown;
   onCancel: () => void;
 }
 
-export default function ConfirmDialog({
-  open,
+export default function ConfirmDialog({ open, ...props }: ConfirmDialogProps) {
+  // Mounted anew each time, so what was typed for one item is not there for the next.
+  return open ? <OpenConfirmDialog {...props} /> : null;
+}
+
+function OpenConfirmDialog({
   title,
   message,
   confirmLabel = 'Confirm',
   cancelLabel = 'Cancel',
   variant = 'danger',
+  phrase,
   onConfirm,
   onCancel,
-}: ConfirmDialogProps) {
-  if (!open) return null;
+}: Omit<ConfirmDialogProps, 'open'>) {
+  const [busy, setBusy] = useState(false);
+  const [typed, setTyped] = useState('');
+  const [phraseError, setPhraseError] = useState<string | null>(null);
 
-  const confirmBtnClass =
-    variant === 'danger'
-      ? 'bg-white border border-gray-300 text-red-600 hover:bg-red-50'
-      : 'bg-blue-600 hover:bg-blue-700 text-white';
+  async function confirm() {
+    if (phrase && typed.trim() !== phrase) {
+      setPhraseError(`Type ${phrase} exactly as shown.`);
+      return;
+    }
+    setBusy(true);
+    try {
+      await onConfirm();
+    } finally {
+      setBusy(false);
+    }
+  }
 
   return (
-    <div
-      className="fixed inset-0 bg-black/40 backdrop-blur-[2px] flex items-center justify-center z-[1000] animate-[fadeIn_0.15s_ease]"
-      onClick={onCancel}
-    >
-      <div
-        className="bg-white rounded-lg p-6 w-[440px] max-w-[90vw] shadow-lg animate-[slideUp_0.15s_ease]"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <h3 className="text-base font-semibold mb-2 text-gray-900">{title}</h3>
-        <p className="text-sm text-gray-500 leading-relaxed mb-6">{message}</p>
-        <div className="flex gap-2 justify-end">
-          <button
-            className="inline-flex items-center justify-center px-4 py-2 bg-white border border-gray-200 text-gray-700 text-sm font-medium rounded-md hover:bg-gray-50 transition-colors"
-            onClick={onCancel}
-          >
+    <Dialog
+      title={title}
+      width="sm"
+      busy={busy}
+      onClose={onCancel}
+      onSubmit={() => void confirm()}
+      footer={
+        <>
+          {/* The harmless answer has the focus, unless there is something to type. */}
+          <Button onClick={onCancel} disabled={busy} data-autofocus={phrase ? undefined : true}>
             {cancelLabel}
-          </button>
-          <button
-            className={`inline-flex items-center justify-center px-4 py-2 text-sm font-medium rounded-md transition-colors ${confirmBtnClass}`}
-            onClick={onConfirm}
-          >
+          </Button>
+          <Button type="submit" variant={variant === 'danger' ? 'dangerSolid' : 'primary'} busy={busy}>
             {confirmLabel}
-          </button>
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-3 text-sm leading-relaxed text-gray-700">{message}</div>
+      {phrase && (
+        <div className="mt-4">
+          <Field
+            label={
+              <>
+                Type <code className="rounded bg-gray-100 px-1 py-0.5 font-mono">{phrase}</code> to confirm
+              </>
+            }
+            error={phraseError}
+          >
+            {(field) => (
+              <TextInput
+                {...field}
+                value={typed}
+                autoComplete="off"
+                onChange={(event) => {
+                  setTyped(event.target.value);
+                  setPhraseError(null);
+                }}
+              />
+            )}
+          </Field>
         </div>
-      </div>
-    </div>
+      )}
+    </Dialog>
   );
 }
