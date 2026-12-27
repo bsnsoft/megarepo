@@ -66,6 +66,13 @@ To copy the definitions of one MegaRepo to another, see
 [Exporting and importing repositories](admin-guide.md#exporting-and-importing-repositories).
 Sections 2.1 to 2.3 do the same step by step.
 
+MegaRepo fetches the list the way it fetches everything, see
+[Which Addresses MegaRepo Connects To](admin-guide.md#which-addresses-megarepo-connects-to): if your
+Nexus is in a private network, allow that under *System → HTTP → Networks* first, together with the
+networks of the upstreams your proxies have. If Nexus runs on the same machine, use the address of
+the machine in the network, not `localhost`. A certificate of your own authority has to be added
+under *Security → SSL Certificates*.
+
 ### 2.1 Inventory Your Nexus Repositories
 
 List all repositories in Nexus:

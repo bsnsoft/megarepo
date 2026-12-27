@@ -686,6 +686,7 @@ What else changes:
   non-proxy hosts. S3 blob stores that exist keep connecting directly.
 - **The HTTP proxy of a single repository** has to be at an allowed address, too. The ones in use
   are approved by the upgrade.
+- **The import from Nexus** is checked in the same way: allow the network of your Nexus first.
 - MegaRepo speaks HTTP/1.1 to upstreams, no longer HTTP/2.
 
 ### Certificates Added in the UI Have to Be Confirmed
