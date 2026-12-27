@@ -532,6 +532,27 @@ public class ProxyFetchService {
     }
 
     /**
+     * Asks the upstream for its start page, the way a client request would, and notes the outcome
+     * in {@link UpstreamHealth}. Nothing is stored.
+     */
+    public void checkUpstream(RepositoryConfig repo) {
+        // The login of a registry depends on the image. Without one, 401 is the answer to expect.
+        boolean registry = "docker".equals(repo.format());
+        UpstreamAccess configured = UpstreamAccess.of(repo);
+        UpstreamAccess access = registry
+                ? new UpstreamAccess(repo.name(), configured.remoteUrl(), null, null, configured.httpProxy())
+                : configured;
+        String url = getRemoteUrl(repo) + (registry ? "/v2/" : "");
+        upstreamAvailability.check(repo, () -> {
+            var response = access.fetch(remoteHttpClient, url, Map.of());
+            closeQuietly(response.body());
+            return registry && response.statusCode() == 401
+                    ? new RemoteHttpClient.RemoteResponse(200, null, 0, null)
+                    : response;
+        });
+    }
+
+    /**
      * Closes an upstream response body, tolerating a {@code null} stream.
      *
      * <p>The JDK {@link java.net.http.HttpClient} normally yields a non-null (possibly empty)

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api } from '../../../api/client';
 import { useAuth } from '../../../auth/AuthContext';
+import Notice from '../../../components/Notice';
 import type { RepositoryPermissionSettings } from '../../../types/api';
 
 /**
@@ -27,12 +28,12 @@ export default function RepositoryPermissionsNotice() {
     return null;
   }
   return (
-    <div role="status" className="rounded-md border border-amber-300 bg-amber-50 px-4 py-3 mb-6 text-sm text-amber-900">
+    <Notice tone="warning" className="mb-4">
       <strong>Repository permissions are not enforced.</strong> Every account can read, publish and delete in every
       repository, whatever its roles say.{' '}
       <Link to="/admin/repository-permissions" className="font-semibold underline">
         See who would lose access and turn them on
       </Link>
-    </div>
+    </Notice>
   );
 }

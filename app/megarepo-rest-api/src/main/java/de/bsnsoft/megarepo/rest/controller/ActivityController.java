@@ -38,7 +38,7 @@ public class ActivityController {
     @GetMapping("/recent")
     public ResponseEntity<List<AuditLogXO>> recent() {
         var pageable = PageRequest.of(0, RECENT_EVENT_COUNT, Sort.by(Sort.Direction.DESC, "timestamp"));
-        var page = auditService.findAll(pageable);
+        var page = auditService.find(AuditService.Filter.ALL, pageable);
         var items = page.getContent().stream()
                 .map(ActivityController::toXO)
                 .toList();

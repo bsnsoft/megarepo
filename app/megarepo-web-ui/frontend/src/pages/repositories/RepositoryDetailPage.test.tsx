@@ -34,9 +34,9 @@ describe('RepositoryDetailPage upstream state', () => {
   it('says why the upstream is skipped', async () => {
     setup('it does not accept connections (timeout)');
 
-    expect(await screen.findByRole('status')).toHaveTextContent(
-      'Upstream unavailable: it does not accept connections (timeout).',
-    );
+    expect(
+      await screen.findByText('Upstream unavailable: it does not accept connections (timeout).'),
+    ).toBeInTheDocument();
   });
 
   it('says nothing while the upstream answers', async () => {

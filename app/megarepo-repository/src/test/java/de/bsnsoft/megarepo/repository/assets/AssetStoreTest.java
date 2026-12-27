@@ -494,7 +494,7 @@ class AssetStoreTest extends AssetDatabaseTest {
     @Test
     @DisplayName("every way of deleting marks the content")
     void delete() {
-        for (String path : List.of("path", "id", "component", "list", "seen", "repository")) {
+        for (String path : List.of("path", "id", "component", "image", "tag", "list", "seen", "repository")) {
             store.store(upload(path, path));
         }
         List<String> blobRefs = List.copyOf(storedBlobs());
@@ -503,6 +503,7 @@ class AssetStoreTest extends AssetDatabaseTest {
         assertThat(store.delete(repo.id(), "path")).isFalse();
         assertThat(store.delete(asset("id").getId())).isTrue();
         assertThat(store.deleteComponent(asset("component").getComponentId())).isTrue();
+        assertThat(store.deleteComponent(asset("image").getComponentId(), List.of(asset("tag").getId()))).isTrue();
         assertThat(store.deleteAll(List.of(asset("list").getId()))).isEqualTo(1);
         var seen = asset("seen");
         store.store(upload("seen", "changed since"));
@@ -512,8 +513,34 @@ class AssetStoreTest extends AssetDatabaseTest {
         repositories.deleteById(repo.id());
 
         assertThat(assets.count()).isZero();
-        assertThat(marked()).hasSize(7).containsAll(blobRefs);
+        assertThat(marked()).hasSize(9).containsAll(blobRefs);
         assertConsistent();
+    }
+
+    /** It would still be in the component list and in the search, and nobody could download it. */
+    @Test
+    @DisplayName("a component goes with its last file, and stays while it has another")
+    void lastFileOfAComponent() {
+        store.store(upload("lib.jar", "content"));
+        var jar = asset("lib.jar");
+        jdbc.update("""
+                INSERT INTO assets (repository_id, component_id, format, path, last_modified, created_at, updated_at)
+                VALUES (?, ?, 'raw', 'lib.pom', now(), now(), now())
+                """, repo.id(), jar.getComponentId());
+
+        assertThat(store.delete(repo.id(), "lib.jar")).isTrue();
+        assertThat(components()).isEqualTo(1);
+        assertThat(store.deleteUnchanged(List.of(asset("lib.pom")))).hasSize(1);
+        assertThat(components()).isZero();
+
+        store.store(upload("lib.jar", "content"));
+        assertThat(components()).isEqualTo(1);
+        assertThat(store.delete(asset("lib.jar").getId())).isTrue();
+        assertThat(components()).isZero();
+    }
+
+    private int components() {
+        return jdbc.queryForObject("SELECT count(*) FROM components", Integer.class);
     }
 
     private static String sha256(String content) {

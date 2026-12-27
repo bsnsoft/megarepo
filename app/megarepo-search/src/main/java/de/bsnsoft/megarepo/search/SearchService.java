@@ -14,15 +14,20 @@ import org.springframework.stereotype.Service;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.List;
+import java.util.Locale;
 
 /**
- * Full-text search service backed by PostgreSQL with pg_trgm.
+ * Search for components and assets in the database.
  * Uses JPA Criteria API for type-safe, composable queries.
  */
 @Service
 public class SearchService {
+
+    /** Has to be named in the query: Hibernate switches off the backslash PostgreSQL would use by itself. */
+    private static final char ESCAPE = '\\';
 
     private final EntityManager entityManager;
 
@@ -32,8 +37,8 @@ public class SearchService {
 
     /**
      * Search components by keyword and optional filters.
-     * Keyword matches against name and namespace using case-insensitive LIKE
-     * (made efficient by pg_trgm GIN indexes on the database).
+     * Every word of the keyword has to occur in the name, the namespace or the version,
+     * whatever the case. The newest version of a component comes first.
      */
     public SearchResult<ComponentEntity> searchComponents(SearchQuery query) {
         CriteriaBuilder cb = entityManager.getCriteriaBuilder();
@@ -49,7 +54,12 @@ public class SearchService {
         if (!predicates.isEmpty()) {
             cq.where(predicates.toArray(new Predicate[0]));
         }
-        cq.orderBy(cb.asc(root.get("name")), cb.asc(root.get("version")));
+        // The id completes the order. Without it, pages could repeat components or leave some out.
+        cq.orderBy(
+                cb.asc(root.get("namespace")),
+                cb.asc(root.get("name")),
+                cb.desc(root.get("createdAt")),
+                cb.asc(root.get("id")));
 
         TypedQuery<ComponentEntity> typedQuery = entityManager.createQuery(cq);
         int offset = decodeOffset(query.continuationToken());
@@ -120,12 +130,12 @@ public class SearchService {
 
         List<Predicate> predicates = new ArrayList<>();
 
-        if (hasValue(query.keyword())) {
-            String escaped = escapeLikePattern(query.keyword().toLowerCase());
-            String pattern = "%" + escaped + "%";
-            Predicate nameLike = cb.like(cb.lower(root.get("name")), pattern);
-            Predicate namespaceLike = cb.like(cb.lower(root.get("namespace")), pattern);
-            predicates.add(cb.or(nameLike, namespaceLike));
+        for (String word : words(query.keyword())) {
+            String pattern = "%" + escapeLikePattern(word) + "%";
+            predicates.add(cb.or(
+                    cb.like(cb.lower(root.get("name")), pattern, ESCAPE),
+                    cb.like(cb.lower(root.get("namespace")), pattern, ESCAPE),
+                    cb.like(cb.lower(root.get("version")), pattern, ESCAPE)));
         }
 
         if (hasValue(query.format())) {
@@ -144,15 +154,7 @@ public class SearchService {
             predicates.add(cb.equal(root.get("version"), query.version()));
         }
 
-        if (hasValue(query.repository())) {
-            // Filter by repository name via a subquery on repository_id
-            var subquery = cb.createQuery(ComponentEntity.class).subquery(java.util.UUID.class);
-            var repoRoot =
-                    subquery.from(de.bsnsoft.megarepo.database.entity.RepositoryEntity.class);
-            subquery.select(repoRoot.get("id"));
-            subquery.where(cb.equal(repoRoot.get("name"), query.repository()));
-            predicates.add(root.get("repositoryId").in(subquery));
-        }
+        addRepositories(root, query, predicates);
 
         return predicates;
     }
@@ -162,24 +164,15 @@ public class SearchService {
 
         List<Predicate> predicates = new ArrayList<>();
 
-        if (hasValue(query.keyword())) {
-            String escaped = escapeLikePattern(query.keyword().toLowerCase());
-            String pattern = "%" + escaped + "%";
-            predicates.add(cb.like(cb.lower(root.get("path")), pattern));
+        for (String word : words(query.keyword())) {
+            predicates.add(cb.like(cb.lower(root.get("path")), "%" + escapeLikePattern(word) + "%", ESCAPE));
         }
 
         if (hasValue(query.format())) {
             predicates.add(cb.equal(root.get("format"), query.format()));
         }
 
-        if (hasValue(query.repository())) {
-            var subquery = cb.createQuery(AssetEntity.class).subquery(java.util.UUID.class);
-            var repoRoot =
-                    subquery.from(de.bsnsoft.megarepo.database.entity.RepositoryEntity.class);
-            subquery.select(repoRoot.get("id"));
-            subquery.where(cb.equal(repoRoot.get("name"), query.repository()));
-            predicates.add(root.get("repositoryId").in(subquery));
-        }
+        addRepositories(root, query, predicates);
 
         return predicates;
     }
@@ -216,12 +209,27 @@ public class SearchService {
                 .encodeToString(String.valueOf(offset).getBytes(StandardCharsets.UTF_8));
     }
 
+    private static void addRepositories(Root<?> root, SearchQuery query, List<Predicate> predicates) {
+        if (query.repositoryIds() != null) {
+            predicates.add(root.get("repositoryId").in(query.repositoryIds()));
+        }
+    }
+
+    /** The parts of a search term or of pasted coordinates, in lower case. */
+    static List<String> words(String keyword) {
+        return keyword == null
+                ? List.of()
+                : Arrays.stream(keyword.toLowerCase(Locale.ROOT).split("[\\s:/]+"))
+                        .filter(word -> !word.isEmpty())
+                        .toList();
+    }
+
     /**
-     * Escapes SQL LIKE special characters (%, _) in user-provided search terms
-     * to prevent users from manipulating query patterns.
+     * Escapes the special characters of SQL LIKE in user-provided search terms, so that
+     * {@code _} finds an underscore and not any character.
      */
     private static String escapeLikePattern(String input) {
-        return input.replace("%", "\\%").replace("_", "\\_");
+        return input.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
     }
 
     private static boolean hasValue(String value) {

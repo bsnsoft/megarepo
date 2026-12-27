@@ -314,8 +314,8 @@ curl -s http://localhost:8080/api/v1/admin/blob-store-checks -H "Authorization: 
 }]
 ```
 
-`waiting` are the files the first task will delete. The log of the check has the same numbers. To
-have the orphaned files deleted as well:
+`waiting` are the files the first task will delete. The log of the check has the same numbers, and so
+has *Repository → Blob Stores* in the web UI. To have the orphaned files deleted as well:
 
 1. Look at the numbers. If they are much higher than you can explain, do not go on; the database
    may not be the one that belongs to the files.
@@ -356,6 +356,13 @@ queue is full, requests wait for their entry to be written instead; entries are 
 dropped. An orderly shutdown writes what is waiting. If the process is killed, the entries
 of the last moment are lost.
 
+*System → Audit Log* and `GET /api/v1/audit` filter by `repository`, `user`, `action`, `path`
+(a part of it), `from` and `to`. All filters that are given apply together.
+
+`GET /api/v1/audit/export?format=csv|json` takes the same filters and returns up to 10,000 entries.
+In the CSV file, values that a spreadsheet would take for a formula have a single quote in front,
+for example `'@acme/ui`. The JSON file contains them as they are; use it for further processing.
+
 ### Background Tasks
 
 ```yaml
@@ -367,6 +374,10 @@ megarepo:
 A task runs in one instance at a time, also if several instances share the database. While
 it runs, its state is `RUNNING`. If the instance dies, the task stays locked for up to
 `lease-duration` and then starts again; a longer task extends its lock itself.
+
+Name, schedule and state of a task can be changed under *System → Tasks* or with
+`PUT /api/v1/tasks/{id}`. Schedules are Quartz expressions with seconds, such as
+`0 0 3 * * ?` for every day at 03:00; anything else is refused with 400.
 
 A task that fails shows `ERROR` with the reason, and runs again at its next scheduled time.
 Tasks of the same type exclude each other. "Run" and `POST /api/v1/tasks/{id}/run` start a
@@ -985,6 +996,39 @@ curl -X POST "http://localhost:8080/api/v1/components/upload?repository=nuget-ho
 
 Per-file attributes for Maven use the `<field>.<attribute>` convention, e.g. `-F "asset1=@my-lib-1.0.0-sources.jar" -F "asset1.classifier=sources" -F "asset1.extension=jar"`.
 
+The answer contains `componentId`, the component the upload has become, for
+`GET /api/v1/components/{id}`.
+
+### Cleanup
+
+A cleanup policy deletes the files that meet all of its criteria:
+
+| Criterion | Deletes |
+|---|---|
+| `lastBlobUpdated` | what was stored more than this many days ago |
+| `lastDownloaded` | what has not been downloaded for this many days, or was never downloaded and is that old |
+| `releaseType` | only `RELEASES` or only `PRERELEASES` |
+| `retainNVersions` | what is not among this many newest versions of a component. Selects nothing in Docker repositories |
+| `regex` | files whose whole path matches the regular expression |
+
+A policy applies to the repositories chosen in it, under *Repository → Cleanup Policies* or as
+`repositories` in the API. If the policy has a `format`, they must have the same, also when a request
+changes the format and leaves `repositories` out to keep them. **Without a repository it deletes nothing.** That is the state of all
+policies from before 0.12.0, since there was no way to choose one. The page shows which files a
+policy would delete at the moment, before it is saved; `POST /api/v1/cleanup-policies/preview`
+does the same. The preview selects exactly what the task would.
+
+```bash
+curl -X POST http://localhost:8080/api/v1/cleanup-policies \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"name": "old-snapshots", "format": "maven2",
+       "criteria": {"lastDownloaded": 90}, "repositories": ["maven-snapshots"]}'
+```
+
+The task "Cleanup repositories" applies the policies, every day at 01:00. A policy with a
+criterion that MegaRepo does not know, for instance one copied from Nexus, deletes nothing
+and is marked in the list (`unknownCriteria`).
+
 ### npm Tags, Deprecation and Unpublishing
 
 Hosted npm repositories answer `npm dist-tag add|rm|ls`, `npm deprecate` and `npm unpublish`.
@@ -1283,7 +1327,7 @@ a schedule if you delete images or use cleanup policies; otherwise no disk space
 
 #### Cleanup policies
 
-Policies apply to tags and manifests, never to layers. A manifest stays while a tag that
+[Policies](#cleanup) apply to tags and manifests, never to layers. A manifest stays while a tag that
 stays points to it, while an index (multi-platform image) lists it, or while it is attached
 to an image, as signatures are. "Last downloaded" counts every request for a tag or its
 digest, also from a client that has the image already and only checks for a new version. An
@@ -1323,8 +1367,9 @@ Docker sends every request to `/v2/` at the root of the server, and MegaRepo pas
 repository, `docker-hosted` by default. Images of Docker Hub are not in there. To push your own
 images and pull public ones through the same address, use a group:
 
-1. Give the group a member that takes uploads. Read the repository, add
-   `"writableMember": "docker-hosted"` to `attributes.group`, and send it back:
+1. Give the group a member that takes uploads: *Uploads to this group* in its settings, or
+   read the repository, add `"writableMember": "docker-hosted"` to `attributes.group`, and send
+   it back:
 
    ```bash
    curl -s http://localhost:8080/api/v1/repositories/docker-public -H "Authorization: Bearer $TOKEN" \
@@ -1423,7 +1468,9 @@ During an outage
   connections (timeout). Next try in 21 s.`
 
 The log has a warning when an outage begins and an entry when it ends. The page of the
-repository in the web UI shows the reason next to the status, and there are
+repository in the web UI shows the reason. For administrators, the dashboard lists every
+upstream that does not work, which includes errors, refused logins and exhausted limits, and
+*Check now* on the page of the repository asks at once instead of after the pause. There are
 [metrics](monitoring.md#custom-megarepo-metrics). Each instance finds out for itself, and a
 restart or a change of the repository's proxy settings starts from scratch.
 
@@ -1575,7 +1622,10 @@ Response when healthy:
 { "status": "UP" }
 ```
 
-This endpoint is used by Kubernetes liveness/readiness probes and Docker health checks.
+This endpoint is used by Kubernetes liveness/readiness probes and Docker health checks. It needs no
+login. With the login of an administrator (`nx-admin`), the answer also contains `components`: the
+database, the blob stores with their directories, and the disks. All other accounts get the same as
+without a login.
 
 ### Logging
 

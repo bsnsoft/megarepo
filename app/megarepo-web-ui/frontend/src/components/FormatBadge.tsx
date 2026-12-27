@@ -1,21 +1,14 @@
-import Badge from './Badge';
+import { formatLabel } from '../lib/formats';
+import Badge, { type BadgeVariant } from './Badge';
 
-const formatColors: Record<string, 'primary' | 'success' | 'warning' | 'info' | 'danger'> = {
+const VARIANTS: Record<string, BadgeVariant> = {
   maven2: 'primary',
-  pypi: 'success',
   npm: 'danger',
-  nuget: 'info',
-  raw: 'info',
-  docker: 'primary',
+  pypi: 'success',
+  nuget: 'accent',
+  docker: 'info',
 };
 
-interface FormatBadgeProps {
-  format: string;
-}
-
-export default function FormatBadge({ format }: FormatBadgeProps) {
-  const variant = formatColors[format] || 'default';
-  const label =
-    format === 'maven2' ? 'Maven' : format === 'nuget' ? 'NuGet' : format.charAt(0).toUpperCase() + format.slice(1);
-  return <Badge variant={variant}>{label}</Badge>;
+export default function FormatBadge({ format }: { format: string }) {
+  return <Badge variant={VARIANTS[format]}>{formatLabel(format)}</Badge>;
 }

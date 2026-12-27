@@ -1,307 +1,147 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useState } from 'react';
+import { useParams } from 'react-router-dom';
 import { api } from '../../api/client';
-import LoadingSpinner from '../../components/LoadingSpinner';
+import Button, { LinkButton } from '../../components/Button';
+import ClientSetup from '../../components/ClientSetup';
+import ComponentResults from '../../components/ComponentResults';
 import EmptyState from '../../components/EmptyState';
 import FormatBadge from '../../components/FormatBadge';
-import { useToast } from '../../components/Toast';
+import Loadable from '../../components/Loadable';
+import Notice from '../../components/Notice';
+import Page, { Card } from '../../components/Page';
+import SearchInput from '../../components/SearchInput';
+import TypeBadge from '../../components/TypeBadge';
+import { useRepositoryAccess } from '../../lib/access';
+import { installGuides, publishGuides } from '../../lib/clientSetup';
+import { kindOf } from '../../lib/formats';
+import { useLoad } from '../../lib/useLoad';
+import { usePages } from '../../lib/usePages';
+import { useQueryFilter } from '../../lib/useQueryFilter';
+import { useSetupContext } from '../../lib/useSetupContext';
+import type { Component, Repository } from '../../types/api';
 import DockerBrowseView from './DockerBrowseView';
-import type { Component, PageResponse, Repository } from '../../types/api';
 
 export default function BrowseRepositoryPage() {
-  const { repositoryName } = useParams<{ repositoryName: string }>();
-  const navigate = useNavigate();
-  const { showToast } = useToast();
-
-  const [components, setComponents] = useState<Component[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [searching, setSearching] = useState(false);
-  const [continuationToken, setContinuationToken] = useState<string | null>(null);
-  const [filter, setFilter] = useState('');
-  const [repoFormat, setRepoFormat] = useState<string | null>(null);
-  const [repoUrl, setRepoUrl] = useState<string | undefined>(undefined);
-  const debounceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const fetchComponents = useCallback(
-    (filterValue: string, append: boolean = false, token?: string | null) => {
-      if (!repositoryName) return;
-
-      const isLoadMore = append && token;
-      if (isLoadMore) {
-        setLoadingMore(true);
-      } else if (filterValue) {
-        setSearching(true);
-      }
-
-      let url = `/components?repository=${encodeURIComponent(repositoryName)}`;
-      if (filterValue) {
-        url += `&filter=${encodeURIComponent(filterValue)}`;
-      }
-      if (isLoadMore) {
-        url += `&continuationToken=${encodeURIComponent(token!)}`;
-      }
-
-      api
-        .get<PageResponse<Component>>(url)
-        .then((res) => {
-          if (append) {
-            setComponents((prev) => [...prev, ...res.items]);
-          } else {
-            setComponents(res.items);
-          }
-          setContinuationToken(res.continuationToken);
-        })
-        .catch(() => {
-          if (!append) {
-            showToast('error', 'Failed to load components');
-          } else {
-            showToast('error', 'Failed to load more components');
-          }
-        })
-        .finally(() => {
-          setLoadingMore(false);
-          setSearching(false);
-        });
-    },
-    [repositoryName, showToast],
+  const { repositoryName = '' } = useParams<{ repositoryName: string }>();
+  const repository = useLoad(
+    () => api.get<Repository>(`/repositories/${encodeURIComponent(repositoryName)}`),
+    [repositoryName],
   );
-
-  useEffect(() => {
-    if (!repositoryName) return;
-
-    // Fetch repository info (for format detection) and components in parallel
-    const repoInfoPromise = api
-      .get<Repository>(`/repositories/${encodeURIComponent(repositoryName)}`)
-      .then((repo) => {
-        setRepoFormat(repo.format);
-        setRepoUrl(repo.url);
-      })
-      .catch(() => {
-        // Non-critical: if we can't get repo info, just show default view
-      });
-
-    const componentsPromise = api
-      .get<PageResponse<Component>>(`/components?repository=${encodeURIComponent(repositoryName)}`)
-      .then((res) => {
-        setComponents(res.items);
-        setContinuationToken(res.continuationToken);
-      })
-      .catch(() => {
-        showToast('error', 'Failed to load components');
-        navigate('/browse');
-      });
-
-    Promise.all([repoInfoPromise, componentsPromise]).finally(() => setLoading(false));
-  }, [repositoryName]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const handleFilterChange = useCallback(
-    (value: string) => {
-      setFilter(value);
-
-      if (debounceTimer.current) {
-        clearTimeout(debounceTimer.current);
-      }
-
-      debounceTimer.current = setTimeout(() => {
-        fetchComponents(value.trim());
-      }, 300);
-    },
-    [fetchComponents],
-  );
-
-  // Clean up debounce timer on unmount
-  useEffect(() => {
-    return () => {
-      if (debounceTimer.current) {
-        clearTimeout(debounceTimer.current);
-      }
-    };
-  }, []);
-
-  const loadMore = useCallback(() => {
-    if (!continuationToken || loadingMore) return;
-    fetchComponents(filter.trim(), true, continuationToken);
-  }, [continuationToken, loadingMore, filter, fetchComponents]);
-
-  if (loading) {
-    return (
-      <div className="flex justify-center items-center py-20">
-        <LoadingSpinner message="Loading components..." />
-      </div>
-    );
-  }
+  const accessTo = useRepositoryAccess();
+  const [showSetup, setShowSetup] = useState(false);
+  const data = repository.data;
 
   return (
-    <div className="p-6 sm:p-8 max-w-7xl">
-      <div className="flex items-start justify-between mb-6 gap-4">
-        <div>
-          <div className="flex items-center gap-3 mb-1">
-            <button
-              onClick={() => navigate('/browse')}
-              className="text-gray-400 hover:text-blue-600 transition-colors"
-              title="Back to repositories"
-            >
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <path d="M19 12H5" />
-                <path d="M12 19l-7-7 7-7" />
-              </svg>
-            </button>
-            <h1 className="text-2xl font-semibold text-gray-950">{repositoryName}</h1>
+    <Page
+      title={repositoryName}
+      badges={
+        data && (
+          <>
+            <FormatBadge format={data.format} />
+            <TypeBadge type={data.type} />
+          </>
+        )
+      }
+      back={{ to: '/browse', label: 'Browse' }}
+      actions={
+        data && (
+          <>
+            <Button aria-expanded={showSetup} onClick={() => setShowSetup(!showSetup)}>
+              {showSetup ? 'Hide setup' : 'How to use it'}
+            </Button>
+            {accessTo(data).upload && data.format !== 'docker' && (
+              <LinkButton to={`/upload?repository=${encodeURIComponent(data.name)}`}>Upload</LinkButton>
+            )}
+            <LinkButton to={`/admin/repositories/${data.name}`}>Repository details</LinkButton>
+          </>
+        )
+      }
+    >
+      <Loadable source={repository} what="the repository">
+        {(loaded) => (
+          <div className="space-y-4">
+            {!loaded.online && (
+              <Notice tone="warning" title="This repository is offline">
+                It can be browsed here, but it answers no client until it is online again.
+              </Notice>
+            )}
+            {showSetup && <Setup repository={loaded} />}
+            <Content key={loaded.name} repository={loaded} />
           </div>
-          <p className="text-sm text-gray-500 mt-1 ml-8">
-            {repoFormat === 'docker'
-              ? `Docker registry`
-              : `${components.length} component${components.length !== 1 ? 's' : ''}`}
-          </p>
-        </div>
-      </div>
+        )}
+      </Loadable>
+    </Page>
+  );
+}
 
-      {/* Docker-specific view */}
-      {repoFormat === 'docker' ? (
-        <DockerBrowseView repositoryName={repositoryName!} components={components} repositoryUrl={repoUrl} />
-      ) : (
-        <>
-          <div className="mb-5">
-            <div className="relative max-w-md">
-              <svg
-                className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400"
-                width="16"
-                height="16"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-              >
-                <circle cx="11" cy="11" r="8" />
-                <path d="M21 21l-4.35-4.35" />
-              </svg>
-              <input
-                type="text"
-                placeholder="Search components..."
-                value={filter}
-                onChange={(e) => handleFilterChange(e.target.value)}
-                className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-md text-sm text-gray-700 bg-white placeholder:text-gray-400 focus:outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600 transition-colors"
-              />
-              {searching && (
-                <div className="absolute right-3 top-1/2 -translate-y-1/2">
-                  <svg className="animate-spin h-4 w-4 text-gray-400" viewBox="0 0 24 24">
-                    <circle
-                      className="opacity-25"
-                      cx="12"
-                      cy="12"
-                      r="10"
-                      stroke="currentColor"
-                      strokeWidth="4"
-                      fill="none"
-                    />
-                    <path
-                      className="opacity-75"
-                      fill="currentColor"
-                      d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"
-                    />
-                  </svg>
-                </div>
-              )}
-            </div>
-          </div>
-
-          {components.length === 0 ? (
-            <div className="bg-white rounded-lg border border-gray-200 overflow-hidden">
-              <EmptyState
-                title="No components found"
-                description={filter ? 'Try a different search term' : 'This repository has no components yet'}
-              />
-            </div>
-          ) : (
-            <>
-              <div className="bg-white rounded-lg border border-gray-200 overflow-hidden">
-                <table className="w-full text-sm">
-                  <thead>
-                    <tr className="border-b border-gray-200 bg-gray-50">
-                      <th className="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wider">
-                        Component
-                      </th>
-                      <th className="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wider">
-                        Version
-                      </th>
-                      <th className="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wider">
-                        Format
-                      </th>
-                      <th className="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wider">
-                        Assets
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-gray-100">
-                    {components.map((component) => (
-                      <tr
-                        key={component.id}
-                        className="hover:bg-gray-50 cursor-pointer transition-colors"
-                        onClick={() =>
-                          navigate(`/browse/${encodeURIComponent(repositoryName!)}/components/${component.id}`)
-                        }
-                      >
-                        <td className="px-4 py-3">
-                          <div className="font-medium text-gray-900">
-                            {component.group ? `${component.group} / ` : ''}
-                            {component.name}
-                          </div>
-                        </td>
-                        <td className="px-4 py-3">
-                          <span className="font-mono text-xs text-gray-600 bg-gray-100 px-1.5 py-0.5 rounded">
-                            {component.version || '-'}
-                          </span>
-                        </td>
-                        <td className="px-4 py-3">
-                          <FormatBadge format={component.format} />
-                        </td>
-                        <td className="px-4 py-3">
-                          <span className="text-gray-500">{component.assets.length}</span>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-
-              {continuationToken && (
-                <div className="flex justify-center mt-5">
-                  <button
-                    onClick={loadMore}
-                    disabled={loadingMore}
-                    className="inline-flex items-center gap-2 px-4 py-2 bg-white border border-gray-200 text-sm font-medium text-gray-700 rounded-md hover:bg-gray-50 transition-colors disabled:opacity-50"
-                  >
-                    {loadingMore ? (
-                      <>
-                        <svg className="animate-spin h-4 w-4" viewBox="0 0 24 24">
-                          <circle
-                            className="opacity-25"
-                            cx="12"
-                            cy="12"
-                            r="10"
-                            stroke="currentColor"
-                            strokeWidth="4"
-                            fill="none"
-                          />
-                          <path
-                            className="opacity-75"
-                            fill="currentColor"
-                            d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"
-                          />
-                        </svg>
-                        Loading...
-                      </>
-                    ) : (
-                      'Load more'
-                    )}
-                  </button>
-                </div>
-              )}
-            </>
-          )}
-        </>
+function Setup({ repository }: { repository: Repository }) {
+  const context = useSetupContext(repository.format === 'docker');
+  const publish = publishGuides(repository, context);
+  return (
+    <div className="grid items-start gap-4 xl:grid-cols-2">
+      <Card title="Use this repository">
+        <ClientSetup guides={installGuides(repository, context)} label="Tool" />
+      </Card>
+      {publish.length > 0 && (
+        <Card title="Publish to this repository">
+          <ClientSetup guides={publish} label="Tool" />
+        </Card>
       )}
     </div>
+  );
+}
+
+function Content({ repository }: { repository: Repository }) {
+  const [text, setText, query] = useQueryFilter('q');
+  const pages = usePages<Component>(
+    `/search?repository=${encodeURIComponent(repository.name)}${query ? `&q=${encodeURIComponent(query)}` : ''}`,
+  );
+  const context = useSetupContext(repository.format === 'docker');
+  const kind = kindOf(repository);
+  const isDocker = repository.format === 'docker';
+  const empty = query ? (
+    <EmptyState
+      title={isDocker ? 'No image matches' : 'No component matches'}
+      description={`Nothing in ${repository.name} contains "${query}".`}
+      action={<Button onClick={() => setText('')}>Clear filter</Button>}
+    />
+  ) : kind === 'hosted' ? (
+    <div className="p-4">
+      <h2 className="mb-1 text-sm font-semibold text-gray-900">This repository is empty</h2>
+      <p className="mb-4 text-sm text-gray-600">This is how to publish the first {isDocker ? 'image' : 'component'}:</p>
+      <ClientSetup guides={publishGuides(repository, context)} label="Tool" />
+    </div>
+  ) : (
+    <EmptyState
+      title={kind === 'proxy' ? 'Nothing has been fetched yet' : 'The members of this group are empty'}
+      description={
+        kind === 'proxy'
+          ? 'A proxy only shows what it has cached. Everything else in the upstream can be used all the same.'
+          : 'A group shows what is stored in its members.'
+      }
+    />
+  );
+
+  return (
+    <Card padded={false}>
+      <div className="border-b border-gray-200 px-3 py-2.5">
+        <SearchInput
+          label={isDocker ? 'Filter by image or tag' : 'Filter by name, group or version'}
+          className="w-full sm:w-96"
+          value={text}
+          onChange={(event) => setText(event.target.value)}
+        />
+      </div>
+      {isDocker ? (
+        <DockerBrowseView pages={pages} repository={repository} context={context} empty={empty} />
+      ) : (
+        <ComponentResults
+          pages={pages}
+          repository={repository.name}
+          showRepository={kind === 'group'}
+          empty={empty}
+        />
+      )}
+    </Card>
   );
 }

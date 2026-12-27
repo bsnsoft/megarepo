@@ -401,6 +401,13 @@ final class EndpointAuthorizationInventory {
                             + "path in that the handler verifies the current password first."),
             authenticated(
                     HttpMethod.GET,
+                    "/api/v1/docker/registry",
+                    Enforced.UNCHANGED,
+                    "The name of the repository behind /v2/, which the web UI needs to show the right "
+                            + "docker pull command to every account. With permissions per repository it is "
+                            + "named to those who may see it, like everywhere else."),
+            authenticated(
+                    HttpMethod.GET,
                     "/api/v1/security/users/me/permissions",
                     Enforced.UNCHANGED,
                     "What the caller's own roles allow: whether permissions are enforced and whether they "
@@ -615,7 +622,9 @@ final class EndpointAuthorizationInventory {
                             + "every repository), what the check of the blob stores has found (names and "
                             + "sizes of files of all repositories), and the Nexus migration runner. The import accepts "
                             + "a YAML document describing repositories to create; the migration executes "
-                            + "against a remote Nexus with credentials the caller supplies."),
+                            + "against a remote Nexus with credentials the caller supplies. Also the state of "
+                            + "the upstreams, which names internal servers, and the check that makes MegaRepo "
+                            + "send one a request with the stored credentials."),
             adminSubtree(
                     "/api/v1/firewall/exemptions/**",
                     "Everything about an exemption except filing one. The list enumerates what the "

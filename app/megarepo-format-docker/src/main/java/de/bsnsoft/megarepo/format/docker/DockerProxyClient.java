@@ -117,10 +117,23 @@ public class DockerProxyClient {
             String method, RepositoryConfig repo, String image, String path, Map<String, String> headers)
             throws IOException {
         var answer = new AtomicReference<UpstreamResponse>();
-        availability.ask(repo, () -> {
-            answer.set(sendNow(method, repo, image, path, headers));
-            return null;
-        });
+        try {
+            availability.ask(repo, () -> {
+                answer.set(sendNow(method, repo, image, path, headers));
+                return null;
+            });
+        } catch (UpstreamLoginException e) {
+            availability.health().failed(repo.id(), "does not accept the credentials stored for this repository");
+            throw e;
+        } catch (UpstreamRateLimitException e) {
+            availability.health().failed(repo.id(), "refuses more requests for now, its rate limit is reached");
+            throw e;
+        }
+        // Docker Hub answers 401 for images that do not exist, whoever asks. Credentials it
+        // really refuses end in an UpstreamLoginException.
+        if (answer.get().status() != 401) {
+            availability.health().answered(repo.id(), answer.get().status());
+        }
         return answer.get();
     }
 

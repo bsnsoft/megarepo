@@ -192,6 +192,38 @@ happened to the account, and could be renewed for ever. Now:
 
 Tokens issued before the upgrade keep working until they expire.
 
+### Cleanup Policies Can Be Applied
+
+*Since 0.12.0.* A cleanup policy had no way of being given a repository, neither in the web UI nor
+in `/api/v1/cleanup-policies`, so it never deleted anything. Now it has. **Your policies still
+delete nothing after the upgrade**: they have no repository until you choose one, and the page
+shows beforehand how much a policy would delete. See the [admin guide](admin-guide.md#cleanup).
+
+The one exception: where somebody has entered repositories into the table
+`repository_cleanup_policies` of the database by hand, the policy has worked before and still does.
+The list of policies shows these repositories now.
+
+### Changes in the Management API
+
+*Since 0.12.0.* Fields and parameters are only added, but some requests do more, or are refused:
+
+- `DELETE /api/v1/components/{id}` of a Docker image deletes its tag. Before, only the entry in the
+  list went, and the image could still be pulled. For the same reason such a component now lists its
+  manifest in `assets`, which used to be empty.
+- Whoever deletes the last file of a component, or a Docker tag, deletes the component as well. It used
+  to stay in the list and in the search without files. Those that earlier versions left there stay, and
+  can be deleted in the web UI.
+- `GET /api/v1/search` finds all components, in pages of 50 (`continuationToken`, `total`), and looks
+  for every word of `q` in group, name and version. It used to look at the names of the first 50
+  components of each repository.
+- `GET /api/v1/audit` applies all filters that are given. It used to apply one and ignore the others.
+- `DELETE /api/v1/blobstores/{name}` answers `409` while a repository uses the blob store.
+- A task with a schedule that is no Quartz expression, and a cleanup policy with a pattern that is no
+  regular expression, are refused with `400`.
+- `GET /actuator/health` returns `components` to administrators only, not to every account. If your
+  monitoring reads them, give its account the role `nx-admin`, or use the
+  [metrics](monitoring.md). The status without a login is unchanged.
+
 ### Files Are Deleted Later
 
 *Since 0.12.0.* When an artifact is deleted or replaced, its file stays in the blob store for

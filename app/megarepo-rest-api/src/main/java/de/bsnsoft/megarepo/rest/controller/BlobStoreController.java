@@ -1,12 +1,15 @@
 package de.bsnsoft.megarepo.rest.controller;
 
+import de.bsnsoft.megarepo.core.exception.ConflictException;
 import de.bsnsoft.megarepo.core.exception.NotFoundException;
 import de.bsnsoft.megarepo.core.exception.ValidationException;
 import de.bsnsoft.megarepo.core.security.SecretAttributes;
 import de.bsnsoft.megarepo.core.storage.BlobStoreType;
 import de.bsnsoft.megarepo.database.entity.BlobStoreEntity;
+import de.bsnsoft.megarepo.database.entity.RepositoryEntity;
 import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.database.repository.BlobStoreJpaRepository;
+import de.bsnsoft.megarepo.database.repository.RepositoryJpaRepository;
 import de.bsnsoft.megarepo.rest.dto.blobstore.BlobStoreXO;
 import de.bsnsoft.megarepo.rest.dto.blobstore.CreateFileBlobStoreRequest;
 import de.bsnsoft.megarepo.rest.dto.blobstore.CreateS3BlobStoreRequest;
@@ -30,6 +33,7 @@ import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 @RestController
 @RequestMapping("/api/v1/blobstores")
@@ -39,14 +43,17 @@ public class BlobStoreController {
 
     private final BlobStoreJpaRepository blobStoreJpaRepository;
     private final AssetJpaRepository assetJpaRepository;
+    private final RepositoryJpaRepository repositoryJpaRepository;
     private final BlobStoreManager blobStoreManager;
 
     public BlobStoreController(
             BlobStoreJpaRepository blobStoreJpaRepository,
             AssetJpaRepository assetJpaRepository,
+            RepositoryJpaRepository repositoryJpaRepository,
             BlobStoreManager blobStoreManager) {
         this.blobStoreJpaRepository = blobStoreJpaRepository;
         this.assetJpaRepository = assetJpaRepository;
+        this.repositoryJpaRepository = repositoryJpaRepository;
         this.blobStoreManager = blobStoreManager;
     }
 
@@ -129,23 +136,39 @@ public class BlobStoreController {
         if (!blobStoreJpaRepository.existsById(name)) {
             throw new NotFoundException("Blob store not found: " + name);
         }
+        List<String> repositories = repositoryNames(name);
+        if (!repositories.isEmpty()) {
+            throw new ConflictException("Blob store '%s' is used by %s. Delete these repositories first"
+                    .formatted(name, String.join(", ", repositories)));
+        }
         blobStoreJpaRepository.deleteById(name);
         blobStoreManager.delete(name);
         log.info("Deleted blob store '{}'", name);
         return ResponseEntity.noContent().build();
     }
 
+    private List<String> repositoryNames(String blobStore) {
+        return repositoryJpaRepository.findByBlobStoreNameOrderByName(blobStore).stream()
+                .map(RepositoryEntity::getName)
+                .toList();
+    }
+
     private BlobStoreXO toXO(BlobStoreEntity entity) {
         long blobCount = assetJpaRepository.countByBlobStoreName(entity.getName());
         long totalSize = assetJpaRepository.sumSizeByBlobStoreName(entity.getName());
 
-        Long availableSpace = blobStoreManager.directory(entity.getName())
+        Optional<File> directory = blobStoreManager.directory(entity.getName())
                 .map(Path::toFile)
-                .filter(File::exists)
-                .map(File::getUsableSpace)
-                .orElse(null);
+                .filter(File::exists);
 
-        return new BlobStoreXO(entity.getName(), entity.getType(), blobCount, totalSize, availableSpace,
+        return new BlobStoreXO(
+                entity.getName(),
+                entity.getType(),
+                blobCount,
+                totalSize,
+                directory.map(File::getUsableSpace).orElse(null),
+                directory.map(File::getTotalSpace).orElse(null),
+                repositoryNames(entity.getName()),
                 SecretAttributes.redact(entity.getConfig()));
     }
 }

@@ -27,6 +27,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyChar;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -88,7 +89,7 @@ class SearchServiceTest {
         lenient().when(criteriaBuilder.createQuery(ComponentEntity.class)).thenReturn(componentCriteriaQuery);
         lenient().when(componentCriteriaQuery.from(ComponentEntity.class)).thenReturn(componentRoot);
         lenient().when(componentCriteriaQuery.where(any(Predicate[].class))).thenReturn(componentCriteriaQuery);
-        lenient().when(componentCriteriaQuery.orderBy(any(Order.class), any(Order.class))).thenReturn(componentCriteriaQuery);
+        lenient().when(componentCriteriaQuery.orderBy(any(Order.class), any(Order.class), any(Order.class), any(Order.class))).thenReturn(componentCriteriaQuery);
         lenient().when(entityManager.createQuery(componentCriteriaQuery)).thenReturn(componentTypedQuery);
         lenient().when(componentTypedQuery.setFirstResult(anyInt())).thenReturn(componentTypedQuery);
         lenient().when(componentTypedQuery.setMaxResults(anyInt())).thenReturn(componentTypedQuery);
@@ -104,12 +105,13 @@ class SearchServiceTest {
         // Path/expression stubs
         lenient().when(componentRoot.get(anyString())).thenReturn(objectPath);
         lenient().when(criteriaBuilder.lower(any())).thenReturn(stringExpression);
-        lenient().when(criteriaBuilder.like(any(Expression.class), anyString())).thenReturn(predicate);
+        lenient().when(criteriaBuilder.like(any(Expression.class), anyString(), anyChar())).thenReturn(predicate);
         lenient().when(criteriaBuilder.equal(any(), any())).thenReturn(predicate);
         lenient().when(criteriaBuilder.or(any(Predicate[].class))).thenReturn(predicate);
         lenient().when(criteriaBuilder.and(any(Predicate[].class))).thenReturn(predicate);
         lenient().when(criteriaBuilder.count(any())).thenReturn(longExpression);
         lenient().when(criteriaBuilder.asc(any())).thenReturn(order);
+        lenient().when(criteriaBuilder.desc(any())).thenReturn(order);
     }
 
     @Test
@@ -206,8 +208,16 @@ class SearchServiceTest {
 
         assertEquals(1, result.items().size());
         // Verify both keyword and format predicates were built (called in both count + data query)
-        verify(criteriaBuilder, atLeastOnce()).or(any(Predicate.class), any(Predicate.class));
+        verify(criteriaBuilder, atLeastOnce()).or(any(Predicate.class), any(Predicate.class), any(Predicate.class));
         verify(criteriaBuilder, atLeastOnce()).equal(any(), eq("maven2"));
+    }
+
+    @Test
+    void coordinatesAreSplitIntoWords() {
+        assertEquals(List.of("com.example", "library", "1.0"), SearchService.words("com.example:Library:1.0"));
+        assertEquals(List.of("@acme", "ui-kit"), SearchService.words(" @acme/ui-kit "));
+        assertEquals(List.of(), SearchService.words(" : "));
+        assertEquals(List.of(), SearchService.words(null));
     }
 
     @Test

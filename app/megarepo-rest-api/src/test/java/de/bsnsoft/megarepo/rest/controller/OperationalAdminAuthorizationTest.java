@@ -24,7 +24,9 @@ import de.bsnsoft.megarepo.security.rbac.AccessData;
 import de.bsnsoft.megarepo.security.rbac.RepositoryAuthorization;
 import de.bsnsoft.megarepo.storage.BlobStoreManager;
 import de.bsnsoft.megarepo.tasks.TaskService;
+import de.bsnsoft.megarepo.tasks.cleanup.CleanupAssignments;
 import de.bsnsoft.megarepo.tasks.cleanup.CleanupPolicyEvaluator;
+import de.bsnsoft.megarepo.tasks.cleanup.CleanupSelection;
 import de.bsnsoft.megarepo.repository.routing.RoutingRules;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -382,7 +384,7 @@ class OperationalAdminAuthorizationTest {
         when(blobStoreRepo.findAll()).thenReturn(List.of());
         when(cleanupPolicyRepo.findAll()).thenReturn(List.of());
         when(routingRuleRepo.findAll()).thenReturn(List.of());
-        when(auditService.findAll(any())).thenReturn(Page.empty());
+        when(auditService.find(any(), any())).thenReturn(Page.empty());
         when(repositoryConfigService.getRepository(PROXY_REPO)).thenReturn(Optional.of(proxy));
         when(cacheService.getCacheInfo(any()))
                 .thenReturn(new CacheService.CacheInfo(PROXY_REPO, 0, 0, 0, null, null));
@@ -422,10 +424,7 @@ class OperationalAdminAuthorizationTest {
      * user, IP and path left the application.
      */
     private void assertAuditLogWasNotRead() {
-        verify(auditService, never()).findAll(any());
-        verify(auditService, never()).findByUser(anyString(), any());
-        verify(auditService, never()).findByRepository(anyString(), any());
-        verify(auditService, never()).findByAction(anyString(), any());
+        verify(auditService, never()).find(any(), any());
     }
 
     private static MockHttpServletRequestBuilder json(MockHttpServletRequestBuilder builder, String body) {
@@ -451,8 +450,11 @@ class OperationalAdminAuthorizationTest {
 
         @Bean
         BlobStoreController blobStoreController(
-                BlobStoreJpaRepository repo, AssetJpaRepository assetRepo, BlobStoreManager manager) {
-            return new BlobStoreController(repo, assetRepo, manager);
+                BlobStoreJpaRepository repo,
+                AssetJpaRepository assetRepo,
+                RepositoryJpaRepository repositoryRepo,
+                BlobStoreManager manager) {
+            return new BlobStoreController(repo, assetRepo, repositoryRepo, manager);
         }
 
         @Bean
@@ -462,7 +464,9 @@ class OperationalAdminAuthorizationTest {
                 AssetJpaRepository assetRepo,
                 ComponentJpaRepository componentRepo,
                 CleanupPolicyEvaluator evaluator) {
-            return new CleanupPolicyController(cleanupRepo, repositoryRepo, assetRepo, componentRepo, evaluator);
+            return new CleanupPolicyController(
+                    cleanupRepo, repositoryRepo, new CleanupSelection(evaluator, assetRepo, componentRepo),
+                    mock(CleanupAssignments.class));
         }
 
         @Bean

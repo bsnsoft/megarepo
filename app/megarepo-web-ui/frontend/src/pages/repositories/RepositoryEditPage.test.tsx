@@ -195,10 +195,10 @@ describe('RepositoryEditPage group order', () => {
   it('warns when a proxy comes before a hosted repository, and puts it right on request', async () => {
     const mock = setupGroup(['npm-hosted', 'npm-proxy', 'npm-internal']);
 
-    expect(await screen.findByRole('status')).toHaveTextContent('npm-proxy is asked before a hosted repository.');
+    expect(await screen.findByText('npm-proxy is asked before a hosted repository.')).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Move hosted repositories to the top' }));
 
-    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    expect(screen.queryByText(/is asked before/)).not.toBeInTheDocument();
     await save();
     await waitFor(() => expect(puts(mock)).toHaveLength(1));
     expect(puts(mock)[0].body).toMatchObject({
@@ -211,8 +211,7 @@ describe('RepositoryEditPage group order', () => {
   it('says nothing when the hosted repositories come first', async () => {
     setupGroup(['npm-hosted', 'npm-internal', 'npm-proxy']);
 
-    expect(await screen.findByText('Members (3)')).toBeInTheDocument();
-    expect(await screen.findByText('All added')).toBeInTheDocument();
+    expect(await screen.findByText(/All hosted and proxy repositories of this format are members/)).toBeInTheDocument();
     expect(screen.queryByText(/is asked before/)).not.toBeInTheDocument();
   });
 });

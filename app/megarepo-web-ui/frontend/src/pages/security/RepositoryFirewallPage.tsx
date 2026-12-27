@@ -334,9 +334,9 @@ export default function RepositoryFirewallPage() {
   const active = enforcement.enabled;
 
   return (
-    <div className="p-6 sm:p-8 max-w-7xl space-y-6">
+    <div className="px-4 py-5 sm:px-6 max-w-[1600px] space-y-6">
       <div>
-        <h1 className="text-2xl font-semibold text-gray-950">Repository Firewall</h1>
+        <h1 className="text-xl font-semibold text-gray-950">Repository Firewall</h1>
         <p className="text-sm text-gray-500 mt-1">
           Evaluates downloaded components against known advisories. It observes until you arm it —
           nothing is blocked before then.
@@ -463,7 +463,7 @@ export default function RepositoryFirewallPage() {
           {repositories.length === 0 ? (
             <p className="text-sm text-gray-400 italic">No repositories exist yet.</p>
           ) : (
-            <div className="overflow-x-auto">
+            <div className="relative overflow-x-auto">
               <table className="w-full text-sm">
                 <thead>
                   <tr className="text-left text-xs font-medium text-gray-500 border-b border-gray-200">
@@ -579,6 +579,7 @@ export default function RepositoryFirewallPage() {
               </p>
             </div>
             <select
+              aria-label="Repository"
               value={violationFilter}
               onChange={(e) => setViolationFilter(e.target.value)}
               className="px-3 py-2 border border-gray-300 rounded-md text-sm shrink-0"
@@ -598,7 +599,7 @@ export default function RepositoryFirewallPage() {
             </p>
           ) : (
             <>
-              <div className="overflow-x-auto">
+              <div className="relative overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="text-left text-xs font-medium text-gray-500 border-b border-gray-200">

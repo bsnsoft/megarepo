@@ -16,10 +16,13 @@ import de.bsnsoft.megarepo.database.repository.GroupMemberJpaRepository;
 import de.bsnsoft.megarepo.database.repository.RepositoryJpaRepository;
 import de.bsnsoft.megarepo.repository.ActivityBroadcaster;
 import de.bsnsoft.megarepo.repository.AuditService;
+import de.bsnsoft.megarepo.repository.ComponentAssetFinder;
 import de.bsnsoft.megarepo.repository.assets.AssetStore;
 import de.bsnsoft.megarepo.repository.group.GroupMemberResolver;
 import de.bsnsoft.megarepo.repository.proxy.ProxySettingsValidator;
 import de.bsnsoft.megarepo.repository.proxy.UpstreamAvailability;
+import de.bsnsoft.megarepo.search.SearchResult;
+import de.bsnsoft.megarepo.search.SearchService;
 import de.bsnsoft.megarepo.security.SecurityConfig;
 import de.bsnsoft.megarepo.security.auth.AnonymousAccessFilter;
 import de.bsnsoft.megarepo.security.auth.JwtAuthenticationFilter;
@@ -207,9 +210,11 @@ class ArtifactDeletionAuthorizationTest {
     @DisplayName("nx-admin still deletes")
     void adminCanDelete() throws Exception {
         var entity = new RepositoryEntity();
+        entity.setId(UUID.randomUUID());
         entity.setName(REPO_NAME);
         when(repositoryRepo.findByName(REPO_NAME)).thenReturn(Optional.of(entity));
-        when(assetStore.deleteComponent(COMPONENT_ID)).thenReturn(true);
+        when(componentRepo.findById(COMPONENT_ID)).thenReturn(Optional.of(new ComponentEntity()));
+        when(assetStore.deleteComponent(COMPONENT_ID, List.of())).thenReturn(true);
         when(assetStore.delete(ASSET_ID)).thenReturn(true);
 
         mockMvc.perform(delete(REPOSITORY).with(admin())).andExpect(status().isNoContent());
@@ -219,7 +224,7 @@ class ArtifactDeletionAuthorizationTest {
         // Reaching the handler is the point: without these the class would pass
         // against a chain that denied the deletes to everyone.
         verify(repositoryRepo).delete(entity);
-        verify(assetStore).deleteComponent(COMPONENT_ID);
+        verify(assetStore).deleteComponent(COMPONENT_ID, List.of());
         verify(assetStore).delete(ASSET_ID);
     }
 
@@ -263,6 +268,7 @@ class ArtifactDeletionAuthorizationTest {
     @DisplayName("a non-admin still lists and reads repositories")
     void nonAdminKeepsRepositoryReads() throws Exception {
         var entity = new RepositoryEntity();
+        entity.setId(UUID.randomUUID());
         entity.setName(REPO_NAME);
         entity.setAttributes(Map.of());
         when(repositoryRepo.findAll()).thenReturn(List.of(entity));
@@ -287,6 +293,7 @@ class ArtifactDeletionAuthorizationTest {
     @DisplayName("a non-admin still creates and updates repositories, as before this change")
     void nonAdminKeepsRepositoryProvisioning() throws Exception {
         var entity = new RepositoryEntity();
+        entity.setId(UUID.randomUUID());
         entity.setName(REPO_NAME);
         entity.setType("HOSTED");
         entity.setAttributes(Map.of());
@@ -344,6 +351,7 @@ class ArtifactDeletionAuthorizationTest {
     @DisplayName("a non-admin still browses components and assets and searches")
     void nonAdminKeepsBrowseAndSearch() throws Exception {
         var entity = new RepositoryEntity();
+        entity.setId(UUID.randomUUID());
         entity.setName(REPO_NAME);
         entity.setType("HOSTED");
         when(repositoryRepo.findByName(REPO_NAME)).thenReturn(Optional.of(entity));
@@ -361,7 +369,7 @@ class ArtifactDeletionAuthorizationTest {
     private void assertNothingWasDeleted() {
         verify(repositoryRepo, never()).delete(any());
         verify(repositoryRepo, never()).deleteById(any());
-        verify(assetStore, never()).deleteComponent(any());
+        verify(assetStore, never()).deleteComponent(any(), any());
         verify(assetStore, never()).delete(any());
     }
 
@@ -398,14 +406,25 @@ class ArtifactDeletionAuthorizationTest {
         @Bean
         ComponentController componentController(
                 ComponentJpaRepository componentRepo,
-                AssetJpaRepository assetRepo,
                 RepositoryJpaRepository repositoryRepo,
                 RepositoryConfigService configService,
-                AssetStore assetStore) {
+                AssetStore assetStore,
+                ComponentAssetFinder componentAssetFinder,
+                ComponentViews componentViews) {
             return new ComponentController(
-                    componentRepo, assetRepo, repositoryRepo, configService, new GroupMemberResolver(configService),
-                    assetStore,
+                    componentRepo, repositoryRepo, configService, new GroupMemberResolver(configService),
+                    assetStore, componentAssetFinder, componentViews,
                     new RepositoryAccess(mock(AccessData.class), null, null, null));
+        }
+
+        @Bean
+        ComponentAssetFinder componentAssetFinder(AssetJpaRepository assetRepo) {
+            return new ComponentAssetFinder(assetRepo, List.of());
+        }
+
+        @Bean
+        ComponentViews componentViews(ComponentAssetFinder componentAssetFinder) {
+            return new ComponentViews(componentAssetFinder);
         }
 
         @Bean
@@ -421,18 +440,21 @@ class ArtifactDeletionAuthorizationTest {
                 RepositoryConfigService configService,
                 FormatRegistry formatRegistry,
                 AuditService auditService,
-                ActivityBroadcaster broadcaster) {
-            return new UploadController(configService, formatRegistry, auditService, broadcaster);
+                ActivityBroadcaster broadcaster,
+                AssetJpaRepository assetRepo) {
+            return new UploadController(configService, formatRegistry, auditService, broadcaster, assetRepo);
         }
 
         @Bean
         SearchController searchController(
-                ComponentJpaRepository componentRepo,
-                AssetJpaRepository assetRepo,
-                RepositoryJpaRepository repositoryRepo) {
+                RepositoryJpaRepository repositoryRepo,
+                RepositoryConfigService configService,
+                ComponentViews componentViews) {
+            SearchService searchService = mock(SearchService.class);
+            when(searchService.searchComponents(any())).thenReturn(new SearchResult<>(List.of(), null, 0));
             return new SearchController(
-                    componentRepo, assetRepo, repositoryRepo,
-                    new RepositoryAccess(mock(AccessData.class), null, null, null));
+                    searchService, repositoryRepo, configService, new GroupMemberResolver(configService),
+                    componentViews, new RepositoryAccess(mock(AccessData.class), null, null, null));
         }
 
         @Bean

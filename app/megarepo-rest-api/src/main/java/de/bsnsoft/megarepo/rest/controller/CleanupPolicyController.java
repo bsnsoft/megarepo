@@ -5,17 +5,17 @@ import de.bsnsoft.megarepo.core.exception.ValidationException;
 import de.bsnsoft.megarepo.database.entity.AssetEntity;
 import de.bsnsoft.megarepo.database.entity.CleanupPolicyEntity;
 import de.bsnsoft.megarepo.database.entity.RepositoryEntity;
-import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.database.repository.CleanupPolicyJpaRepository;
-import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
 import de.bsnsoft.megarepo.database.repository.RepositoryJpaRepository;
 import de.bsnsoft.megarepo.rest.dto.cleanup.CleanupPolicyXO;
+import de.bsnsoft.megarepo.rest.dto.cleanup.CleanupPreviewRequest;
 import de.bsnsoft.megarepo.rest.dto.cleanup.CleanupPreviewResponse;
 import de.bsnsoft.megarepo.rest.dto.cleanup.CreateCleanupPolicyRequest;
 import de.bsnsoft.megarepo.rest.dto.component.AssetXO;
+import de.bsnsoft.megarepo.tasks.cleanup.CleanupAssignments;
 import de.bsnsoft.megarepo.tasks.cleanup.CleanupPolicyEvaluator;
+import de.bsnsoft.megarepo.tasks.cleanup.CleanupSelection;
 import jakarta.validation.Valid;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -31,31 +31,35 @@ import java.net.URI;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.regex.Pattern;
+import java.util.regex.PatternSyntaxException;
 
 @RestController
 @RequestMapping("/api/v1/cleanup-policies")
 public class CleanupPolicyController {
 
-    private static final int PREVIEW_PAGE_SIZE = 500;
-    private static final int PREVIEW_MAX_RESULTS = 1000;
+    private static final int PREVIEW_MAX_LISTED = 1000;
 
     private final CleanupPolicyJpaRepository cleanupPolicyRepository;
     private final RepositoryJpaRepository repositoryJpaRepository;
-    private final AssetJpaRepository assetJpaRepository;
-    private final ComponentJpaRepository componentJpaRepository;
-    private final CleanupPolicyEvaluator evaluator;
+    private final CleanupSelection selection;
+    private final CleanupAssignments assignments;
 
     public CleanupPolicyController(
             CleanupPolicyJpaRepository cleanupPolicyRepository,
             RepositoryJpaRepository repositoryJpaRepository,
-            AssetJpaRepository assetJpaRepository,
-            ComponentJpaRepository componentJpaRepository,
-            CleanupPolicyEvaluator evaluator) {
+            CleanupSelection selection,
+            CleanupAssignments assignments) {
         this.cleanupPolicyRepository = cleanupPolicyRepository;
         this.repositoryJpaRepository = repositoryJpaRepository;
-        this.assetJpaRepository = assetJpaRepository;
-        this.componentJpaRepository = componentJpaRepository;
-        this.evaluator = evaluator;
+        this.selection = selection;
+        this.assignments = assignments;
     }
 
     @GetMapping
@@ -79,6 +83,8 @@ public class CleanupPolicyController {
         if (cleanupPolicyRepository.existsById(request.name())) {
             throw new ValidationException("Cleanup policy already exists: " + request.name());
         }
+        requireValidPattern(request.criteria());
+        var repositoryIds = repositoryIds(request);
 
         var entity = new CleanupPolicyEntity();
         entity.setName(request.name());
@@ -87,7 +93,8 @@ public class CleanupPolicyController {
         entity.setCriteria(request.criteria());
         entity.setCreatedAt(Instant.now());
 
-        var saved = cleanupPolicyRepository.save(entity);
+        var saved = cleanupPolicyRepository.saveAndFlush(entity);
+        repositoryIds.ifPresent(ids -> assignments.replace(saved.getName(), ids));
         return ResponseEntity.created(URI.create("/api/v1/cleanup-policies/" + saved.getName()))
                 .body(toXO(saved));
     }
@@ -98,12 +105,20 @@ public class CleanupPolicyController {
         var entity = cleanupPolicyRepository
                 .findById(name)
                 .orElseThrow(() -> new NotFoundException("Cleanup policy not found: " + name));
+        requireValidPattern(request.criteria());
+        var repositoryIds = repositoryIds(request);
+        if (repositoryIds.isEmpty() && !Objects.equals(request.format(), entity.getFormat())) {
+            // It keeps its repositories, so they have to fit as if the request had named them.
+            assignments.repositoryNames(name).forEach(repository ->
+                    repositoryJpaRepository.findByName(repository).ifPresent(assigned -> requireFormat(request, assigned)));
+        }
 
         entity.setFormat(request.format());
         entity.setNotes(request.notes());
         entity.setCriteria(request.criteria());
 
-        var saved = cleanupPolicyRepository.save(entity);
+        var saved = cleanupPolicyRepository.saveAndFlush(entity);
+        repositoryIds.ifPresent(ids -> assignments.replace(name, ids));
         return ResponseEntity.ok(toXO(saved));
     }
 
@@ -122,46 +137,80 @@ public class CleanupPolicyController {
         var policy = cleanupPolicyRepository
                 .findById(name)
                 .orElseThrow(() -> new NotFoundException("Cleanup policy not found: " + name));
+        return ResponseEntity.ok(preview(policy, repository));
+    }
 
-        var repo = repositoryJpaRepository
-                .findByName(repository)
-                .orElseThrow(() -> new NotFoundException("Repository not found: " + repository));
+    /** The same for a policy that has not been saved. */
+    @PostMapping("/preview")
+    public ResponseEntity<CleanupPreviewResponse> previewUnsaved(
+            @RequestParam String repository, @Valid @RequestBody CleanupPreviewRequest request) {
+        requireValidPattern(request.criteria());
+        var policy = new CleanupPolicyEntity();
+        policy.setCriteria(request.criteria());
+        return ResponseEntity.ok(preview(policy, repository));
+    }
 
-        List<AssetXO> assetsToDelete = new ArrayList<>();
-        long totalSize = 0;
-        int page = 0;
-
-        while (assetsToDelete.size() < PREVIEW_MAX_RESULTS) {
-            var assetPage = assetJpaRepository.findByRepositoryId(repo.getId(), PageRequest.of(page, PREVIEW_PAGE_SIZE));
-            if (assetPage.isEmpty()) {
-                break;
+    private CleanupPreviewResponse preview(CleanupPolicyEntity policy, String repositoryName) {
+        var repository = repositoryJpaRepository
+                .findByName(repositoryName)
+                .orElseThrow(() -> new NotFoundException("Repository not found: " + repositoryName));
+        List<AssetXO> listed = new ArrayList<>();
+        var count = new AtomicInteger();
+        var totalSize = new AtomicLong();
+        selection.forEachPage(repository.getId(), policy, assets -> assets.forEach(asset -> {
+            if (count.getAndIncrement() < PREVIEW_MAX_LISTED) {
+                listed.add(toAssetXO(asset, repository));
             }
+            totalSize.addAndGet(asset.getSize() != null ? asset.getSize() : 0L);
+        }));
+        return new CleanupPreviewResponse(listed, totalSize.get(), count.get());
+    }
 
-            List<AssetEntity> candidates = assetPage.getContent();
-
-            // Apply retainNVersions filtering if present
-            List<AssetEntity> markedForDeletion =
-                    evaluator.evaluateForDeletion(policy, candidates, repo.getId(), componentJpaRepository);
-
-            for (var asset : markedForDeletion) {
-                if (assetsToDelete.size() >= PREVIEW_MAX_RESULTS) {
-                    break;
-                }
-                assetsToDelete.add(toAssetXO(asset, repo));
-                totalSize += asset.getSize() != null ? asset.getSize() : 0L;
+    /** The cleanup would stop at it every night, for all policies. */
+    private static void requireValidPattern(Map<String, Object> criteria) {
+        if (criteria.get("regex") instanceof String regex) {
+            try {
+                Pattern.compile(regex);
+            } catch (PatternSyntaxException e) {
+                throw new ValidationException("The path pattern is not a valid regular expression: " + e.getDescription());
             }
-
-            if (!assetPage.hasNext()) {
-                break;
-            }
-            page++;
         }
+    }
 
-        return ResponseEntity.ok(new CleanupPreviewResponse(assetsToDelete, totalSize, assetsToDelete.size()));
+    /** @return empty if the request says nothing about repositories */
+    private Optional<List<UUID>> repositoryIds(CreateCleanupPolicyRequest request) {
+        if (request.repositories() == null) {
+            return Optional.empty();
+        }
+        return Optional.of(request.repositories().stream().map(name -> {
+            var repository = repositoryJpaRepository
+                    .findByName(name)
+                    .orElseThrow(() -> new ValidationException("Repository not found: " + name));
+            if ("GROUP".equalsIgnoreCase(repository.getType())) {
+                throw new ValidationException(
+                        "'%s' is a group and stores nothing itself. Choose its members instead".formatted(name));
+            }
+            requireFormat(request, repository);
+            return repository.getId();
+        }).toList());
+    }
+
+    private static void requireFormat(CreateCleanupPolicyRequest request, RepositoryEntity repository) {
+        if (request.format() != null && !request.format().isBlank()
+                && !request.format().equals(repository.getFormat())) {
+            throw new ValidationException("The policy is for %s, but '%s' is a %s repository"
+                    .formatted(request.format(), repository.getName(), repository.getFormat()));
+        }
     }
 
     private CleanupPolicyXO toXO(CleanupPolicyEntity entity) {
-        return new CleanupPolicyXO(entity.getName(), entity.getFormat(), entity.getNotes(), entity.getCriteria());
+        return new CleanupPolicyXO(
+                entity.getName(),
+                entity.getFormat(),
+                entity.getNotes(),
+                entity.getCriteria(),
+                assignments.repositoryNames(entity.getName()),
+                CleanupPolicyEvaluator.unknownCriteria(entity.getCriteria()));
     }
 
     private AssetXO toAssetXO(AssetEntity asset, RepositoryEntity repo) {

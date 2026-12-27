@@ -76,6 +76,7 @@ public class UpstreamAvailability {
 
     /** By repository name, which is what the meters are tagged with. */
     private final Map<String, Upstream> upstreams = new ConcurrentHashMap<>();
+    private final UpstreamHealth health = new UpstreamHealth();
     private final Duration defaultPause;
     private final MeterRegistry meters;
     private final LongSupplier clock;
@@ -108,6 +109,9 @@ public class UpstreamAvailability {
             RemoteHttpClient.RemoteResponse response = call.send();
             answered(repo, hurried);
             settled = true;
+            if (response != null) {
+                health.answered(repo.id(), response.statusCode());
+            }
             return watched(repo, response);
         } catch (UpstreamTooSlowException e) {
             UpstreamPatience.runOut();
@@ -118,8 +122,10 @@ public class UpstreamAvailability {
             // Known to be silent, and still is.
             settled = true;
             failed(repo, "it does not answer (timeout)", start);
+            health.failed(repo.id(), e);
             throw e;
         } catch (IOException e) {
+            health.failed(repo.id(), e);
             Optional<String> reason = reasonIfUnreachable(e);
             if (reason.isPresent()) {
                 settled = true;
@@ -131,6 +137,27 @@ public class UpstreamAvailability {
                 endProbe(repo);
             }
         }
+    }
+
+    /**
+     * Sends the request at once, also if the upstream is being skipped. Somebody wants to know
+     * how it is; if it answers, that is the end of the outage for everybody else as well.
+     */
+    public void check(RepositoryConfig repo, UpstreamCall call) {
+        long start = now();
+        try {
+            RemoteHttpClient.RemoteResponse response = call.send();
+            answered(repo, false);
+            health.answered(repo.id(), response.statusCode());
+        } catch (IOException e) {
+            reasonIfUnreachable(e).ifPresent(reason -> failed(repo, reason, start));
+            health.failed(repo.id(), e);
+        }
+    }
+
+    /** What the last requests to the upstreams have shown, for people. */
+    public UpstreamHealth health() {
+        return health;
     }
 
     /** An upstream can also start to answer and then fall silent. */
@@ -146,6 +173,7 @@ public class UpstreamAvailability {
                     return super.read();
                 } catch (UpstreamTimeoutException e) {
                     failed(repo, "it stopped sending in the middle of a download", answeredAt);
+                    health.failed(repo.id(), "stops sending in the middle of a download");
                     throw e;
                 }
             }
@@ -156,6 +184,7 @@ public class UpstreamAvailability {
                     return super.read(buffer, offset, length);
                 } catch (UpstreamTimeoutException e) {
                     failed(repo, "it stopped sending in the middle of a download", answeredAt);
+                    health.failed(repo.id(), "stops sending in the middle of a download");
                     throw e;
                 }
             }

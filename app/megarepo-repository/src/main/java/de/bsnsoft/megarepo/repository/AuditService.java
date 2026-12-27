@@ -4,12 +4,18 @@ import de.bsnsoft.megarepo.database.entity.AuditLogEntity;
 import de.bsnsoft.megarepo.database.repository.AuditLogBatchWriter;
 import de.bsnsoft.megarepo.database.repository.AuditLogJpaRepository;
 import jakarta.annotation.PreDestroy;
+import jakarta.persistence.criteria.CriteriaBuilder;
+import jakarta.persistence.criteria.Expression;
+import jakarta.persistence.criteria.Predicate;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
 
 /**
  * Writes and reads the audit log.
@@ -69,33 +75,46 @@ public class AuditService {
         add("CACHE_HIT", user, repo, path, null, format, null, ip, null);
     }
 
-    public Page<AuditLogEntity> findByRepository(String repository, Pageable pageable) {
-        return auditLogJpaRepository.findByRepositoryOrderByTimestampDesc(repository, pageable);
+    /**
+     * What to look for in the audit log. All conditions have to be met; {@code null} is no condition.
+     *
+     * @param path part of the path, whatever the case
+     * @param from the first moment
+     * @param to   the first moment that is not included any more
+     */
+    public record Filter(String repository, String user, String action, String path, Instant from, Instant to) {
+
+        public static final Filter ALL = new Filter(null, null, null, null, null, null);
     }
 
-    public Page<AuditLogEntity> findByUser(String userId, Pageable pageable) {
-        return auditLogJpaRepository.findByUserIdOrderByTimestampDesc(userId, pageable);
+    public Page<AuditLogEntity> find(Filter filter, Pageable pageable) {
+        return auditLogJpaRepository.findAll(
+                (entry, query, criteria) -> {
+                    List<Predicate> conditions = new ArrayList<>();
+                    addEqual(conditions, criteria, entry.get("repository"), filter.repository());
+                    addEqual(conditions, criteria, entry.get("userId"), filter.user());
+                    addEqual(conditions, criteria, entry.get("action"), filter.action());
+                    if (filter.path() != null && !filter.path().isBlank()) {
+                        conditions.add(criteria.greaterThan(
+                                criteria.locate(criteria.lower(entry.get("path")), filter.path().strip().toLowerCase(Locale.ROOT)),
+                                0));
+                    }
+                    if (filter.from() != null) {
+                        conditions.add(criteria.greaterThanOrEqualTo(entry.get("timestamp"), filter.from()));
+                    }
+                    if (filter.to() != null) {
+                        conditions.add(criteria.lessThan(entry.get("timestamp"), filter.to()));
+                    }
+                    return criteria.and(conditions.toArray(new Predicate[0]));
+                },
+                pageable);
     }
 
-    public Page<AuditLogEntity> findByTimeRange(Instant from, Instant to, Pageable pageable) {
-        return auditLogJpaRepository.findByTimestampBetween(from, to, pageable);
-    }
-
-    public Page<AuditLogEntity> findByRepositoryAndTimeRange(
-            String repository, Instant from, Instant to, Pageable pageable) {
-        return auditLogJpaRepository.findByRepositoryAndTimestampBetween(repository, from, to, pageable);
-    }
-
-    public Page<AuditLogEntity> findByAction(String action, Pageable pageable) {
-        return auditLogJpaRepository.findByAction(action, pageable);
-    }
-
-    public Page<AuditLogEntity> findByRepositoryAndAction(String repository, String action, Pageable pageable) {
-        return auditLogJpaRepository.findByRepositoryAndAction(repository, action, pageable);
-    }
-
-    public Page<AuditLogEntity> findAll(Pageable pageable) {
-        return auditLogJpaRepository.findAll(pageable);
+    private static void addEqual(
+            List<Predicate> conditions, CriteriaBuilder criteria, Expression<?> field, String value) {
+        if (value != null && !value.isBlank()) {
+            conditions.add(criteria.equal(field, value.strip()));
+        }
     }
 
     private void add(

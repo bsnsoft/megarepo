@@ -209,7 +209,10 @@ class UpgradeFromReleaseTest {
                     differences.add(at + " " + field.getKey() + " is gone, was " + field.getValue());
                 }
             });
-        } else if (before.isArray() && now.isArray() && !before.isEmpty() && before.get(0).isObject()) {
+        } else if (before.isArray() && now.isArray() && before.isEmpty()) {
+            // Whatever is in there now was not there before.
+            return;
+        } else if (before.isArray() && now.isArray() && before.get(0).isObject()) {
             String key = ENTRY_KEYS.stream().filter(before.get(0)::has).findFirst().orElseThrow();
             Map<String, JsonNode> byKey = new TreeMap<>();
             now.forEach(entry -> byKey.put(entry.path(key).asText(), entry));

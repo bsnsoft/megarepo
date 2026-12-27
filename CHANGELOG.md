@@ -37,6 +37,21 @@ in the upgrade guide.
   groups, where the next member is asked instead. **Existing rules do not change anything until
   they are assigned** to a proxy repository, see the
   [upgrade guide](docs/upgrade-guide.md#routing-rules-take-effect-where-they-are-assigned).
+- **A dashboard that says what to do** — administrators see upstreams that do not answer, full
+  disks, failed tasks with their reason, files that are missing in the storage, what the
+  firewall is holding, and administrators with their initial password, each with the way there.
+- **Lines to paste** — repositories and components show how to use them with Maven, Gradle,
+  npm, pip, NuGet, Docker and curl, with the address and the login that work here.
+- **Cleanup policies can be applied** — a policy had no way of being given a repository, so
+  none ever deleted anything. Choose the repositories in the policy, and see before saving how
+  much it would delete. **Existing policies still delete nothing** until somebody does that,
+  see the [admin guide](docs/admin-guide.md#cleanup).
+- **State of the upstreams** — *System → Status* lists whether each upstream works, including
+  refused logins and exhausted limits, and checks one on request
+  (`GET /api/v1/admin/upstreams`, `POST /api/v1/admin/upstreams/{repository}/check`).
+- **Tasks can be edited** — name, schedule and whether they run. A schedule that cannot be
+  read is refused; it used to be stored, and the task never ran.
+- **Missing content in the UI** — *System → Missing Content* lists files whose content is gone.
 - **Builds with a password are as fast as with a token** — build tools such as Maven and pip send it
   with every request, and every time it was checked anew, which is slow on purpose. It is now
   remembered for a short time, in a form that is of no use to anybody. A new password, a locked
@@ -54,6 +69,22 @@ in the upgrade guide.
   `GET /api/v1/admin/blob-store-checks`. It deletes nothing unless you set
   `megarepo.storage.remove-orphaned-files`, and never touches a file that is not from MegaRepo.
   See [Disk Space and Orphaned Files](docs/admin-guide.md#disk-space-and-orphaned-files).
+
+### Changed
+- **The web UI is reworked** for daily use: it works with the keyboard and on small screens,
+  lists can be searched and sorted, forms name errors at the field and lose nothing, and a
+  list that could not be loaded no longer looks like an empty one. It loads half as much, and
+  nothing from Google: the font comes with MegaRepo.
+- **The search finds everything** — it only looked at the first 50 components of each
+  repository. It also understands several words, groups and versions as well as pasted
+  coordinates (`com.example:library:1.0`), and has pages (`total`, `continuationToken`).
+- **The component list shows what is there** — deleting a Docker image in the list left its tag,
+  which could still be pulled. It goes with it now. And a component goes with its last file, or
+  its tag: until now it stayed in the list and in the search, and nobody could download it.
+- A blob store that a repository uses can no longer be deleted (409).
+- Blob stores no longer keep counters in `metadata.properties`, and a start no longer counts all
+  files. The numbers per blob store on the dashboard are those of the database, as they are in
+  the list of blob stores already.
 
 ### Security
 - **Tokens end with their account** — a token stayed valid after its account had been
@@ -89,6 +120,12 @@ in the upgrade guide.
   `com/ac%6de/lib` with the package `com/acme/lib`, but both firewalls and the blacklist took it
   for another one. This concerned proxies of all formats but Docker.
 - **The NVD API key is no longer readable** — the API returned it to administrators.
+- **The CSV export of the audit log contains no formulas** — paths, accounts and addresses come from
+  clients, and a spreadsheet calculates values that begin with `=`, `+`, `-`, `@`, a tab or a carriage
+  return. They get a single quote in front. The JSON export is literal.
+- **Details of the health check are for administrators** — with any login, `/actuator/health` named
+  the directories of the blob stores on the server. The status itself stays public, for probes and
+  load balancers.
 
 ### Fixed
 - **The components of a group are complete** — the list left out what comes from a group
@@ -101,6 +138,10 @@ in the upgrade guide.
 - **LDAP groups without a role no longer prevent the login** — if one group of an account
   had no role of the same name in MegaRepo, its login was answered with an error.
 - An upload beyond the size limit is answered with 413 instead of 500.
+- Saving the members of a group no longer drops the member that takes its uploads, and a cache
+  time of 0 minutes is no longer turned into the default.
+- The filters of the audit log apply together. Only one of them did, and an open period none.
+- Requests that lack a required field are answered with 400 instead of 500.
 - **An artifact can no longer be listed without its content** — deleting from a raw, Maven, PyPI
   or NuGet repository removed the file first and the database entry afterwards. If MegaRepo was
   killed or lost the database in between, the artifact stayed in the list and answered 404.
@@ -131,11 +172,6 @@ in the upgrade guide.
   [three more permissions](docs/admin-guide.md#large-objects-on-s3).
 - **A full disk is not the client's fault** — `npm publish` answered every storage failure with
   400 "Invalid publish payload". It is 500 now, as in the other formats.
-
-### Changed
-- Blob stores no longer keep counters in `metadata.properties`, and a start no longer counts all
-  files. The numbers per blob store on the dashboard are those of the database, as they are in
-  the list of blob stores already.
 
 ## 0.11.0 (2026-12-27)
 

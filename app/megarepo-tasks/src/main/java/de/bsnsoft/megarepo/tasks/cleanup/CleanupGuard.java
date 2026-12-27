@@ -20,4 +20,12 @@ public interface CleanupGuard {
      * @return those that can be deleted together without damaging anything that stays
      */
     List<AssetEntity> deletable(List<AssetEntity> matching);
+
+    /**
+     * Called when assets of one repository have been deleted, for what the format keeps about them
+     * elsewhere.
+     *
+     * @param gone at least one
+     */
+    default void deleted(List<AssetEntity> gone) {}
 }

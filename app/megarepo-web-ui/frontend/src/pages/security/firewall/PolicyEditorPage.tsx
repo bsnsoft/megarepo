@@ -299,7 +299,7 @@ export default function PolicyEditorPage() {
 
   if (failed) {
     return (
-      <div className="p-6 sm:p-8 max-w-7xl space-y-6">
+      <div className="px-4 py-5 sm:px-6 max-w-[1600px] space-y-6">
         <FirewallNav />
         <ErrorState title="Failed to load the policy" message={failed} onRetry={() => load()} />
       </div>
@@ -307,9 +307,9 @@ export default function PolicyEditorPage() {
   }
 
   return (
-    <div className="p-6 sm:p-8 max-w-5xl space-y-6">
+    <div className="px-4 py-5 sm:px-6 max-w-5xl space-y-6">
       <div>
-        <h1 className="text-2xl font-semibold text-gray-950">
+        <h1 className="text-xl font-semibold text-gray-950">
           {creating ? 'New policy' : policy?.name}
         </h1>
         <p className="text-sm text-gray-500 mt-1">

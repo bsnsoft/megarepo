@@ -2,55 +2,44 @@ package de.bsnsoft.megarepo.tasks.cleanup;
 
 import de.bsnsoft.megarepo.database.entity.AssetEntity;
 import de.bsnsoft.megarepo.database.entity.CleanupPolicyEntity;
-import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.database.repository.CleanupPolicyJpaRepository;
-import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
 import de.bsnsoft.megarepo.database.repository.RepositoryJpaRepository;
 import de.bsnsoft.megarepo.repository.assets.AssetStore;
 import de.bsnsoft.megarepo.tasks.TaskRunner;
 import jakarta.annotation.PostConstruct;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.data.domain.Limit;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
 import java.util.List;
 import java.util.UUID;
-import java.util.concurrent.CancellationException;
+import java.util.concurrent.atomic.AtomicInteger;
 
 @Component
 public class CleanupTask {
 
     private static final Logger log = LoggerFactory.getLogger(CleanupTask.class);
     private static final String TASK_TYPE = "repository.cleanup";
-    private static final Limit PAGE = Limit.of(500);
 
-    private final CleanupPolicyEvaluator evaluator;
+    private final CleanupSelection selection;
     private final CleanupPolicyJpaRepository cleanupPolicyRepository;
-    private final AssetJpaRepository assetRepository;
-    private final ComponentJpaRepository componentRepository;
     private final RepositoryJpaRepository repositoryRepository;
     private final AssetStore assetStore;
-    private final JdbcTemplate jdbcTemplate;
+    private final CleanupAssignments assignments;
     private final TaskRunner taskRunner;
 
     public CleanupTask(
-            CleanupPolicyEvaluator evaluator,
+            CleanupSelection selection,
             CleanupPolicyJpaRepository cleanupPolicyRepository,
-            AssetJpaRepository assetRepository,
-            ComponentJpaRepository componentRepository,
             RepositoryJpaRepository repositoryRepository,
             AssetStore assetStore,
-            JdbcTemplate jdbcTemplate,
+            CleanupAssignments assignments,
             TaskRunner taskRunner) {
-        this.evaluator = evaluator;
+        this.selection = selection;
         this.cleanupPolicyRepository = cleanupPolicyRepository;
-        this.assetRepository = assetRepository;
-        this.componentRepository = componentRepository;
         this.repositoryRepository = repositoryRepository;
         this.assetStore = assetStore;
-        this.jdbcTemplate = jdbcTemplate;
+        this.assignments = assignments;
         this.taskRunner = taskRunner;
     }
 
@@ -70,7 +59,13 @@ public class CleanupTask {
         int reposProcessed = 0;
 
         for (var policy : policies) {
-            var repoIds = findRepositoriesForPolicy(policy.getName());
+            var unknown = CleanupPolicyEvaluator.unknownCriteria(policy.getCriteria());
+            if (!unknown.isEmpty()) {
+                log.warn("Cleanup policy '{}' has criteria this version does not know: {}. It deletes nothing.",
+                        policy.getName(), unknown);
+                continue;
+            }
+            var repoIds = assignments.repositoryIds(policy.getName());
 
             for (var repoId : repoIds) {
                 if (!repositoryRepository.existsById(repoId)) {
@@ -84,42 +79,18 @@ public class CleanupTask {
         log.info("Cleanup complete: deleted {} assets from {} repositories", totalDeleted, reposProcessed);
     }
 
-    /**
-     * Walks through the assets of the repository in path order. Each page starts after the
-     * last path of the one before; with page numbers, every deletion would move the assets
-     * behind it forward, and as many of them would be skipped.
-     */
     private int processRepository(UUID repoId, CleanupPolicyEntity policy) {
-        var surplusVersions = evaluator.findSurplusVersions(policy, repoId, componentRepository);
-        int deleted = 0;
-
-        var page = assetRepository.findByRepositoryIdOrderByPath(repoId, PAGE);
-        while (!page.isEmpty()) {
-            if (Thread.interrupted()) {
-                throw new CancellationException("Cleanup was interrupted");
-            }
-            deleted += deleteAssets(evaluator.evaluateForDeletion(policy, page, surplusVersions));
-            page = assetRepository.findNextByPath(repoId, page.getLast().getPath(), PAGE);
-        }
-
-        return deleted;
+        var deleted = new AtomicInteger();
+        selection.forEachPage(repoId, policy, assets -> deleted.addAndGet(deleteAssets(assets)));
+        return deleted.get();
     }
 
     private int deleteAssets(List<AssetEntity> assets) {
-        if (assets.isEmpty()) {
-            return 0;
-        }
         var deleted = assetStore.deleteUnchanged(assets);
+        selection.deleted(deleted);
         for (var asset : deleted) {
             log.debug("Deleted asset: {} (repo={})", asset.getPath(), asset.getRepositoryId());
         }
         return deleted.size();
-    }
-
-    private List<UUID> findRepositoriesForPolicy(String policyName) {
-        return jdbcTemplate.queryForList(
-                "SELECT repository_id FROM repository_cleanup_policies WHERE policy_name = ?",
-                UUID.class,
-                policyName);
     }
 }

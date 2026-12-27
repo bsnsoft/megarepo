@@ -1,6 +1,13 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useState } from 'react';
 import { api } from '../../api/client';
+import Button from '../../components/Button';
+import { Field, TextArea } from '../../components/Field';
+import Loadable from '../../components/Loadable';
+import Notice from '../../components/Notice';
+import { Card } from '../../components/Page';
 import { useToast } from '../../components/Toast';
+import { errorMessage } from '../../lib/format';
+import { useLoad } from '../../lib/useLoad';
 import type { NetworkSettings } from '../../types/api';
 
 type ListName = 'allowedPrivateNetworks' | 'trustedProxies' | 'approvedHttpProxies';
@@ -38,30 +45,31 @@ function lines(text: string): string[] {
 
 /** Where MegaRepo may connect to, and whom it believes. */
 export default function NetworkSettingsCard() {
+  const settings = useLoad(() => api.get<NetworkSettings>('/system/network'), []);
+  return (
+    <Card title="Networks">
+      <Loadable source={settings} what="the network settings">
+        {(data) => <NetworkForm settings={data} onSaved={settings.setData} />}
+      </Loadable>
+    </Card>
+  );
+}
+
+function asText(settings: NetworkSettings): Record<ListName, string> {
+  return {
+    allowedPrivateNetworks: settings.allowedPrivateNetworks.join('\n'),
+    trustedProxies: settings.trustedProxies.join('\n'),
+    approvedHttpProxies: settings.approvedHttpProxies.join('\n'),
+  };
+}
+
+function NetworkForm({ settings, onSaved }: { settings: NetworkSettings; onSaved: (settings: NetworkSettings) => void }) {
   const { showToast } = useToast();
-  const [settings, setSettings] = useState<NetworkSettings | null>(null);
-  const [form, setForm] = useState<Record<ListName, string> | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [form, setForm] = useState(() => asText(settings));
+  const [failure, setFailure] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
-  const show = useCallback((data: NetworkSettings) => {
-    setSettings(data);
-    setForm({
-      allowedPrivateNetworks: data.allowedPrivateNetworks.join('\n'),
-      trustedProxies: data.trustedProxies.join('\n'),
-      approvedHttpProxies: data.approvedHttpProxies.join('\n'),
-    });
-  }, []);
-
-  useEffect(() => {
-    api
-      .get<NetworkSettings>('/system/network')
-      .then(show)
-      .catch((err) => setError(err instanceof Error ? err.message : 'Failed to load network settings'));
-  }, [show]);
-
-  async function handleSave() {
-    if (!form || !settings) return;
+  async function save() {
     // Only what was edited: lists can grow on the server while this page is open.
     const changed = Object.fromEntries(
       LISTS.filter(({ name }) => lines(form[name]).join() !== settings[name].join()).map(({ name }) => [
@@ -70,68 +78,67 @@ export default function NetworkSettingsCard() {
       ]),
     );
     setSaving(true);
+    setFailure(null);
     try {
-      show(await api.put<NetworkSettings>('/system/network', changed));
+      const saved = await api.put<NetworkSettings>('/system/network', changed);
+      onSaved(saved);
+      setForm(asText(saved));
       showToast('success', 'Network settings saved');
-    } catch (err: unknown) {
-      showToast('error', err instanceof Error ? err.message : 'Failed to save network settings');
+    } catch (error) {
+      setFailure(errorMessage(error, 'The settings could not be saved.'));
     } finally {
       setSaving(false);
     }
   }
 
   const configured: Partial<Record<ListName, string[]>> = {
-    allowedPrivateNetworks: settings?.configuredPrivateNetworks,
-    trustedProxies: settings?.configuredTrustedProxies,
+    allowedPrivateNetworks: settings.configuredPrivateNetworks,
+    trustedProxies: settings.configuredTrustedProxies,
   };
 
   return (
-    <div className="bg-white rounded-lg border border-gray-200 overflow-hidden">
-      <div className="px-6 py-4 bg-gray-50 border-b border-gray-200">
-        <h2 className="text-sm font-semibold text-gray-700">Networks</h2>
-      </div>
-      <div className="p-6 space-y-5">
-        {error && <p className="text-sm text-red-700">{error}</p>}
-        {settings && settings.ignoredProxies.length > 0 && (
-          <div className="rounded-md bg-amber-50 border border-amber-200 px-4 py-3 text-[13px] text-amber-900">
-            X-Forwarded-* headers are ignored from {settings.ignoredProxies.join(', ')}. If one of these is your
-            reverse proxy, add it to the trusted ones.
-          </div>
-        )}
-        {form &&
-          LISTS.map(({ name, label, placeholder, help }) => (
-            <div key={name}>
-              <label htmlFor={name} className="block text-sm font-medium text-gray-700 mb-1.5">
-                {label}
-              </label>
-              <textarea
-                id={name}
-                rows={Math.max(2, form[name].split('\n').length)}
-                value={form[name]}
-                onChange={(e) => setForm({ ...form, [name]: e.target.value })}
-                placeholder={placeholder}
-                aria-describedby={`${name}-help`}
-                className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm font-mono text-gray-700 bg-white placeholder:text-gray-400 focus:outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600"
-              />
-              <p id={`${name}-help`} className="text-xs text-gray-500 mt-1">
-                {help} One entry per line.
-                {(configured[name]?.length ?? 0) > 0 && ` From the deployment: ${configured[name]?.join(', ')}.`}
-              </p>
-            </div>
-          ))}
-        {form && (
-          <div className="flex justify-end pt-1">
-            <button
-              type="button"
-              className="inline-flex items-center px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium rounded-md transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-              onClick={handleSave}
-              disabled={saving}
-            >
-              {saving ? 'Saving...' : 'Save Networks'}
-            </button>
-          </div>
-        )}
-      </div>
-    </div>
+    <form
+      noValidate
+      className="space-y-5"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void save();
+      }}
+    >
+      {failure && (
+        <Notice tone="danger" title="The networks were not saved">
+          {failure}
+        </Notice>
+      )}
+      {settings.ignoredProxies.length > 0 && (
+        <Notice tone="warning">
+          X-Forwarded-* headers are ignored from {settings.ignoredProxies.join(', ')}. If one of these is your reverse
+          proxy, add it to the trusted ones.
+        </Notice>
+      )}
+      {LISTS.map(({ name, label, placeholder, help }) => (
+        <Field
+          key={name}
+          label={label}
+          hint={`${help} One entry per line.${configured[name]?.length ? ` From the deployment: ${configured[name].join(', ')}.` : ''}`}
+          className="max-w-xl"
+        >
+          {(field) => (
+            <TextArea
+              {...field}
+              className="w-full font-mono"
+              rows={Math.max(2, form[name].split('\n').length)}
+              value={form[name]}
+              placeholder={placeholder}
+              spellCheck={false}
+              onChange={(event) => setForm({ ...form, [name]: event.target.value })}
+            />
+          )}
+        </Field>
+      ))}
+      <Button type="submit" busy={saving}>
+        Save Networks
+      </Button>
+    </form>
   );
 }

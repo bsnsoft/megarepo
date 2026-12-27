@@ -1,25 +1,20 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useState } from 'react';
 import { api } from '../../api/client';
-import LoadingSpinner from '../../components/LoadingSpinner';
 import Badge from '../../components/Badge';
-import ErrorState from '../../components/ErrorState';
+import Button from '../../components/Button';
 import ConfirmDialog from '../../components/ConfirmDialog';
+import DataTable, { type Column } from '../../components/DataTable';
+import { Field, TextArea, TextInput } from '../../components/Field';
+import Loadable from '../../components/Loadable';
+import Notice from '../../components/Notice';
+import Page, { Card } from '../../components/Page';
 import { useToast } from '../../components/Toast';
+import { errorMessage, formatDate } from '../../lib/format';
+import { useLoad } from '../../lib/useLoad';
 import type { SslCertificateXO } from '../../types/api';
 
 const THIRTY_DAYS = 30 * 24 * 60 * 60 * 1000;
-
-const primaryButton =
-  'inline-flex items-center px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium rounded-md transition-colors disabled:opacity-50 disabled:cursor-not-allowed';
-const smallButton =
-  'inline-flex items-center px-3 py-1 bg-white border border-gray-200 hover:bg-gray-50 text-gray-700 text-xs font-medium rounded-md transition-colors';
-const heading = 'text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wider';
-const input =
-  'px-3 py-2 border border-gray-300 rounded-md text-sm text-gray-700 bg-white placeholder:text-gray-400 focus:outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600';
-
-function message(error: unknown, fallback: string): string {
-  return error instanceof Error ? error.message : fallback;
-}
+const TRUSTSTORE = '/security/ssl/truststore';
 
 function State({ certificate }: { certificate: SslCertificateXO }) {
   if (certificate.expired) return <Badge variant="danger">Expired, not used</Badge>;
@@ -33,240 +28,270 @@ function State({ certificate }: { certificate: SslCertificateXO }) {
 
 export default function SslCertificatesPage() {
   const { showToast } = useToast();
-  const [certificates, setCertificates] = useState<SslCertificateXO[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const certificates = useLoad(() => api.get<SslCertificateXO[]>(TRUSTSTORE), []);
   const [deleting, setDeleting] = useState<SslCertificateXO | null>(null);
-  const [server, setServer] = useState('');
-  const [offered, setOffered] = useState<SslCertificateXO[]>([]);
-  const [pem, setPem] = useState('');
   const [busy, setBusy] = useState(false);
 
-  const load = useCallback(() => {
-    setError(null);
-    return api
-      .get<SslCertificateXO[]>('/security/ssl/truststore')
-      .then(setCertificates)
-      .catch((err) => setError(message(err, 'Failed to load certificates')));
-  }, []);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  async function run(action: () => Promise<unknown>, success: string | null, failure: string) {
+  async function setTrusted(certificate: SslCertificateXO, trusted: boolean) {
     setBusy(true);
     try {
-      await action();
-      if (success) showToast('success', success);
-      await load();
-    } catch (err) {
-      showToast('error', message(err, failure));
+      await api.put(`${TRUSTSTORE}/${certificate.id}`, { trusted });
+      showToast('success', `Certificate "${certificate.subjectCn}" is ${trusted ? 'trusted' : 'not trusted any more'}`);
+      await certificates.reload();
+    } catch (error) {
+      showToast('error', errorMessage(error, 'Failed to change the certificate'));
     } finally {
       setBusy(false);
     }
   }
 
-  function look() {
+  async function handleDelete(certificate: SslCertificateXO) {
+    try {
+      await api.delete(`${TRUSTSTORE}/${certificate.id}`);
+      showToast('success', `Certificate "${certificate.subjectCn}" deleted`);
+      setDeleting(null);
+      await certificates.reload();
+    } catch (error) {
+      showToast('error', errorMessage(error, 'Failed to delete the certificate'));
+    }
+  }
+
+  const columns: Column<SslCertificateXO>[] = [
+    {
+      key: 'subjectCn',
+      label: 'Subject',
+      sortable: true,
+      wrap: true,
+      render: (certificate) => <span className="font-medium text-gray-950">{certificate.subjectCn}</span>,
+    },
+    {
+      key: 'issuerCn',
+      label: 'Issuer',
+      sortable: true,
+      wrap: true,
+      render: (certificate) => [certificate.issuerCn, certificate.issuerOrg].filter(Boolean).join(', '),
+    },
+    {
+      key: 'fingerprint',
+      label: 'Fingerprint (SHA-256)',
+      wrap: true,
+      render: (certificate) => <code className="break-all font-mono text-xs">{certificate.fingerprint}</code>,
+    },
+    {
+      key: 'expiresOn',
+      label: 'Expires',
+      sortable: true,
+      sortType: 'date',
+      render: (certificate) => formatDate(certificate.expiresOn),
+    },
+    { key: 'trusted', label: 'State', text: () => '', render: (certificate) => <State certificate={certificate} /> },
+    {
+      key: '_actions',
+      label: '',
+      text: () => '',
+      render: (certificate) => (
+        <span className="flex justify-end gap-1.5">
+          {!certificate.expired && (
+            <Button
+              size="sm"
+              disabled={busy}
+              aria-label={`${certificate.trusted ? 'Stop trusting' : 'Trust'} ${certificate.subjectCn}`}
+              onClick={() => void setTrusted(certificate, !certificate.trusted)}
+            >
+              {certificate.trusted ? 'Stop trusting' : 'Trust'}
+            </Button>
+          )}
+          <Button
+            size="sm"
+            variant="danger"
+            aria-label={`Delete ${certificate.subjectCn}`}
+            onClick={() => setDeleting(certificate)}
+          >
+            Delete
+          </Button>
+        </span>
+      ),
+    },
+  ];
+
+  return (
+    <Page
+      title="SSL Certificates"
+      description="Certificates MegaRepo accepts from other servers, in addition to those of the public certificate authorities. Changes apply at once to upstreams, LDAP, S3 and the vulnerability feeds."
+    >
+      <div className="space-y-4">
+        {certificates.data?.some((certificate) => !certificate.trusted && !certificate.expired) && (
+          <Notice tone="warning">
+            Certificates that were added before version 0.12.0 never had an effect. Compare their fingerprints, then
+            trust the ones you need and delete the others.
+          </Notice>
+        )}
+        <Card padded={false}>
+          <Loadable source={certificates} what="certificates">
+            {(data) => (
+              <DataTable
+                columns={columns}
+                data={data}
+                keyField="id"
+                defaultSortKey="subjectCn"
+                searchable={data.length > 0}
+                searchPlaceholder="Filter certificates"
+                emptyMessage="No certificates added. MegaRepo accepts those of the public certificate authorities."
+              />
+            )}
+          </Loadable>
+        </Card>
+        <AddCertificate onAdded={() => void certificates.reload()} />
+      </div>
+      {/* Confirmation: whatever needs the certificate stops working at once, and its PEM is gone. */}
+      {deleting && (
+        <ConfirmDialog
+          open
+          title={`Delete the certificate ${deleting.subjectCn}?`}
+          message={<p>Connections to servers that need it will fail.</p>}
+          confirmLabel="Delete certificate"
+          cancelLabel="Keep certificate"
+          onConfirm={() => handleDelete(deleting)}
+          onCancel={() => setDeleting(null)}
+        />
+      )}
+    </Page>
+  );
+}
+
+function AddCertificate({ onAdded }: { onAdded: () => void }) {
+  const { showToast } = useToast();
+  const [server, setServer] = useState('');
+  const [offered, setOffered] = useState<SslCertificateXO[]>([]);
+  const [pem, setPem] = useState('');
+  const [errors, setErrors] = useState<{ server?: string; pem?: string }>({});
+  const [busy, setBusy] = useState<'server' | 'pem' | null>(null);
+
+  async function look() {
     const [, host, port] = /^(?:https:\/\/)?(\[[^\]]+\]|[^:/]+)(?::(\d+))?/.exec(server.trim()) ?? [];
+    setErrors({});
+    setOffered([]);
     if (!host) {
-      showToast('error', 'Enter the name of a server');
+      setErrors({ server: 'Enter the name of a server.' });
       return;
     }
-    void run(
-      async () =>
-        setOffered(
-          await api.get<SslCertificateXO[]>(`/security/ssl?host=${encodeURIComponent(host)}&port=${port ?? 443}`),
-        ),
-      null,
-      'Failed to fetch the certificates of the server',
-    );
+    setBusy('server');
+    try {
+      setOffered(
+        await api.get<SslCertificateXO[]>(`/security/ssl?host=${encodeURIComponent(host)}&port=${port ?? 443}`),
+      );
+    } catch (error) {
+      setErrors({ server: errorMessage(error, 'The certificates of the server could not be fetched.') });
+    } finally {
+      setBusy(null);
+    }
   }
 
-  function add(certificate: string) {
-    void run(
-      async () => {
-        await api.post('/security/ssl/truststore', { pem: certificate });
-        setPem('');
-        setOffered([]);
-      },
-      'Certificate trusted',
-      'Failed to add the certificate',
-    );
-  }
-
-  function setTrusted(certificate: SslCertificateXO, trusted: boolean) {
-    void run(
-      () => api.put(`/security/ssl/truststore/${certificate.id}`, { trusted }),
-      `Certificate "${certificate.subjectCn}" is ${trusted ? 'trusted' : 'not trusted any more'}`,
-      'Failed to change the certificate',
-    );
-  }
-
-  if (error) return <ErrorState title="Failed to load certificates" message={error} onRetry={() => void load()} />;
-  if (!certificates) {
-    return (
-      <div className="flex justify-center items-center py-20">
-        <LoadingSpinner message="Loading certificates..." />
-      </div>
-    );
+  async function add(certificate: string, from: 'server' | 'pem') {
+    setErrors({});
+    if (!certificate.trim()) {
+      setErrors({ pem: 'Paste the certificate, from -----BEGIN CERTIFICATE----- to -----END CERTIFICATE-----.' });
+      return;
+    }
+    setBusy(from);
+    try {
+      await api.post(TRUSTSTORE, { pem: certificate });
+      if (from === 'pem') setPem('');
+      setOffered([]);
+      showToast('success', 'Certificate trusted');
+      onAdded();
+    } catch (error) {
+      setErrors({ [from]: errorMessage(error, 'The certificate could not be added.') });
+    } finally {
+      setBusy(null);
+    }
   }
 
   return (
-    <div className="p-6 sm:p-8 max-w-7xl space-y-6">
-      <div>
-        <h1 className="text-2xl font-semibold text-gray-950">SSL Certificates</h1>
-        <p className="text-sm text-gray-500 mt-1">
-          Certificates MegaRepo accepts from other servers, in addition to those of the public certificate
-          authorities. Changes apply at once to upstreams, LDAP, S3 and the vulnerability feeds.
-        </p>
-      </div>
-
-      {certificates.some((certificate) => !certificate.trusted && !certificate.expired) && (
-        <div className="rounded-md bg-amber-50 border border-amber-200 px-4 py-3 text-sm text-amber-900">
-          Certificates that were added before version 0.12.0 never had an effect. Compare their fingerprints, then
-          trust the ones you need and delete the others.
-        </div>
-      )}
-
-      <div className="bg-white rounded-lg border border-gray-200 overflow-x-auto">
-        <table className="w-full min-w-[700px]">
-          <thead className="bg-gray-50 border-b border-gray-200">
-            <tr>
-              <th className={heading}>Subject</th>
-              <th className={heading}>Issuer</th>
-              <th className={heading}>Fingerprint (SHA-256)</th>
-              <th className={heading}>Expires</th>
-              <th className={heading}>State</th>
-              <th className={heading}></th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-gray-100">
-            {certificates.length === 0 && (
-              <tr>
-                <td colSpan={6} className="px-4 py-6 text-sm text-gray-500">
-                  No certificates added. MegaRepo accepts those of the public certificate authorities.
-                </td>
-              </tr>
-            )}
-            {certificates.map((certificate) => (
-              <tr key={certificate.id}>
-                <td className="px-4 py-3 text-sm font-medium text-gray-900">{certificate.subjectCn}</td>
-                <td className="px-4 py-3 text-sm text-gray-700">
-                  {[certificate.issuerCn, certificate.issuerOrg].filter(Boolean).join(', ')}
-                </td>
-                <td className="px-4 py-3">
-                  <code className="text-xs font-mono text-gray-600 break-all">{certificate.fingerprint}</code>
-                </td>
-                <td className="px-4 py-3 text-xs text-gray-700 tabular-nums">
-                  {new Date(certificate.expiresOn).toLocaleDateString()}
-                </td>
-                <td className="px-4 py-3">
-                  <State certificate={certificate} />
-                </td>
-                <td className="px-4 py-3">
-                  <div className="flex gap-2 justify-end">
-                    {!certificate.expired && (
-                      <button
-                        className={smallButton}
-                        disabled={busy}
-                        onClick={() => setTrusted(certificate, !certificate.trusted)}
-                      >
-                        {certificate.trusted ? 'Stop trusting' : 'Trust'}
-                      </button>
-                    )}
-                    <button className={`${smallButton} text-red-600`} onClick={() => setDeleting(certificate)}>
-                      Delete
-                    </button>
-                  </div>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-
-      <div className="bg-white rounded-lg border border-gray-200 p-6 space-y-5">
-        <h2 className="text-sm font-semibold text-gray-700">Add a Certificate</h2>
-        <div>
-          <label htmlFor="server" className="block text-sm font-medium text-gray-700 mb-1.5">
-            From a server
-          </label>
-          <div className="flex gap-2">
-            <input
-              id="server"
-              type="text"
-              value={server}
-              onChange={(e) => setServer(e.target.value)}
-              placeholder="nexus.corp.example.com:8443"
-              className={`w-full max-w-sm ${input}`}
-            />
-            <button className={smallButton} disabled={busy || !server.trim()} onClick={look}>
-              Show Certificates
-            </button>
-          </div>
-          {offered.map((certificate) => (
-            <div key={certificate.fingerprint} className="mt-3 flex items-start justify-between gap-4 text-sm">
-              <div>
-                <span className="font-medium text-gray-900">{certificate.subjectCn}</span>
-                <span className="text-gray-500"> issued by {certificate.issuerCn}</span>
-                <code className="block text-xs font-mono text-gray-600 break-all">{certificate.fingerprint}</code>
+    <Card title="Add a certificate">
+      <div className="space-y-6">
+        <form
+          noValidate
+          onSubmit={(event) => {
+            event.preventDefault();
+            void look();
+          }}
+        >
+          <Field label="From a server" error={errors.server}>
+            {(field) => (
+              <div className="flex flex-wrap gap-2">
+                <TextInput
+                  {...field}
+                  className="w-full sm:w-80"
+                  value={server}
+                  placeholder="nexus.corp.example.com:8443"
+                  onChange={(event) => setServer(event.target.value)}
+                />
+                <Button type="submit" busy={busy === 'server'}>
+                  Show Certificates
+                </Button>
               </div>
-              {certificate.trusted ? (
-                <Badge variant="success">Trusted</Badge>
-              ) : (
-                <button className={smallButton} disabled={busy} onClick={() => add(certificate.pem)}>
-                  Trust
-                </button>
-              )}
-            </div>
-          ))}
+            )}
+          </Field>
           {offered.length > 0 && (
-            <p className="text-xs text-gray-500 mt-2">
-              Anybody on the way could have sent these. Compare the fingerprint with one you got from the operator of
-              the server. The last one is usually the certificate authority, which stays the same when the server
-              gets a new certificate.
-            </p>
+            <>
+              <ul className="mt-3 divide-y divide-gray-100 rounded-md border border-gray-200">
+                {offered.map((certificate) => (
+                  <li key={certificate.fingerprint} className="flex items-start justify-between gap-4 px-3 py-2 text-sm">
+                    <div className="min-w-0">
+                      <span className="font-medium text-gray-950">{certificate.subjectCn}</span>
+                      <span className="text-gray-600"> issued by {certificate.issuerCn}</span>
+                      <code className="block break-all font-mono text-xs text-gray-700">{certificate.fingerprint}</code>
+                    </div>
+                    {certificate.trusted ? (
+                      <Badge variant="success">Trusted</Badge>
+                    ) : (
+                      <Button
+                        size="sm"
+                        disabled={busy !== null}
+                        aria-label={`Trust ${certificate.subjectCn}`}
+                        onClick={() => void add(certificate.pem, 'server')}
+                      >
+                        Trust
+                      </Button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+              <p className="mt-2 max-w-3xl text-xs text-gray-600">
+                Anybody on the way could have sent these. Compare the fingerprint with one you got from the operator of
+                the server. The last one is usually the certificate authority, which stays the same when the server gets
+                a new certificate.
+              </p>
+            </>
           )}
-        </div>
-        <div>
-          <label htmlFor="pem" className="block text-sm font-medium text-gray-700 mb-1.5">
-            As PEM
-          </label>
-          <textarea
-            id="pem"
-            rows={4}
-            value={pem}
-            onChange={(e) => setPem(e.target.value)}
-            placeholder="-----BEGIN CERTIFICATE-----"
-            className={`w-full font-mono ${input}`}
-          />
-          <div className="flex justify-end mt-2">
-            <button className={primaryButton} disabled={busy || !pem.trim()} onClick={() => add(pem)}>
-              Trust Certificate
-            </button>
-          </div>
-        </div>
+        </form>
+        <form
+          noValidate
+          className="max-w-3xl"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void add(pem, 'pem');
+          }}
+        >
+          <Field label="As PEM" error={errors.pem}>
+            {(field) => (
+              <TextArea
+                {...field}
+                className="w-full font-mono"
+                rows={4}
+                value={pem}
+                placeholder="-----BEGIN CERTIFICATE-----"
+                spellCheck={false}
+                onChange={(event) => setPem(event.target.value)}
+              />
+            )}
+          </Field>
+          <Button type="submit" className="mt-2" busy={busy === 'pem'}>
+            Trust Certificate
+          </Button>
+        </form>
       </div>
-
-      <ConfirmDialog
-        open={deleting !== null}
-        title="Delete Certificate"
-        message={`Delete the certificate "${deleting?.subjectCn}"? Connections to servers that need it will fail.`}
-        confirmLabel="Delete"
-        variant="danger"
-        onConfirm={() => {
-          const target = deleting;
-          setDeleting(null);
-          if (target) {
-            void run(
-              () => api.delete(`/security/ssl/truststore/${target.id}`),
-              `Certificate "${target.subjectCn}" deleted`,
-              'Failed to delete the certificate',
-            );
-          }
-        }}
-        onCancel={() => setDeleting(null)}
-      />
-    </div>
+    </Card>
   );
 }

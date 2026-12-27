@@ -1,31 +1,97 @@
-import { useState, type FormEvent } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { api, NetworkError } from '../../api/client';
-import { useToast } from '../../components/Toast';
+import { useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { api, ApiError } from '../../api/client';
 import { useAuth } from '../../auth/AuthContext';
+import Button, { LinkButton } from '../../components/Button';
+import { Checkbox, Field, Select, TextInput } from '../../components/Field';
 import FormatBadge from '../../components/FormatBadge';
+import Notice from '../../components/Notice';
+import Page, { Card } from '../../components/Page';
+import { useToast } from '../../components/Toast';
 import TypeBadge from '../../components/TypeBadge';
-import GroupOrderHint from '../../components/GroupOrderHint';
-import RoutingRuleField from '../../components/RoutingRuleField';
-import WritePolicyField, { defaultWritePolicy } from '../../components/WritePolicyField';
-import type { CreateRepositoryRequest, Repository, RepositoryFormat, RepositoryType, BlobStore, WritePolicy } from '../../types/api';
-import { useEffect } from 'react';
+import { errorMessage } from '../../lib/format';
+import { FORMATS, formatLabel, kindOf, type RepositoryKind } from '../../lib/formats';
+import { useLoad } from '../../lib/useLoad';
+import type { BlobStore, CreateRepositoryRequest, Repository } from '../../types/api';
+import {
+  attributesOf,
+  kindLabel,
+  newSettings,
+  validateName,
+  validateSettings,
+  type RepositorySettings,
+  type SettingsErrors,
+} from './repositorySettings';
+import SettingsFields from './SettingsFields';
 
-const FORMATS: { value: RepositoryFormat; label: string; description: string }[] = [
-  { value: 'maven2', label: 'Maven', description: 'Java / JVM artifacts' },
-  { value: 'pypi', label: 'PyPI', description: 'Python packages' },
-  { value: 'npm', label: 'npm', description: 'JavaScript packages' },
-  { value: 'nuget', label: 'NuGet', description: '.NET packages' },
-  { value: 'raw', label: 'Raw', description: 'Generic file storage' },
+const KINDS: { value: RepositoryKind; description: string }[] = [
+  { value: 'hosted', description: 'Stores what you publish' },
+  { value: 'proxy', description: 'Fetches from an upstream and keeps a copy' },
+  { value: 'group', description: 'Makes several repositories available at one address' },
 ];
 
-const TYPES: { value: RepositoryType; label: string; description: string }[] = [
-  { value: 'hosted', label: 'Hosted', description: 'Store your own artifacts' },
-  { value: 'proxy', label: 'Proxy', description: 'Cache remote artifacts' },
-  { value: 'group', label: 'Group', description: 'Combine multiple repositories' },
-];
-
+/** The recipe is part of the address, so the back button of the browser leads from the form to the choice. */
 export default function RepositoryCreatePage() {
+  const [params] = useSearchParams();
+  const format = FORMATS.find((candidate) => candidate.value === params.get('format'))?.value;
+  const kind = KINDS.find((candidate) => candidate.value === params.get('type'))?.value;
+  return format && kind ? <CreateForm key={`${format}-${kind}`} format={format} kind={kind} /> : <Recipes />;
+}
+
+function Recipes() {
+  const [, setParams] = useSearchParams();
+  return (
+    <Page
+      title="Create Repository"
+      description="Choose what it is for. Format and type cannot be changed later."
+      back={{ to: '/admin/repositories', label: 'Repositories' }}
+    >
+      <Card padded={false} className="max-w-5xl">
+        <div className="relative overflow-x-auto">
+          <table className="w-full">
+            <thead>
+              <tr>
+                <td className="border-b border-gray-200 bg-gray-50" />
+                {KINDS.map((kind) => (
+                  <th
+                    key={kind.value}
+                    scope="col"
+                    className="border-b border-gray-200 bg-gray-50 px-3 py-2.5 text-left align-top font-normal normal-case tracking-normal whitespace-normal"
+                  >
+                    <span className="block text-sm font-semibold text-gray-900">{kindLabel(kind.value)}</span>
+                    <span className="block text-xs text-gray-500">{kind.description}</span>
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {FORMATS.map((format) => (
+                <tr key={format.value} className="border-b border-gray-100 last:border-b-0">
+                  <th scope="row" className="px-4 py-2.5 text-left font-normal">
+                    <span className="block text-sm font-semibold text-gray-900">{format.label}</span>
+                    <span className="block text-xs text-gray-500">{format.description}</span>
+                  </th>
+                  {KINDS.map((kind) => (
+                    <td key={kind.value} className="px-3 py-2.5">
+                      <Button
+                        aria-label={`${format.label} (${kindLabel(kind.value)})`}
+                        onClick={() => setParams({ format: format.value, type: kind.value })}
+                      >
+                        {format.label} {kind.value}
+                      </Button>
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </Card>
+    </Page>
+  );
+}
+
+function CreateForm({ format, kind }: { format: string; kind: RepositoryKind }) {
   const navigate = useNavigate();
   const { showToast } = useToast();
   /**
@@ -41,454 +107,204 @@ export default function RepositoryCreatePage() {
    * single silent option pretends the instance has one blob store.
    */
   const { isAdmin } = useAuth();
-
-  const [step, setStep] = useState<'recipe' | 'form'>('recipe');
-  const [selectedFormat, setSelectedFormat] = useState<RepositoryFormat>('maven2');
-  const [selectedType, setSelectedType] = useState<RepositoryType>('hosted');
-
   const [name, setName] = useState('');
-  const [online, setOnline] = useState(true);
   const [blobStoreName, setBlobStoreName] = useState('default');
-  const [remoteUrl, setRemoteUrl] = useState('');
-  const [routingRule, setRoutingRule] = useState('');
-  const [blobStores, setBlobStores] = useState<BlobStore[]>([]);
-  const [submitting, setSubmitting] = useState(false);
+  const [settings, setSettings] = useState<RepositorySettings>(() => newSettings(format));
+  const [groups, setGroups] = useState<string[]>([]);
+  const [errors, setErrors] = useState<SettingsErrors & { name?: string }>({});
+  const [failure, setFailure] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const repositories = useLoad(() => api.get<Repository[]>('/repositories'), []);
+  const blobStores = useLoad(
+    () => (isAdmin ? api.get<BlobStore[]>('/blobstores') : Promise.resolve<BlobStore[]>([])),
+    [isAdmin],
+  );
+  const all = Array.isArray(repositories.data) ? repositories.data : [];
+  const groupsOfFormat = all.filter((candidate) => candidate.format === format && kindOf(candidate) === 'group');
 
-  // Proxy config
-  const [cacheTtlMinutes, setCacheTtlMinutes] = useState('1440');
-  const [metadataCacheTtlMinutes, setMetadataCacheTtlMinutes] = useState('5');
-  const [proxyUsername, setProxyUsername] = useState('');
-  const [proxyPassword, setProxyPassword] = useState('');
+  function change(changed: Partial<RepositorySettings>) {
+    setSettings((current) => ({ ...current, ...changed }));
+    setErrors((current) => {
+      const rest = { ...current };
+      Object.keys(changed).forEach((key) => delete rest[key as keyof RepositorySettings]);
+      return rest;
+    });
+  }
 
-  // Group member picker state
-  const [availableRepos, setAvailableRepos] = useState<Repository[]>([]);
-  const [selectedMembers, setSelectedMembers] = useState<string[]>([]);
-  const [writePolicy, setWritePolicy] = useState<WritePolicy>('ALLOW_ONCE');
+  async function submit() {
+    const nameError = all.some((candidate) => candidate.name === name)
+      ? 'There is already a repository with this name.'
+      : validateName(name);
+    const found = { ...validateSettings(kind, settings, null), ...(nameError ? { name: nameError } : {}) };
+    setErrors(found);
+    setFailure(null);
+    if (Object.keys(found).length > 0) return;
 
-  useEffect(() => {
-    if (!isAdmin) {
+    const request: CreateRepositoryRequest = {
+      name,
+      format,
+      type: kind.toUpperCase(),
+      online: settings.online,
+      blobStoreName,
+      attributes: attributesOf(kind, settings),
+    };
+    setSaving(true);
+    try {
+      await api.post('/repositories', request);
+    } catch (error) {
+      const fieldError = error instanceof ApiError ? error.fieldErrors?.name?.[0] : undefined;
+      if (fieldError) setErrors({ name: fieldError });
+      else setFailure(errorMessage(error, 'The repository could not be created.'));
+      setSaving(false);
       return;
     }
-    api.get<BlobStore[]>('/blobstores').then(setBlobStores).catch(() => {});
-  }, [isAdmin]);
 
-  // Fetch available repositories when group type is selected (filter by same format, exclude group repos)
-  useEffect(() => {
-    if (step === 'form' && selectedType === 'group') {
-      api.get<Repository[]>('/repositories').then((repos) => {
-        const eligible = repos.filter(
-          (r) => r.format.toLowerCase() === selectedFormat.toLowerCase() && r.type.toLowerCase() !== 'group',
+    const failed: string[] = [];
+    for (const group of groupsOfFormat.filter((candidate) => groups.includes(candidate.name))) {
+      try {
+        // Asked again, because somebody may have changed the group while this form was open.
+        const members = await api.get<string[]>(`/repositories/${group.name}/members`);
+        await api.put(
+          `/repositories/${group.name}/members`,
+          kind === 'hosted' ? [name, ...members] : [...members, name],
         );
-        setAvailableRepos(eligible);
-      }).catch(() => {
-        setAvailableRepos([]);
-      });
-    }
-  }, [step, selectedType, selectedFormat]);
-
-  function handleRecipeSelect(format: RepositoryFormat, type: RepositoryType) {
-    setSelectedFormat(format);
-    setSelectedType(type);
-    setSelectedMembers([]);
-    setWritePolicy(defaultWritePolicy(format));
-    setStep('form');
-    if (type === 'proxy') {
-      const defaults: Record<string, string> = {
-        maven2: 'https://repo1.maven.org/maven2/',
-        pypi: 'https://pypi.org/simple/',
-        npm: 'https://registry.npmjs.org/',
-        nuget: 'https://api.nuget.org/v3/index.json',
-        raw: '',
-      };
-      setRemoteUrl(defaults[format] || '');
-    }
-  }
-
-  async function handleSubmit(e: FormEvent) {
-    e.preventDefault();
-    setSubmitting(true);
-
-    const attributes: Record<string, unknown> = {};
-    if (selectedType === 'proxy' && remoteUrl) {
-      attributes['remoteUrl'] = remoteUrl;
-      const proxyAttrs: Record<string, unknown> = {
-        remoteUrl,
-        cacheTtlMinutes: parseInt(cacheTtlMinutes, 10) || 1440,
-        metadataCacheTtlMinutes: parseInt(metadataCacheTtlMinutes, 10) || 5,
-      };
-      if (routingRule) {
-        proxyAttrs.routingRule = routingRule;
+      } catch {
+        failed.push(group.name);
       }
-      if (proxyUsername.trim()) {
-        proxyAttrs.username = proxyUsername.trim();
-        proxyAttrs.password = proxyPassword;
-      }
-      attributes['proxy'] = proxyAttrs;
     }
-    if (selectedType === 'hosted') {
-      attributes['storage'] = { writePolicy };
-    }
-    if (selectedType === 'group') {
-      attributes['group'] = { memberNames: selectedMembers };
-    }
-
-    const req: CreateRepositoryRequest = {
-      name,
-      format: selectedFormat,
-      type: selectedType.toUpperCase(),
-      online,
-      blobStoreName,
-      attributes,
-    };
-
-    try {
-      await api.post('/repositories', req);
+    if (failed.length > 0) {
+      showToast('warning', `Repository "${name}" was created, but could not be added to ${failed.join(', ')}.`);
+    } else {
       showToast('success', `Repository "${name}" created`);
-      navigate('/admin/repositories');
-    } catch (err: unknown) {
-      const msg = err instanceof NetworkError
-        ? 'Unable to connect to the server. Please check your network.'
-        : err instanceof Error ? err.message
-        : 'Failed to create repository';
-      showToast('error', msg);
-    } finally {
-      setSubmitting(false);
     }
-  }
-
-  if (step === 'recipe') {
-    return (
-      <div className="p-6 sm:p-8 max-w-7xl">
-        <div className="flex items-start justify-between mb-6 gap-4">
-          <div>
-            <h1 className="text-2xl font-semibold text-gray-950">Create Repository</h1>
-            <p className="text-sm text-gray-500 mt-1">Select a recipe to get started</p>
-          </div>
-          <button
-            className="inline-flex items-center px-4 py-2 bg-white border border-gray-200 text-gray-700 text-sm font-medium rounded-md hover:bg-gray-50 transition-colors"
-            onClick={() => navigate('/admin/repositories')}
-          >
-            Cancel
-          </button>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-          {FORMATS.map((format) =>
-            TYPES.map((type) => (
-              <button
-                key={`${format.value}-${type.value}`}
-                className="bg-white border border-gray-200 rounded-lg p-5 text-left cursor-pointer transition-all hover:border-blue-300 hover:shadow-md w-full group"
-                onClick={() => handleRecipeSelect(format.value, type.value)}
-              >
-                <div className="flex gap-1.5 mb-2.5">
-                  <FormatBadge format={format.value} />
-                  <TypeBadge type={type.value} />
-                </div>
-                <div className="font-medium text-sm text-gray-900 mb-1 group-hover:text-blue-600 transition-colors">
-                  {format.label} ({type.label})
-                </div>
-                <div className="text-xs text-gray-500">{type.description}</div>
-              </button>
-            )),
-          )}
-        </div>
-      </div>
-    );
+    navigate(`/admin/repositories/${name}`, { replace: true });
   }
 
   return (
-    <div className="p-6 sm:p-8 max-w-7xl">
-      <div className="flex items-start justify-between mb-6 gap-4">
-        <div>
-          <h1 className="text-2xl font-semibold text-gray-950 flex items-center gap-2">
-            Create Repository
-            <FormatBadge format={selectedFormat} />
-            <TypeBadge type={selectedType} />
-          </h1>
-          <p className="text-sm text-gray-500 mt-1">Configure your new repository</p>
-        </div>
-        <button
-          className="inline-flex items-center px-4 py-2 bg-white border border-gray-200 text-gray-700 text-sm font-medium rounded-md hover:bg-gray-50 transition-colors"
-          onClick={() => setStep('recipe')}
-        >
-          Back to Recipes
-        </button>
-      </div>
-
-      <div className="bg-white rounded-lg border border-gray-200 overflow-hidden">
-        <div className="p-6">
-          <form onSubmit={handleSubmit}>
-            <div className="mb-5">
-              <label htmlFor="repo-name" className="block text-sm font-medium text-gray-700 mb-1.5">
-                Repository Name
-              </label>
-              <input
-                id="repo-name"
-                type="text"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="e.g., maven-releases"
-                pattern="[a-zA-Z0-9_-]+"
-                required
-                autoFocus
-                className="w-full max-w-sm px-3 py-2 border border-gray-300 rounded-md text-sm text-gray-700 bg-white placeholder:text-gray-400 focus:outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600 transition-colors"
-              />
-              <span className="text-xs text-gray-500 mt-1 block">Only letters, numbers, hyphens, and underscores</span>
-            </div>
-
-            <div className="mb-5">
-              <label htmlFor="blob-store" className="block text-sm font-medium text-gray-700 mb-1.5">
-                Blob Store
-              </label>
-              {isAdmin ? (
-                <select
-                  id="blob-store"
-                  value={blobStoreName}
-                  onChange={(e) => setBlobStoreName(e.target.value)}
-                  className="w-full max-w-sm px-3 py-2 border border-gray-300 rounded-md text-sm text-gray-700 bg-white focus:outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600 transition-colors"
-                >
-                  {blobStores.length === 0 && <option value="default">default</option>}
-                  {blobStores.map((bs) => (
-                    <option key={bs.name} value={bs.name}>
-                      {bs.name} ({bs.type})
-                    </option>
-                  ))}
-                </select>
-              ) : (
-                <>
-                  <input
-                    id="blob-store"
-                    type="text"
-                    value={blobStoreName}
-                    onChange={(e) => setBlobStoreName(e.target.value)}
-                    placeholder="default"
-                    required
-                    className="w-full max-w-sm px-3 py-2 border border-gray-300 rounded-md text-sm text-gray-700 bg-white placeholder:text-gray-400 focus:outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600 transition-colors"
-                  />
-                  <span className="text-xs text-gray-500 mt-1 block">
-                    Listing the configured blob stores needs the administrator role, so this is a
-                    name field rather than a picker. A standard installation stores everything in{' '}
-                    <code className="font-mono bg-gray-100 px-1 py-0.5 rounded">default</code>;
-                    leave it as it is unless an administrator gave you another name.
-                  </span>
-                </>
+    <Page
+      narrow
+      title="Create Repository"
+      badges={
+        <>
+          <FormatBadge format={format} />
+          <TypeBadge type={kind} />
+        </>
+      }
+      back={{ to: '/admin/repositories', label: 'Repositories' }}
+      actions={<LinkButton to="/admin/repositories/create">Back to Recipes</LinkButton>}
+    >
+      <form
+        noValidate
+        onSubmit={(event) => {
+          event.preventDefault();
+          void submit();
+        }}
+      >
+        <Card>
+          <div className="space-y-5">
+            {failure && (
+              <Notice tone="danger" title="The repository was not created">
+                {failure}
+              </Notice>
+            )}
+            <Field
+              label="Repository Name"
+              hint="Becomes part of the address, and cannot be changed later."
+              error={errors.name}
+              className="max-w-md"
+            >
+              {(field) => (
+                <TextInput
+                  {...field}
+                  autoFocus
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={name}
+                  placeholder={`e.g. ${format === 'maven2' ? 'maven' : format}-${kind === 'hosted' ? 'internal' : kind === 'proxy' ? 'upstream' : 'all'}`}
+                  onChange={(event) => {
+                    setName(event.target.value);
+                    setErrors((current) => ({ ...current, name: undefined }));
+                  }}
+                />
               )}
-            </div>
-
-            {selectedType === 'hosted' && (
-              <WritePolicyField value={writePolicy} onChange={setWritePolicy} />
-            )}
-
-            {selectedType === 'proxy' && (
-              <>
-                <div className="mb-5">
-                  <label htmlFor="remote-url" className="block text-sm font-medium text-gray-700 mb-1.5">
-                    Remote URL
-                  </label>
-                  <input
-                    id="remote-url"
-                    type="url"
-                    value={remoteUrl}
-                    onChange={(e) => setRemoteUrl(e.target.value)}
-                    placeholder="https://repo1.maven.org/maven2/"
-                    required
-                    className="w-full max-w-lg px-3 py-2 border border-gray-300 rounded-md text-sm text-gray-700 bg-white placeholder:text-gray-400 focus:outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600 transition-colors"
-                  />
-                </div>
-
-                <RoutingRuleField value={routingRule} onChange={setRoutingRule} />
-
-                {/* Cache TTL settings */}
-                <div className="mb-5 border border-gray-200 rounded-md p-4">
-                  <h3 className="text-sm font-medium text-gray-700 mb-3">Cache Settings</h3>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 max-w-lg">
-                    <div>
-                      <label htmlFor="cache-ttl" className="block text-xs font-medium text-gray-600 mb-1">
-                        Content Cache TTL (minutes)
-                      </label>
-                      <input
-                        id="cache-ttl"
-                        type="number"
-                        min="0"
-                        value={cacheTtlMinutes}
-                        onChange={(e) => setCacheTtlMinutes(e.target.value)}
-                        className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm text-gray-700 bg-white focus:outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600 transition-colors"
-                      />
-                      <span className="text-xs text-gray-400 mt-0.5 block">
-                        Default: 1440 (24 hours). How long cached artifacts are fresh.
-                      </span>
-                    </div>
-                    <div>
-                      <label htmlFor="metadata-cache-ttl" className="block text-xs font-medium text-gray-600 mb-1">
-                        Metadata Cache TTL (minutes)
-                      </label>
-                      <input
-                        id="metadata-cache-ttl"
-                        type="number"
-                        min="0"
-                        value={metadataCacheTtlMinutes}
-                        onChange={(e) => setMetadataCacheTtlMinutes(e.target.value)}
-                        className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm text-gray-700 bg-white focus:outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600 transition-colors"
-                      />
-                      <span className="text-xs text-gray-400 mt-0.5 block">
-                        Default: 5 min. For index/metadata files.
-                      </span>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Upstream authentication */}
-                <div className="mb-5 border border-gray-200 rounded-md p-4">
-                  <h3 className="text-sm font-medium text-gray-700 mb-1">Upstream Authentication</h3>
-                  <p className="text-xs text-gray-400 mb-3">
-                    Credentials for private upstream registries (e.g., private npm, PyPI, Artifactory).
-                  </p>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 max-w-lg">
-                    <div>
-                      <label htmlFor="proxy-username" className="block text-xs font-medium text-gray-600 mb-1">
-                        Username
-                      </label>
-                      <input
-                        id="proxy-username"
-                        type="text"
-                        value={proxyUsername}
-                        onChange={(e) => setProxyUsername(e.target.value)}
-                        placeholder="Optional"
-                        autoComplete="off"
-                        className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm text-gray-700 bg-white placeholder:text-gray-400 focus:outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600 transition-colors"
-                      />
-                    </div>
-                    <div>
-                      <label htmlFor="proxy-password" className="block text-xs font-medium text-gray-600 mb-1">
-                        Password
-                      </label>
-                      <input
-                        id="proxy-password"
-                        type="password"
-                        value={proxyPassword}
-                        onChange={(e) => setProxyPassword(e.target.value)}
-                        placeholder="Optional"
-                        autoComplete="new-password"
-                        className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm text-gray-700 bg-white placeholder:text-gray-400 focus:outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600 transition-colors"
-                      />
-                    </div>
-                  </div>
-                </div>
-              </>
-            )}
-
-            {selectedType === 'group' && (
-              <div className="mb-5">
-                <label className="block text-sm font-medium text-gray-700 mb-1.5">
-                  Group Members
-                </label>
-                <p className="text-xs text-gray-500 mb-3">
-                  Select repositories to include in this group. Only {selectedFormat} hosted and proxy repositories are shown.
+            </Field>
+            <SettingsFields
+              format={format}
+              kind={kind}
+              settings={settings}
+              onChange={change}
+              errors={errors}
+              repositories={all}
+            />
+            {kind !== 'group' && groupsOfFormat.length > 0 && (
+              <fieldset className="max-w-xl">
+                <legend className="text-sm font-medium text-gray-800">
+                  Add to groups <span className="font-normal text-gray-500">(optional)</span>
+                </legend>
+                <p className="mb-2 text-xs text-gray-500">
+                  Everybody who uses the group gets the content of this repository as well. It is searched{' '}
+                  {kind === 'hosted' ? 'first' : 'last'}; the order can be changed in the group.
                 </p>
-                {availableRepos.length === 0 ? (
-                  <div className="text-sm text-gray-500 bg-gray-50 border border-gray-200 rounded-md px-4 py-3">
-                    No eligible {selectedFormat} repositories found. Create hosted or proxy repositories first.
-                  </div>
-                ) : (
-                  <div className="flex gap-4 max-w-2xl">
-                    {/* Available repos */}
-                    <div className="flex-1">
-                      <div className="text-xs font-medium text-gray-500 mb-1.5">Available</div>
-                      <div className="border border-gray-200 rounded-md max-h-48 overflow-y-auto">
-                        {availableRepos
-                          .filter((r) => !selectedMembers.includes(r.name))
-                          .map((r) => (
-                            <button
-                              key={r.name}
-                              type="button"
-                              className="w-full flex items-center justify-between px-3 py-2 text-sm text-left hover:bg-blue-50 border-b border-gray-100 last:border-b-0 transition-colors"
-                              onClick={() => setSelectedMembers((prev) => [...prev, r.name])}
-                            >
-                              <span className="text-gray-700">{r.name}</span>
-                              <span className="text-gray-400 text-xs">
-                                <TypeBadge type={r.type} />
-                              </span>
-                            </button>
-                          ))}
-                        {availableRepos.filter((r) => !selectedMembers.includes(r.name)).length === 0 && (
-                          <div className="px-3 py-2 text-xs text-gray-400 text-center">All added</div>
-                        )}
-                      </div>
-                    </div>
-                    {/* Selected members (ordered) */}
-                    <div className="flex-1">
-                      <div className="text-xs font-medium text-gray-500 mb-1.5">
-                        Members ({selectedMembers.length})
-                      </div>
-                      <div className="border border-gray-200 rounded-md max-h-48 overflow-y-auto">
-                        {selectedMembers.map((memberName, idx) => (
-                          <div
-                            key={memberName}
-                            className="flex items-center justify-between px-3 py-2 text-sm border-b border-gray-100 last:border-b-0 bg-blue-50/50"
-                          >
-                            <span className="flex items-center gap-2 text-gray-700">
-                              <span className="text-xs text-gray-400 font-mono w-4">{idx + 1}</span>
-                              {memberName}
-                            </span>
-                            <button
-                              type="button"
-                              className="text-gray-400 hover:text-red-500 transition-colors text-xs"
-                              onClick={() =>
-                                setSelectedMembers((prev) => prev.filter((n) => n !== memberName))
-                              }
-                            >
-                              Remove
-                            </button>
-                          </div>
-                        ))}
-                        {selectedMembers.length === 0 && (
-                          <div className="px-3 py-2 text-xs text-gray-400 text-center">
-                            Click repositories on the left to add them
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                )}
-                <GroupOrderHint
-                  members={selectedMembers}
-                  repositories={availableRepos}
-                  onReorder={setSelectedMembers}
-                />
-              </div>
+                <div className="space-y-1.5">
+                  {groupsOfFormat.map((group) => (
+                    <Checkbox
+                      key={group.name}
+                      label={group.name}
+                      checked={groups.includes(group.name)}
+                      onChange={(event) =>
+                        setGroups(
+                          event.target.checked
+                            ? [...groups, group.name]
+                            : groups.filter((candidate) => candidate !== group.name),
+                        )
+                      }
+                    />
+                  ))}
+                </div>
+              </fieldset>
             )}
-
-            <div className="mb-5">
-              <label className="flex items-center gap-2.5 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={online}
-                  onChange={(e) => setOnline(e.target.checked)}
-                  className="w-4 h-4 rounded border-gray-300 text-blue-600 focus:ring-blue-600"
-                />
-                <span className="text-sm font-medium text-gray-700">Online - Accept incoming requests</span>
-              </label>
-            </div>
-
-            <div className="flex justify-end gap-3 pt-5 mt-5 border-t border-gray-200">
-              <button
-                className="inline-flex items-center px-4 py-2 bg-white border border-gray-200 text-gray-700 text-sm font-medium rounded-md hover:bg-gray-50 transition-colors"
-                type="button"
-                onClick={() => navigate('/admin/repositories')}
+            {isAdmin ? (
+              <Field label="Blob Store" hint="Where the files are kept. Cannot be changed later." className="max-w-md">
+                {(field) => (
+                  <Select {...field} value={blobStoreName} onChange={(event) => setBlobStoreName(event.target.value)}>
+                    {!blobStores.data?.some((store) => store.name === blobStoreName) && (
+                      <option value={blobStoreName}>{blobStoreName}</option>
+                    )}
+                    {blobStores.data?.map((store) => (
+                      <option key={store.name} value={store.name}>
+                        {store.name} ({store.type.toLowerCase() === 's3' ? 'S3' : 'file'})
+                      </option>
+                    ))}
+                  </Select>
+                )}
+              </Field>
+            ) : (
+              <Field
+                label="Blob Store"
+                className="max-w-md"
+                hint="Listing the blob stores needs the administrator role, so this is a field for the name. Leave it as it is unless an administrator gave you another one."
               >
-                Cancel
-              </button>
-              <button
-                className="inline-flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium rounded-md transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                type="submit"
-                disabled={submitting}
-              >
-                {submitting ? 'Creating...' : 'Create Repository'}
-              </button>
-            </div>
-          </form>
+                {(field) => (
+                  <TextInput
+                    {...field}
+                    value={blobStoreName}
+                    onChange={(event) => setBlobStoreName(event.target.value)}
+                  />
+                )}
+              </Field>
+            )}
+          </div>
+        </Card>
+        <div className="mt-4 flex flex-wrap gap-2">
+          <Button type="submit" variant="primary" busy={saving}>
+            Create Repository
+          </Button>
+          <LinkButton to="/admin/repositories">Cancel</LinkButton>
         </div>
-      </div>
-    </div>
+      </form>
+      <p className="mt-4 text-xs text-gray-500">
+        How to use {formatLabel(format)} with the new repository is shown as soon as it exists.
+      </p>
+    </Page>
   );
 }
