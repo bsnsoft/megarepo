@@ -92,6 +92,20 @@ class PypiProxyRequestTest {
         verify(assetRepository, never()).save(any());
     }
 
+    /** What the default repository {@code pypi-proxy} is configured with. It used to ask for /simple/simple/numpy. */
+    @Test
+    void remoteUrlThatNamesTheIndex_isUnderstood() {
+        when(assetRepository.findByRepositoryIdAndPath(eq(REPO_ID), any())).thenReturn(Optional.empty());
+        when(proxyFetchService.getRemoteUrl(PROXY)).thenReturn("https://pypi.org/simple");
+        when(proxyFetchService.fetchFromUrl(any(), any(), any(), any(), any()))
+                .thenReturn(new ErrorResponse(502, "not the point here"));
+
+        handler.handleProxyGet(PROXY, "simple/numpy", null);
+
+        verify(proxyFetchService).fetchFromUrl(
+                eq(PROXY), eq("simple/numpy"), eq("https://pypi.org/simple/numpy"), any(), any());
+    }
+
     @Test
     void packageFile_upstreamUnavailable_servesExpiredCopy() {
         AssetEntity wheel = wheel();

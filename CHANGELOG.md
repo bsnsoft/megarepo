@@ -30,6 +30,11 @@
   for a download that is already running wait up to
   `megarepo.proxy.coalesced-wait-timeout` (5 minutes) and then get a 503 with
   `Retry-After`; they used to get a 404 after 60 seconds.
+- **The default PyPI proxy works** — `pypi-proxy` is set up with
+  `https://pypi.org/simple/`, but only `https://pypi.org/` was understood, so every
+  package was "not found". Both forms work now. Packages that were asked for before the
+  update are found once their negative cache entry has expired (24 hours by default) or
+  the repository's cache is invalidated.
 - **Cached artifacts whose blob is gone** are fetched again from the upstream instead of
   being reported as not found, and expired PyPI files are served while the upstream is
   down, as in the other formats.

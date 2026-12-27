@@ -150,9 +150,18 @@ public class PypiRequestHandler implements FormatRequestHandler {
         return lookupAsset(repo, path);
     }
 
-    /** Where the upstream has this path. */
+    /**
+     * Where the upstream has this path. The remote URL may name the site
+     * ({@code https://pypi.org/}) or, the way pip is configured, the index itself
+     * ({@code https://pypi.org/simple/}). The paths clients ask for start with
+     * {@code simple/} already, so it must not appear twice.
+     */
     private String upstreamUrl(RepositoryConfig repo, String path) {
-        return proxyFetchService.getRemoteUrl(repo) + "/" + path;
+        String remoteUrl = proxyFetchService.getRemoteUrl(repo);
+        String site = remoteUrl.endsWith("/simple")
+                ? remoteUrl.substring(0, remoteUrl.length() - "/simple".length())
+                : remoteUrl;
+        return site + "/" + path;
     }
 
     /**
