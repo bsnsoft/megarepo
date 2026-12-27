@@ -103,9 +103,10 @@ management:
       application: megarepo
 
 megarepo:
+  # Everything MegaRepo keeps on disk: the blob stores (unless one has an absolute path)
+  # and admin.password. Relative to the working directory. The absolute path of every
+  # blob store is logged at startup.
   data-directory: ./data
-  blob-stores:
-    default-path: ./data/blobs/default
   security:
     jwt:
       # Leave empty to have a random secret generated on first start and kept in

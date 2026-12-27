@@ -205,7 +205,6 @@ class FirewallQuarantineEndToEndTest {
         registry.add("megarepo.security.jwt.secret", () -> "firewall-quarantine-e2e-test-secret-key");
         registry.add("megarepo.security.default-admin-password", () -> ADMIN_PASSWORD);
         registry.add("megarepo.data-directory", () -> directory(WORK_DIR.resolve("data")));
-        registry.add("megarepo.blob-stores.default-path", () -> directory(WORK_DIR.resolve("blobs")));
         // Far longer than this class can run: every assertion below is about the
         // very next request after an API call, so a pass can only mean the API
         // made the change effective and never that a cache happened to lapse.

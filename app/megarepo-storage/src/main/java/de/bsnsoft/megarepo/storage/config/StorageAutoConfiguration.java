@@ -1,6 +1,8 @@
 package de.bsnsoft.megarepo.storage.config;
 
 import de.bsnsoft.megarepo.storage.BlobStoreManager;
+import de.bsnsoft.megarepo.storage.file.BlobStoreDirectories;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -8,7 +10,12 @@ import org.springframework.context.annotation.Configuration;
 public class StorageAutoConfiguration {
 
     @Bean
-    public BlobStoreManager blobStoreManager() {
-        return new BlobStoreManager();
+    public BlobStoreDirectories blobStoreDirectories(@Value("${megarepo.data-directory:./data}") String dataDirectory) {
+        return new BlobStoreDirectories(dataDirectory);
+    }
+
+    @Bean
+    public BlobStoreManager blobStoreManager(BlobStoreDirectories blobStoreDirectories) {
+        return new BlobStoreManager(blobStoreDirectories);
     }
 }

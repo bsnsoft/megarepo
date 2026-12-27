@@ -175,7 +175,6 @@ class FirewallUploadEndToEndTest {
         registry.add("megarepo.security.jwt.secret", () -> "firewall-upload-end-to-end-test-secret");
         registry.add("megarepo.security.default-admin-password", () -> ADMIN_PASSWORD);
         registry.add("megarepo.data-directory", () -> directory(WORK_DIR.resolve("data")));
-        registry.add("megarepo.blob-stores.default-path", () -> directory(WORK_DIR.resolve("blobs")));
         // Longer than this class can run: an assertion about a publish being
         // refused has to mean the API armed it, never that a cache lapsed.
         registry.add("megarepo.firewall.enforcement.settings-refresh-interval", () -> "10m");

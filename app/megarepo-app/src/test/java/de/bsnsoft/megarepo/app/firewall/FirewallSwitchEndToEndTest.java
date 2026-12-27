@@ -198,7 +198,6 @@ class FirewallSwitchEndToEndTest {
         registry.add("megarepo.security.jwt.secret", () -> "firewall-end-to-end-test-secret-key");
         registry.add("megarepo.security.default-admin-password", () -> ADMIN_PASSWORD);
         registry.add("megarepo.data-directory", () -> directory(WORK_DIR.resolve("data")));
-        registry.add("megarepo.blob-stores.default-path", () -> directory(WORK_DIR.resolve("blobs")));
         // See the class comment: far longer than this class can possibly run, so
         // that a passing assertion can only mean the API pushed the change and
         // never that a cache happened to expire in between.

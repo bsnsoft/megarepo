@@ -35,6 +35,16 @@
   The compose file in `docs/nginx-docker-proxy.md` had the same mistake.
 - **Helm: `springConfig` takes effect** — it was mounted where Spring Boot does not
   look for it.
+- **`megarepo.data-directory` decides where artifacts are stored** — the setting
+  (`MEGAREPO_DATA_DIRECTORY`) was documented but ignored; blob stores were always
+  created below the working directory. **Existing files are found where they are**, also
+  if the setting names another place, with a warning that lists them. The absolute
+  path of every blob store is logged at startup, together with a warning if one is
+  empty although the database lists artifacts in it. See the
+  [upgrade guide](docs/upgrade-guide.md#the-data-directory-setting-takes-effect).
+- **The health check looks at the directories in use** — it checked a path from the
+  configuration. It is `DOWN` if the blob store of any hosted or proxy repository is
+  missing or not writable, and lists the directories for administrators.
 
 ### Changed
 - **MegaRepo refuses to start on a database of a newer version** and says how to go on.
