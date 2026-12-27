@@ -33,6 +33,7 @@ import org.springframework.security.core.AuthenticationException;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
+import org.springframework.web.util.UriComponentsBuilder;
 
 import java.util.Base64;
 import java.io.BufferedInputStream;
@@ -42,6 +43,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -200,7 +202,7 @@ public class DockerRequestHandler implements FormatRequestHandler {
         if (uploadMatcher.matches()) {
             String imageName = uploadMatcher.group(1);
             String uploadUuid = uploadMatcher.group(2);
-            String digest = request.getParameter("digest");
+            String digest = queryParameter(request, "digest");
             if (digest != null) {
                 return completeBlobUpload(repo, imageName, uploadUuid, digest, request);
             }
@@ -631,18 +633,35 @@ public class DockerRequestHandler implements FormatRequestHandler {
         }
     }
 
+    /**
+     * Reads a parameter from the query string only.
+     *
+     * <p>Not {@code request.getParameter}: for a POST labelled
+     * {@code application/x-www-form-urlencoded} (the default of
+     * {@code curl --data-binary}) the container answers that by parsing the body as a
+     * form, and the blob is gone before it can be stored.
+     */
+    private static String queryParameter(HttpServletRequest request, String name) {
+        String value = UriComponentsBuilder.newInstance()
+                .query(request.getQueryString())
+                .build()
+                .getQueryParams()
+                .getFirst(name);
+        return value == null ? null : URLDecoder.decode(value, StandardCharsets.UTF_8);
+    }
+
     private FormatResponse initiateBlobUpload(RepositoryConfig repo, String imageName, HttpServletRequest request) {
         String uploadUuid = UUID.randomUUID().toString();
 
         // Check for monolithic upload (POST with digest parameter)
-        String digest = request.getParameter("digest");
+        String digest = queryParameter(request, "digest");
         if (digest != null) {
             return monolithicBlobUpload(repo, imageName, digest, request);
         }
 
         // Check for cross-repo mount
-        String mount = request.getParameter("mount");
-        String from = request.getParameter("from");
+        String mount = queryParameter(request, "mount");
+        String from = queryParameter(request, "from");
         if (mount != null && from != null) {
             return mountBlob(repo, imageName, mount, from, uploadUuid, request);
         }

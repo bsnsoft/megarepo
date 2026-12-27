@@ -3,6 +3,17 @@
 ## Unreleased
 
 ### Fixed
+- **Uploads with `curl --data-binary` are no longer stored empty** — curl labels
+  such a body `application/x-www-form-urlencoded`, and for PUT and PATCH a Spring
+  filter parsed it as a form before the repository saw it. The request was answered
+  with 201, but the stored file had 0 bytes (or the upload failed with 500 for
+  binary content). A body sent as `multipart/form-data` to a raw or Maven
+  repository was lost the same way, and so was a Docker blob sent with a single
+  POST. Uploads under `/repository/**` and `/v2/**` are now stored byte for byte
+  whatever `Content-Type` the client sends. **Files uploaded this way before the
+  update are empty and have to be uploaded again**; `curl -T` / `--upload-file`,
+  Maven, npm, twine, NuGet and Docker clients were not affected. A PyPI upload
+  beyond the multipart size limit is now answered with 413 instead of 500.
 - **Docker health check** — the image checked port 8081, but MegaRepo listens on
   8080, so Docker reported every container as `unhealthy`. The check now asks
   `/actuator/health` on port 8080, which also turns the container unhealthy when
