@@ -89,7 +89,7 @@ export interface TaskXO {
   cronExpression: string;
   config: Record<string, unknown>;
   enabled: boolean;
-  currentState: string;
+  currentState: 'WAITING' | 'RUNNING' | 'STOPPING';
   lastRun: string | null;
   lastRunResult: string | null;
   nextRun: string | null;

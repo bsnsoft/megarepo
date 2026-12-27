@@ -14,14 +14,18 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Drives the {@code scheduled_tasks} table: every pass initialises the next run of tasks that
- * do not have one yet, and executes the tasks that have become due.
+ * Drives the {@code scheduled_tasks} table: every pass frees tasks whose instance has died,
+ * initialises the next run of tasks that do not have one yet, and starts the tasks that have
+ * become due.
  *
  * <p>A task row only carries a {@code next_run} once it has been scheduled. Rows created by a
  * Flyway seed migration start out with {@code next_run = NULL}, so without the initialisation
  * step below they would stay invisible to the scheduler forever — they were only ever picked up
  * after somebody triggered them manually once. Initialising here (rather than in a one-off
  * migration) also covers task rows added by future migrations and tasks that are enabled later.
+ *
+ * <p>Every instance makes these passes. What a pass reads is only a hint; whether a task may
+ * run is decided by {@link TaskRunner#runIfDue}, which only one instance can win.
  */
 @Component
 public class MegaRepoTaskScheduler {
@@ -30,25 +34,27 @@ public class MegaRepoTaskScheduler {
 
     private final ScheduledTaskJpaRepository taskRepository;
     private final TaskRunner taskRunner;
+    private final TaskRunStore store;
 
     /** Tasks whose cron expression could not be parsed; used to warn once instead of every pass. */
     private final Set<UUID> unschedulable = ConcurrentHashMap.newKeySet();
 
-    public MegaRepoTaskScheduler(ScheduledTaskJpaRepository taskRepository, TaskRunner taskRunner) {
+    public MegaRepoTaskScheduler(
+            ScheduledTaskJpaRepository taskRepository, TaskRunner taskRunner, TaskRunStore store) {
         this.taskRepository = taskRepository;
         this.taskRunner = taskRunner;
+        this.store = store;
     }
 
     @Scheduled(fixedDelay = 60_000)
     public void checkAndRunDueTasks() {
+        taskRunner.releaseAbandonedRuns();
+
         var now = Instant.now();
         var tasks = taskRepository.findAll();
 
         for (var task : tasks) {
-            if (!task.isEnabled()) {
-                continue;
-            }
-            if ("RUNNING".equals(task.getCurrentState())) {
+            if (!task.isEnabled() || !TaskRunStore.WAITING.equals(task.getCurrentState())) {
                 continue;
             }
             if (task.getNextRun() == null) {
@@ -59,9 +65,8 @@ public class MegaRepoTaskScheduler {
                 continue;
             }
             if (!task.getNextRun().isAfter(now)) {
-                log.info("Task '{}' is due, submitting for execution", task.getName());
                 try {
-                    taskRunner.runTask(task.getId());
+                    taskRunner.runIfDue(task.getId());
                 } catch (Exception e) {
                     log.error("Failed to run scheduled task '{}': {}", task.getName(), e.getMessage(), e);
                 }
@@ -85,12 +90,11 @@ public class MegaRepoTaskScheduler {
             }
             return;
         }
-        var next = taskRunner.calculateNextRun(cron).orElse(null);
+        var next = taskRunner.calculateNextRun(cron, Instant.now()).orElse(null);
         if (next == null) {
             return;
         }
-        task.setNextRun(next);
-        taskRepository.save(task);
+        store.scheduleFirstRun(task.getId(), next);
         unschedulable.remove(task.getId());
         log.info("Task '{}' had no next run yet, scheduled for {}", task.getName(), next);
     }

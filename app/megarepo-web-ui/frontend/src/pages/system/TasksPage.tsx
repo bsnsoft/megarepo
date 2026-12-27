@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
-import { api } from '../../api/client';
+import { api, ApiError } from '../../api/client';
 import DataTable, { type Column } from '../../components/DataTable';
 import LoadingSpinner from '../../components/LoadingSpinner';
 import Badge from '../../components/Badge';
@@ -14,6 +14,7 @@ const TASK_TYPES = [
   { value: 'blobstore.compact', label: 'Blob Store Compaction' },
   { value: 'proxy.negative-cache.purge', label: 'Purge Proxy Negative Cache' },
   { value: 'docker.gc', label: 'Docker Garbage Collection' },
+  { value: 'audit.purge', label: 'Purge Old Audit Log Entries' },
 ];
 
 const SCHEDULE_PRESETS = [
@@ -22,6 +23,8 @@ const SCHEDULE_PRESETS = [
   { value: '0 0 3 * * ?', label: 'Daily (3:00 AM)' },
   { value: '0 0 3 ? * MON', label: 'Weekly (Monday 3:00 AM)' },
 ];
+
+const POLL_INTERVAL_MS = 3000;
 
 interface CreateTaskForm {
   name: string;
@@ -201,11 +204,15 @@ export default function TasksPage() {
   const [stopTarget, setStopTarget] = useState<TaskRow | null>(null);
   const [showCreate, setShowCreate] = useState(false);
 
-  function loadTasks() {
-    setLoading(true);
-    api
+  /** The server returns them in no particular order, and it changes while a task runs. */
+  function fetchTasks() {
+    return api
       .get<TaskXO[]>('/tasks')
-      .then((data) => setTasks(data as TaskRow[]))
+      .then((data) => setTasks([...data].sort((a, b) => a.name.localeCompare(b.name)) as TaskRow[]));
+  }
+
+  function loadTasks() {
+    return fetchTasks()
       .catch(() => showToast('error', 'Failed to load tasks'))
       .finally(() => setLoading(false));
   }
@@ -214,22 +221,32 @@ export default function TasksPage() {
     loadTasks();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Tasks run in the background: follow them until all have ended. A failed request is
+  // not reported, the next one is only seconds away.
+  const anyActive = tasks.some((t) => t.currentState !== 'WAITING');
+  useEffect(() => {
+    if (!anyActive) return;
+    const timer = setInterval(() => fetchTasks().catch(() => {}), POLL_INTERVAL_MS);
+    return () => clearInterval(timer);
+  }, [anyActive]);
+
   async function handleRun(id: string, e: React.MouseEvent) {
     e.stopPropagation();
     try {
       await api.post(`/tasks/${id}/run`);
       showToast('success', 'Task started');
-      loadTasks();
-    } catch {
-      showToast('error', 'Failed to run task');
+    } catch (err) {
+      const running = err instanceof ApiError && err.isConflict;
+      showToast('error', running ? 'This task is already running' : 'Failed to run task');
     }
+    loadTasks();
   }
 
   async function handleStop() {
     if (!stopTarget) return;
     try {
       await api.post(`/tasks/${stopTarget.id}/stop`);
-      showToast('success', 'Task stopped');
+      showToast('success', 'Task is stopping');
       setStopTarget(null);
       loadTasks();
     } catch {
@@ -258,7 +275,7 @@ export default function TasksPage() {
         sortable: true,
         width: '100px',
         render: (row) => {
-          const variant = row.currentState === 'RUNNING' ? 'warning' : row.enabled ? 'success' : 'default';
+          const variant = row.currentState !== 'WAITING' ? 'warning' : row.enabled ? 'success' : 'default';
           return <Badge variant={variant}>{row.currentState || (row.enabled ? 'Idle' : 'Disabled')}</Badge>;
         },
       },
@@ -276,7 +293,11 @@ export default function TasksPage() {
         key: 'lastRunResult',
         label: 'Last Result',
         width: '110px',
-        render: (row) => <span className="text-gray-600">{row.lastRunResult || '-'}</span>,
+        render: (row) => (
+          <span className={row.lastRunResult === 'ERROR' ? 'text-red-600' : 'text-gray-600'} title={row.message ?? undefined}>
+            {row.lastRunResult || '-'}
+          </span>
+        ),
       },
       {
         key: '_actions',
@@ -287,7 +308,7 @@ export default function TasksPage() {
             <button
               className="inline-flex items-center px-3 py-1 bg-white border border-gray-200 hover:bg-blue-50 text-blue-600 text-xs font-medium rounded-md transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
               onClick={(e) => handleRun(row.id, e)}
-              disabled={row.currentState === 'RUNNING'}
+              disabled={row.currentState !== 'WAITING'}
             >
               Run
             </button>

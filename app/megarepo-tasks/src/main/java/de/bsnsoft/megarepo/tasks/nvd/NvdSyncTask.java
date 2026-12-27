@@ -12,6 +12,9 @@ import org.springframework.stereotype.Component;
 /**
  * Scheduled daily delta sync for the NVD mirror. Registers as task type
  * "security.nvd.sync"; a scheduled_tasks row with a cron expression drives it.
+ *
+ * <p>Waits for the sync, which can take hours the first time: the task is shown as
+ * running, and stays locked for other instances, for as long as it really runs.
  */
 @Component
 public class NvdSyncTask {
@@ -45,11 +48,14 @@ public class NvdSyncTask {
             log.info("NVD firewall disabled or API key not set — skipping scheduled sync");
             return;
         }
-        boolean started = syncService.triggerDeltaSync();
-        if (!started) {
-            log.info("Skipping scheduled NVD sync — another sync is already in progress");
-        } else {
-            log.info("Scheduled NVD delta sync started");
+        try {
+            if (syncService.runDeltaSync()) {
+                log.info("Scheduled NVD delta sync finished");
+            } else {
+                log.info("Skipping scheduled NVD sync — another sync is already in progress");
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         }
     }
 }

@@ -18,6 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -61,35 +62,32 @@ class TaskServiceTest {
     }
 
     @Test
-    void triggerTask_runsImmediately() {
+    void triggerTask_startsTheTaskWhateverItsSchedule() {
         var taskId = UUID.randomUUID();
-        var task = createTask(taskId, "cleanup");
-        when(taskRepository.findById(taskId)).thenReturn(Optional.of(task));
 
         taskService.triggerTask(taskId);
 
-        verify(taskRunner).runTask(taskId);
+        verify(taskRunner).runNow(taskId);
     }
 
+    /** Freeing the task here, as it was done before, would let it start again while it is still running. */
     @Test
-    void triggerTask_notFound_throwsException() {
+    void stopTask_asksTheRunnerAndLeavesTheStateAlone() {
         var taskId = UUID.randomUUID();
-        when(taskRepository.findById(taskId)).thenReturn(Optional.empty());
-
-        assertThrows(NotFoundException.class, () -> taskService.triggerTask(taskId));
-    }
-
-    @Test
-    void stopTask_setsStateToWaiting() {
-        var taskId = UUID.randomUUID();
-        var task = createTask(taskId, "cleanup");
-        task.setCurrentState("RUNNING");
-        when(taskRepository.findById(taskId)).thenReturn(Optional.of(task));
+        when(taskRepository.existsById(taskId)).thenReturn(true);
 
         taskService.stopTask(taskId);
 
-        assertEquals("WAITING", task.getCurrentState());
-        verify(taskRepository).save(task);
+        verify(taskRunner).requestStop(taskId);
+        verify(taskRepository, never()).save(any());
+    }
+
+    @Test
+    void stopTask_notFound_throwsException() {
+        var taskId = UUID.randomUUID();
+        when(taskRepository.existsById(taskId)).thenReturn(false);
+
+        assertThrows(NotFoundException.class, () -> taskService.stopTask(taskId));
     }
 
     private ScheduledTaskEntity createTask(UUID id, String type) {
