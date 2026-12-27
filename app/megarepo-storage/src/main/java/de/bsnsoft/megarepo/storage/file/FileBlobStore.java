@@ -5,42 +5,70 @@ import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import com.fasterxml.jackson.module.paramnames.ParameterNamesModule;
 import de.bsnsoft.megarepo.core.storage.Blob;
+import de.bsnsoft.megarepo.core.storage.BlobContent;
 import de.bsnsoft.megarepo.core.storage.BlobProperties;
 import de.bsnsoft.megarepo.core.storage.BlobRef;
 import de.bsnsoft.megarepo.core.storage.BlobStore;
-import de.bsnsoft.megarepo.core.storage.BlobStoreMetrics;
 import de.bsnsoft.megarepo.core.storage.BlobStoreType;
-import de.bsnsoft.megarepo.storage.MultiDigestInputStream;
+import de.bsnsoft.megarepo.core.storage.BlobStoreVisitor;
+import de.bsnsoft.megarepo.core.storage.StoredBlob;
+import de.bsnsoft.megarepo.storage.MultiDigestOutputStream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.BufferedInputStream;
+import java.io.BufferedOutputStream;
 import java.io.FileInputStream;
 import java.io.FileNotFoundException;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.io.UncheckedIOException;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.FileVisitOption;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
+import java.util.EnumSet;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.atomic.AtomicLong;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
+/**
+ * Blobs as files:
+ * <pre>
+ * content/vol-12/chap-345/{uuid}.bytes       the content
+ * content/vol-12/chap-345/{uuid}.properties  size, checksums, content type
+ * content/vol-12/chap-345/{uuid}.bytes.tmp   while it is being written
+ * installations/{uuid}                       see {@link #register}
+ * </pre>
+ *
+ * <p>The {@code .bytes} file is the blob. It gets its name last, when everything is on the disk, so
+ * a blob that is there is complete, however the process or the machine ended.
+ */
 public class FileBlobStore implements BlobStore {
 
     private static final Logger log = LoggerFactory.getLogger(FileBlobStore.class);
+
+    static final String BYTES = ".bytes";
+    static final String PROPERTIES = ".properties";
+    static final String TEMPORARY = ".bytes.tmp";
+    private static final String INSTALLATIONS = "installations";
+
+    private static final int BUFFER_SIZE = 64 * 1024;
 
     private final String name;
     private final ObjectMapper objectMapper;
 
     private FileBlobStoreConfig config;
+    private Path contentDir;
     private VolumeChapterAllocator allocator;
-    private final AtomicLong blobCount = new AtomicLong(0);
-    private final AtomicLong totalSize = new AtomicLong(0);
+    private volatile DirectorySync chapter;
 
     public FileBlobStore(String name) {
         this.name = name;
@@ -68,126 +96,88 @@ public class FileBlobStore implements BlobStore {
     @Override
     public void init(Map<String, Object> config) {
         this.config = FileBlobStoreConfig.fromMap(config);
-        Path contentDir = this.config.basePath().resolve("content");
-
+        this.contentDir = this.config.basePath().resolve("content");
+        this.allocator = new VolumeChapterAllocator(contentDir);
         try {
             Files.createDirectories(contentDir);
-
-            // Count existing blobs to initialize allocator
-            long existingCount = countExistingBlobs(contentDir);
-            this.allocator = new VolumeChapterAllocator(contentDir, existingCount);
-
-            // Load existing metadata
-            loadMetadata();
         } catch (IOException e) {
             throw new UncheckedIOException("Failed to initialize file blob store", e);
         }
     }
 
-    private long countExistingBlobs(Path contentDir) throws IOException {
-        if (!Files.exists(contentDir)) {
-            return 0;
-        }
-        try (var stream = Files.walk(contentDir)) {
-            return stream.filter(p -> p.toString().endsWith(".bytes")).count();
-        }
-    }
-
-    private void loadMetadata() {
-        Path metadataPath = config.basePath().resolve("metadata.properties");
-        if (Files.exists(metadataPath)) {
-            try {
-                @SuppressWarnings("unchecked")
-                Map<String, Object> metadata = objectMapper.readValue(metadataPath.toFile(), Map.class);
-                blobCount.set(((Number) metadata.get("blobCount")).longValue());
-                totalSize.set(((Number) metadata.get("totalSize")).longValue());
-            } catch (IOException e) {
-                // If metadata is corrupted, start fresh
-                blobCount.set(0);
-                totalSize.set(0);
-            }
-        }
-    }
-
-    private void saveMetadata() {
-        Path metadataPath = config.basePath().resolve("metadata.properties");
-        try {
-            Map<String, Object> metadata = Map.of(
-                    "blobCount", blobCount.get(),
-                    "totalSize", totalSize.get()
-            );
-            objectMapper.writeValue(metadataPath.toFile(), metadata);
-        } catch (IOException e) {
-            throw new UncheckedIOException("Failed to save metadata", e);
-        }
-    }
-
     @Override
-    public BlobRef store(InputStream data, Map<String, String> headers) {
-        return doStore(data, headers);
-    }
-
-    @Override
-    public BlobRef store(InputStream data, long size, Map<String, String> headers) {
-        return doStore(data, headers);
-    }
-
-    private BlobRef doStore(InputStream data, Map<String, String> headers) {
+    public StoredBlob write(BlobContent content, String contentType) {
         String uuid = UUID.randomUUID().toString();
-        Path dir = allocator.allocate();
-        Path bytesFile = dir.resolve(uuid + ".bytes");
-        Path tempFile = dir.resolve(uuid + ".bytes.tmp");
-        Path propertiesFile = dir.resolve(uuid + ".properties");
+        Path directory = allocator.allocate();
+        Path bytesFile = directory.resolve(uuid + BYTES);
+        Path temporaryFile = directory.resolve(uuid + TEMPORARY);
+        Path propertiesFile = directory.resolve(uuid + PROPERTIES);
         boolean stored = false;
-
         try {
-            Files.createDirectories(dir);
-
-            // Wrap stream to compute digests
-            MultiDigestInputStream digestStream = new MultiDigestInputStream(data);
-
-            // Write to temp file, then atomic rename
-            Files.copy(digestStream, tempFile);
-            Files.move(tempFile, bytesFile, StandardCopyOption.ATOMIC_MOVE);
-
-            long size = digestStream.getBytesRead();
-            Map<String, String> checksums = digestStream.getChecksums();
-
-            // Determine content type from headers
-            String contentType = headers.getOrDefault("Content-Type", "application/octet-stream");
-
-            // Write properties file
-            BlobProperties properties = new BlobProperties(
-                    size, contentType, checksums, Instant.now(), headers
-            );
-            objectMapper.writeValue(propertiesFile.toFile(), properties);
+            DirectorySync names = open(directory);
+            BlobProperties properties = writeContent(temporaryFile, content, contentType);
+            writeDurably(propertiesFile, objectMapper.writeValueAsBytes(properties));
+            Files.move(temporaryFile, bytesFile, StandardCopyOption.ATOMIC_MOVE);
+            names.await();
             stored = true;
-
-            // Update counters
-            blobCount.incrementAndGet();
-            totalSize.addAndGet(size);
-            saveMetadata();
-
-            // Build blobId as relative path from content dir
-            Path contentDir = config.basePath().resolve("content");
-            String blobId = contentDir.relativize(dir).resolve(uuid).toString();
-
-            return new BlobRef(name, blobId);
-
+            String blobId = contentDir.relativize(directory).resolve(uuid).toString();
+            return new StoredBlob(new BlobRef(name, blobId), properties);
         } catch (IOException e) {
             throw new UncheckedIOException("Failed to store blob", e);
-        } catch (NoSuchAlgorithmException e) {
-            throw new RuntimeException("Missing digest algorithm", e);
         } finally {
             if (!stored) {
-                removeRemains(tempFile, bytesFile, propertiesFile);
+                removeRemains(bytesFile, temporaryFile, propertiesFile);
             }
+        }
+    }
+
+    private static BlobProperties writeContent(Path file, BlobContent content, String contentType)
+            throws IOException {
+        try (var out = new FileOutputStream(file.toFile());
+                var digests = new MultiDigestOutputStream(out);
+                var buffered = new BufferedOutputStream(digests, BUFFER_SIZE)) {
+            content.writeTo(buffered);
+            buffered.flush();
+            out.getFD().sync();
+            return new BlobProperties(digests.size(), contentType, digests.checksums(), Instant.now(),
+                    Map.of("Content-Type", contentType));
+        }
+    }
+
+    private static void writeDurably(Path file, byte[] content) throws IOException {
+        try (var out = new FileOutputStream(file.toFile())) {
+            out.write(content);
+            out.getFD().sync();
         }
     }
 
     /**
-     * A transfer that broke off must not leave its bytes behind. Nothing refers to
-     * them, so nobody would ever delete them.
+     * A new directory is lost in a crash as well, unless the one above it is written to the disk.
+     * Nobody uses it before that has happened, even if somebody else has created it.
+     */
+    private DirectorySync open(Path directory) throws IOException {
+        DirectorySync open = chapter;
+        if (isOpen(open, directory)) {
+            return open;
+        }
+        synchronized (this) {
+            if (!isOpen(chapter, directory)) {
+                Files.createDirectories(directory);
+                DirectorySync.sync(directory.getParent());
+                DirectorySync.sync(contentDir);
+                chapter = new DirectorySync(directory);
+            }
+            return chapter;
+        }
+    }
+
+    private static boolean isOpen(DirectorySync chapter, Path directory) {
+        return chapter != null && chapter.directory().equals(directory) && Files.isDirectory(directory);
+    }
+
+    /**
+     * A transfer that broke off must not leave its bytes behind. If the process dies before it gets
+     * here, {@link #visit} finds them.
      */
     private static void removeRemains(Path... files) {
         for (Path file : files) {
@@ -201,16 +191,9 @@ public class FileBlobStore implements BlobStore {
 
     @Override
     public Optional<Blob> get(BlobRef ref) {
-        Path contentDir = config.basePath().resolve("content");
-        Path bytesFile = contentDir.resolve(ref.blobId() + ".bytes").normalize();
-        Path propertiesFile = contentDir.resolve(ref.blobId() + ".properties").normalize();
-
-        // Path traversal protection: ensure resolved path stays within content directory
-        if (!bytesFile.startsWith(contentDir) || !propertiesFile.startsWith(contentDir)) {
-            return Optional.empty();
-        }
-
-        if (!Files.exists(bytesFile)) {
+        Path bytesFile = resolve(ref, BYTES);
+        Path propertiesFile = resolve(ref, PROPERTIES);
+        if (bytesFile == null || !Files.exists(bytesFile)) {
             return Optional.empty();
         }
 
@@ -231,59 +214,71 @@ public class FileBlobStore implements BlobStore {
     }
 
     @Override
+    public boolean exists(BlobRef ref) {
+        Path bytesFile = resolve(ref, BYTES);
+        return bytesFile != null && Files.exists(bytesFile);
+    }
+
+    @Override
     public boolean delete(BlobRef ref) {
-        Path contentDir = config.basePath().resolve("content");
-        Path bytesFile = contentDir.resolve(ref.blobId() + ".bytes").normalize();
-        Path propertiesFile = contentDir.resolve(ref.blobId() + ".properties").normalize();
-
-        // Path traversal protection
-        if (!bytesFile.startsWith(contentDir) || !propertiesFile.startsWith(contentDir)) {
+        Path bytesFile = resolve(ref, BYTES);
+        if (bytesFile == null) {
             return false;
         }
-
-        if (!Files.exists(bytesFile)) {
-            return false;
-        }
-
         try {
-            long fileSize = Files.size(bytesFile);
-            Files.deleteIfExists(bytesFile);
-            Files.deleteIfExists(propertiesFile);
-
-            blobCount.decrementAndGet();
-            totalSize.addAndGet(-fileSize);
-            saveMetadata();
-
-            return true;
+            if (!Files.isDirectory(contentDir)) {
+                throw new FileNotFoundException(contentDir + " is not there");
+            }
+            boolean existed = Files.deleteIfExists(bytesFile);
+            // Also if the content is gone already: an earlier attempt may have ended in between.
+            Files.deleteIfExists(resolve(ref, PROPERTIES));
+            return existed;
         } catch (IOException e) {
             throw new UncheckedIOException("Failed to delete blob", e);
         }
     }
 
-    @Override
-    public boolean exists(BlobRef ref) {
-        Path contentDir = config.basePath().resolve("content");
-        Path bytesFile = contentDir.resolve(ref.blobId() + ".bytes").normalize();
-        // Path traversal protection
-        if (!bytesFile.startsWith(contentDir)) {
-            return false;
-        }
-        return Files.exists(bytesFile);
+    /** @return {@code null} if the id leads out of the content directory */
+    private Path resolve(BlobRef ref, String suffix) {
+        Path file = contentDir.resolve(ref.blobId() + suffix).normalize();
+        return file.startsWith(contentDir) ? file : null;
     }
 
     @Override
-    public BlobStoreMetrics getMetrics() {
-        Long availableSpace = null;
+    public Optional<Long> availableSpace() {
         try {
-            availableSpace = Files.getFileStore(config.basePath()).getUsableSpace();
+            return Optional.of(Files.getFileStore(config.basePath()).getUsableSpace());
         } catch (IOException e) {
-            // Ignore - availableSpace will be null
+            return Optional.empty();
         }
-        return new BlobStoreMetrics(blobCount.get(), totalSize.get(), availableSpace);
     }
 
     @Override
-    public void compact() {
-        // No-op for now - direct delete instead of soft-delete
+    public void visit(BlobStoreVisitor visitor) {
+        try {
+            // Volumes on another disk are linked in.
+            Files.walkFileTree(contentDir, EnumSet.of(FileVisitOption.FOLLOW_LINKS), Integer.MAX_VALUE,
+                    new ContentWalk(contentDir, visitor));
+        } catch (IOException e) {
+            throw new UncheckedIOException("Cannot read blob store '" + name + "': " + e.getMessage(), e);
+        }
+    }
+
+    @Override
+    public Set<String> register(String installationId) {
+        Path directory = config.basePath().resolve(INSTALLATIONS);
+        try {
+            Files.createDirectories(directory);
+            try {
+                Files.createFile(directory.resolve(installationId));
+            } catch (FileAlreadyExistsException e) {
+                // From an earlier time.
+            }
+            try (Stream<Path> notes = Files.list(directory)) {
+                return notes.map(note -> note.getFileName().toString()).collect(Collectors.toSet());
+            }
+        } catch (IOException e) {
+            throw new UncheckedIOException("Cannot write to blob store '" + name + "': " + e, e);
+        }
     }
 }

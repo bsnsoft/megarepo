@@ -32,12 +32,12 @@ public class BlobStoreCompactTask {
 
         for (var storeInfo : stores) {
             try {
-                log.info("Compacting blob store: {}", storeInfo.name());
-                var store = blobStoreManager.get(storeInfo.name());
+                log.info("Compacting blob store: {}", storeInfo.getName());
+                var store = blobStoreManager.get(storeInfo.getName());
                 store.compact();
-                log.info("Blob store '{}' compaction complete", storeInfo.name());
+                log.info("Blob store '{}' compaction complete", storeInfo.getName());
             } catch (Exception e) {
-                log.error("Failed to compact blob store '{}': {}", storeInfo.name(), e.getMessage(), e);
+                log.error("Failed to compact blob store '{}': {}", storeInfo.getName(), e.getMessage(), e);
             }
         }
 

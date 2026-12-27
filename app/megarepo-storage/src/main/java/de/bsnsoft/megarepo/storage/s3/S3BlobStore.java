@@ -6,17 +6,20 @@ import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import com.fasterxml.jackson.module.paramnames.ParameterNamesModule;
 import de.bsnsoft.megarepo.core.exception.MegaRepoException;
 import de.bsnsoft.megarepo.core.storage.Blob;
+import de.bsnsoft.megarepo.core.storage.BlobContent;
 import de.bsnsoft.megarepo.core.storage.BlobProperties;
 import de.bsnsoft.megarepo.core.storage.BlobRef;
 import de.bsnsoft.megarepo.core.storage.BlobStore;
-import de.bsnsoft.megarepo.core.storage.BlobStoreMetrics;
 import de.bsnsoft.megarepo.core.storage.BlobStoreType;
-import de.bsnsoft.megarepo.storage.MultiDigestInputStream;
+import de.bsnsoft.megarepo.core.storage.BlobStoreVisitor;
+import de.bsnsoft.megarepo.core.storage.StoredBlob;
+import de.bsnsoft.megarepo.storage.MultiDigestOutputStream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.core.ResponseInputStream;
+import software.amazon.awssdk.core.exception.SdkException;
 import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
@@ -26,23 +29,27 @@ import software.amazon.awssdk.services.s3.model.GetObjectRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectResponse;
 import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
 import software.amazon.awssdk.services.s3.model.ListObjectsV2Request;
+import software.amazon.awssdk.services.s3.model.ListObjectsV2Response;
 import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 import software.amazon.awssdk.services.s3.model.S3Object;
 
+import java.io.BufferedOutputStream;
 import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.OutputStream;
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 public class S3BlobStore implements BlobStore {
 
@@ -50,14 +57,16 @@ public class S3BlobStore implements BlobStore {
 
     private static final String BYTES_SUFFIX = ".bytes";
     private static final String PROPERTIES_SUFFIX = ".properties";
+    private static final String INSTALLATIONS = "installations/";
+    private static final Pattern BLOB_NAME = Pattern.compile(
+            "([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(\\.bytes|\\.properties)");
+    private static final int BUFFER_SIZE = 64 * 1024;
 
     private final String name;
     private final ObjectMapper objectMapper;
 
     private S3BlobStoreConfig config;
     private S3Client s3Client;
-    private final AtomicLong cachedBlobCount = new AtomicLong(-1);
-    private final AtomicLong cachedTotalSize = new AtomicLong(-1);
 
     public S3BlobStore(String name) {
         this.name = name;
@@ -101,16 +110,7 @@ public class S3BlobStore implements BlobStore {
     }
 
     @Override
-    public BlobRef store(InputStream data, Map<String, String> headers) {
-        return doStore(data, headers);
-    }
-
-    @Override
-    public BlobRef store(InputStream data, long size, Map<String, String> headers) {
-        return doStore(data, headers);
-    }
-
-    private BlobRef doStore(InputStream data, Map<String, String> headers) {
+    public StoredBlob write(BlobContent content, String contentType) {
         String uuid = UUID.randomUUID().toString();
         String bytesKey = config.resolveKey(uuid, BYTES_SUFFIX);
         String propsKey = config.resolveKey(uuid, PROPERTIES_SUFFIX);
@@ -119,50 +119,60 @@ public class S3BlobStore implements BlobStore {
         // known after the last one. So the content goes through a local file: it may be
         // larger than the heap, and a transfer that breaks off never reaches the bucket.
         Path spoolFile = null;
+        boolean uploading = false;
+        boolean stored = false;
         try {
             spoolFile = Files.createTempFile("megarepo-s3-", ".tmp");
-            MultiDigestInputStream digestStream = new MultiDigestInputStream(data);
-            try (OutputStream spool = Files.newOutputStream(spoolFile)) {
-                digestStream.transferTo(spool);
-            }
-            long size = digestStream.getBytesRead();
-            Map<String, String> checksums = digestStream.getChecksums();
-
-            String contentType = headers.getOrDefault("Content-Type", "application/octet-stream");
-
-            // Upload blob bytes
-            PutObjectRequest bytesRequest = PutObjectRequest.builder()
-                    .bucket(config.bucket())
-                    .key(bytesKey)
-                    .contentType(contentType)
-                    .build();
-            s3Client.putObject(bytesRequest, RequestBody.fromFile(spoolFile));
-
-            // Build and upload properties
-            BlobProperties properties = new BlobProperties(size, contentType, checksums, Instant.now(), headers);
+            BlobProperties properties = spool(spoolFile, content, contentType);
             byte[] propsBytes = objectMapper.writeValueAsBytes(properties);
 
-            PutObjectRequest propsRequest = PutObjectRequest.builder()
-                    .bucket(config.bucket())
-                    .key(propsKey)
-                    .contentType("application/json")
-                    .build();
-            s3Client.putObject(propsRequest, RequestBody.fromBytes(propsBytes));
+            // The object with the content is the blob. It comes last, so a blob that is
+            // there is complete.
+            uploading = true;
+            s3Client.putObject(putRequest(propsKey, "application/json"), RequestBody.fromBytes(propsBytes));
+            s3Client.putObject(putRequest(bytesKey, contentType), RequestBody.fromFile(spoolFile));
+            stored = true;
 
-            // Invalidate metrics cache
-            cachedBlobCount.set(-1);
-            cachedTotalSize.set(-1);
-
-            return new BlobRef(name, uuid);
+            return new StoredBlob(new BlobRef(name, uuid), properties);
 
         } catch (IOException e) {
             throw new MegaRepoException("Failed to store blob in S3", e);
-        } catch (NoSuchAlgorithmException e) {
-            throw new MegaRepoException("Missing digest algorithm", e);
-        } catch (software.amazon.awssdk.core.exception.SdkException e) {
+        } catch (SdkException e) {
             throw new MegaRepoException("S3 error while storing blob: " + e.getMessage(), e);
         } finally {
             deleteSpoolFile(spoolFile);
+            if (uploading && !stored) {
+                removeRemains(uuid);
+            }
+        }
+    }
+
+    private static BlobProperties spool(Path file, BlobContent content, String contentType) throws IOException {
+        try (var out = Files.newOutputStream(file);
+                var digests = new MultiDigestOutputStream(out);
+                var buffered = new BufferedOutputStream(digests, BUFFER_SIZE)) {
+            content.writeTo(buffered);
+            buffered.flush();
+            return new BlobProperties(digests.size(), contentType, digests.checksums(), Instant.now(),
+                    Map.of("Content-Type", contentType));
+        }
+    }
+
+    private PutObjectRequest putRequest(String key, String contentType) {
+        return PutObjectRequest.builder()
+                .bucket(config.bucket())
+                .key(key)
+                .contentType(contentType)
+                .build();
+    }
+
+    /** What failed may have arrived all the same. If this fails as well, {@link #visit} finds it. */
+    private void removeRemains(String uuid) {
+        try {
+            deleteObject(config.resolveKey(uuid, BYTES_SUFFIX));
+            deleteObject(config.resolveKey(uuid, PROPERTIES_SUFFIX));
+        } catch (SdkException e) {
+            log.debug("Could not remove {} after a failed store: {}", uuid, e.getMessage());
         }
     }
 
@@ -207,39 +217,26 @@ public class S3BlobStore implements BlobStore {
             return Optional.empty();
         } catch (IOException e) {
             throw new MegaRepoException("Failed to read blob from S3", e);
-        } catch (software.amazon.awssdk.core.exception.SdkException e) {
+        } catch (SdkException e) {
             throw new MegaRepoException("S3 error while reading blob: " + e.getMessage(), e);
         }
     }
 
     @Override
     public boolean delete(BlobRef ref) {
-        String bytesKey = config.resolveKey(ref.blobId(), BYTES_SUFFIX);
-        String propsKey = config.resolveKey(ref.blobId(), PROPERTIES_SUFFIX);
-
         try {
-            if (!exists(ref)) {
-                return false;
-            }
-
-            s3Client.deleteObject(DeleteObjectRequest.builder()
-                    .bucket(config.bucket())
-                    .key(bytesKey)
-                    .build());
-            s3Client.deleteObject(DeleteObjectRequest.builder()
-                    .bucket(config.bucket())
-                    .key(propsKey)
-                    .build());
-
-            // Invalidate metrics cache
-            cachedBlobCount.set(-1);
-            cachedTotalSize.set(-1);
-
-            return true;
-
-        } catch (software.amazon.awssdk.core.exception.SdkException e) {
+            boolean existed = exists(ref);
+            // Also if the content is gone already: an earlier attempt may have ended in between.
+            deleteObject(config.resolveKey(ref.blobId(), BYTES_SUFFIX));
+            deleteObject(config.resolveKey(ref.blobId(), PROPERTIES_SUFFIX));
+            return existed;
+        } catch (SdkException e) {
             throw new MegaRepoException("S3 error while deleting blob: " + e.getMessage(), e);
         }
+    }
+
+    private void deleteObject(String key) {
+        s3Client.deleteObject(DeleteObjectRequest.builder().bucket(config.bucket()).key(key).build());
     }
 
     @Override
@@ -254,63 +251,90 @@ public class S3BlobStore implements BlobStore {
             return true;
         } catch (NoSuchKeyException e) {
             return false;
-        } catch (software.amazon.awssdk.core.exception.SdkException e) {
+        } catch (SdkException e) {
             throw new MegaRepoException("S3 error while checking blob existence: " + e.getMessage(), e);
         }
     }
 
+    /** S3 has no concept of it. */
     @Override
-    public BlobStoreMetrics getMetrics() {
-        long count = cachedBlobCount.get();
-        long totalSize = cachedTotalSize.get();
-
-        if (count < 0 || totalSize < 0) {
-            count = 0;
-            totalSize = 0;
-
-            try {
-                String prefix = config.prefix() != null ? config.prefix() : "";
-                ListObjectsV2Request.Builder requestBuilder = ListObjectsV2Request.builder()
-                        .bucket(config.bucket())
-                        .prefix(prefix);
-
-                var response = s3Client.listObjectsV2(requestBuilder.build());
-
-                for (S3Object object : response.contents()) {
-                    if (object.key().endsWith(BYTES_SUFFIX)) {
-                        count++;
-                        totalSize += object.size();
-                    }
-                }
-
-                // Handle pagination
-                while (response.isTruncated()) {
-                    response = s3Client.listObjectsV2(requestBuilder
-                            .continuationToken(response.nextContinuationToken())
-                            .build());
-                    for (S3Object object : response.contents()) {
-                        if (object.key().endsWith(BYTES_SUFFIX)) {
-                            count++;
-                            totalSize += object.size();
-                        }
-                    }
-                }
-
-                cachedBlobCount.set(count);
-                cachedTotalSize.set(totalSize);
-            } catch (software.amazon.awssdk.core.exception.SdkException e) {
-                // Return zeros if S3 is unreachable
-                return new BlobStoreMetrics(0, 0, null);
-            }
-        }
-
-        // S3 has no concept of "available space"
-        return new BlobStoreMetrics(count, totalSize, null);
+    public Optional<Long> availableSpace() {
+        return Optional.empty();
     }
 
     @Override
-    public void compact() {
-        // No-op: S3 has no soft-delete mechanism
+    public void visit(BlobStoreVisitor visitor) {
+        try {
+            forEachObject("", new Listing(visitor));
+        } catch (SdkException e) {
+            throw new MegaRepoException("S3 error while listing blobs: " + e.getMessage(), e);
+        }
+    }
+
+    /** Sorts the objects by what they are. S3 lists them by name, so a blob comes before its properties. */
+    private final class Listing implements Consumer<S3Object> {
+
+        private final BlobStoreVisitor visitor;
+        private String lastBlob;
+
+        Listing(BlobStoreVisitor visitor) {
+            this.visitor = visitor;
+        }
+
+        @Override
+        public void accept(S3Object object) {
+            String objectName = object.key().substring(config.resolveKey("", "").length());
+            Matcher blobName = BLOB_NAME.matcher(objectName);
+            if (!blobName.matches()) {
+                if (!objectName.startsWith(INSTALLATIONS)) {
+                    visitor.foreign(objectName, object.size());
+                }
+                return;
+            }
+            String uuid = blobName.group(1);
+            if (blobName.group(2).equals(BYTES_SUFFIX)) {
+                lastBlob = uuid;
+                visitor.blob(uuid, object.size(), object.lastModified());
+            } else if (!uuid.equals(lastBlob) && !exists(new BlobRef(name, uuid))
+                    && visitor.remains(objectName, object.size(), object.lastModified())) {
+                deleteObject(object.key());
+            }
+        }
+    }
+
+    private void forEachObject(String prefix, Consumer<S3Object> action) {
+        String continuationToken = null;
+        do {
+            ListObjectsV2Response page = s3Client.listObjectsV2(ListObjectsV2Request.builder()
+                    .bucket(config.bucket())
+                    .prefix(config.resolveKey(prefix, ""))
+                    .continuationToken(continuationToken)
+                    .build());
+            page.contents().forEach(action);
+            continuationToken = Boolean.TRUE.equals(page.isTruncated()) ? page.nextContinuationToken() : null;
+        } while (continuationToken != null);
+    }
+
+    @Override
+    public Set<String> register(String installationId) {
+        try {
+            Set<String> notes = notes();
+            if (notes.contains(installationId)) {
+                return notes;
+            }
+            s3Client.putObject(putRequest(config.resolveKey(INSTALLATIONS + installationId, ""), "text/plain"),
+                    RequestBody.empty());
+            return notes();
+        } catch (SdkException e) {
+            throw new MegaRepoException("S3 error while registering in the bucket: " + e.getMessage(), e);
+        }
+    }
+
+    private Set<String> notes() {
+        Set<String> notes = new HashSet<>();
+        forEachObject(INSTALLATIONS, object ->
+                notes.add(object.key().substring(object.key().lastIndexOf('/') + 1)));
+        return notes;
     }
 
     /**
