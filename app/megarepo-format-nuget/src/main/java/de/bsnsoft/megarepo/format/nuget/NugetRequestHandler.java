@@ -27,6 +27,8 @@ import de.bsnsoft.megarepo.format.nuget.push.NugetPushHandler;
 import de.bsnsoft.megarepo.format.nuget.search.NugetSearchService;
 import de.bsnsoft.megarepo.format.nuget.index.ServiceIndexGenerator;
 import de.bsnsoft.megarepo.format.nuget.v2.NugetV2FeedGenerator;
+import de.bsnsoft.megarepo.repository.DownloadTracker;
+import de.bsnsoft.megarepo.repository.RepositoryMetrics;
 import de.bsnsoft.megarepo.repository.proxy.ProxyCacheChecker;
 import de.bsnsoft.megarepo.repository.proxy.ProxyFetchService;
 import de.bsnsoft.megarepo.repository.proxy.RemoteHttpClient;
@@ -101,6 +103,9 @@ public class NugetRequestHandler implements FormatRequestHandler {
 
     @Autowired(required = false)
     private ProxyCacheChecker proxyCacheChecker;
+
+    @Autowired(required = false)
+    private DownloadTracker downloadTracker;
 
     @Autowired(required = false)
     private UpstreamServiceIndexResolver upstreamResolver;
@@ -381,6 +386,7 @@ public class NugetRequestHandler implements FormatRequestHandler {
                             : proxyCacheChecker.isExpired(asset, repo));
             if (!expired) {
                 log.debug("NuGet proxy cache hit for repo={} path={}", repo.name(), path);
+                RepositoryMetrics.countCacheHit();
                 return serveCachedAsset(repo, asset);
             }
         }
@@ -411,6 +417,7 @@ public class NugetRequestHandler implements FormatRequestHandler {
             boolean expired = proxyCacheChecker != null && proxyCacheChecker.isMetadataExpired(asset, repo);
             if (!expired) {
                 log.debug("NuGet proxy registration cache hit for repo={} path={}", repo.name(), path);
+                RepositoryMetrics.countCacheHit();
                 return serveCachedAsset(repo, asset);
             }
         }
@@ -677,8 +684,9 @@ public class NugetRequestHandler implements FormatRequestHandler {
         }
 
         Blob blob = blobOpt.get();
-        asset.setLastDownloaded(Instant.now());
-        assetRepository.save(asset);
+        if (downloadTracker != null) {
+            downloadTracker.recordDownload(asset);
+        }
 
         String contentType = asset.getContentType() != null ? asset.getContentType() : DEFAULT_CONTENT_TYPE;
         long size = asset.getSize() != null ? asset.getSize() : blob.properties().size();

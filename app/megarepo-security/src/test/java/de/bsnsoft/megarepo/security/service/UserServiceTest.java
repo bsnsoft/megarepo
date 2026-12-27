@@ -7,6 +7,10 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -72,7 +76,8 @@ class UserServiceTest {
         when(userJpaRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
 
         UserEntity created =
-                userService.createUser("testuser", "Test", "User", "test@example.com", "plaintext", Set.of("nx-viewer"));
+                userService.createUser(
+                        "testuser", "Test", "User", "test@example.com", "plaintext", "ACTIVE", Set.of("nx-viewer"));
 
         assertNotNull(created.getPasswordHash());
         assertTrue(passwordEncoder.matches("plaintext", created.getPasswordHash()));
@@ -90,7 +95,7 @@ class UserServiceTest {
 
         assertThrows(
                 IllegalArgumentException.class,
-                () -> userService.createUser("existing", "E", "X", "e@x.com", "pass", Set.of()));
+                () -> userService.createUser("existing", "E", "X", "e@x.com", "pass", "ACTIVE", Set.of()));
     }
 
     @Test
@@ -151,7 +156,8 @@ class UserServiceTest {
                     () -> userService.changePasswordWithVerification("admin", "current-password", published));
             assertThrows(
                     IllegalArgumentException.class,
-                    () -> userService.createUser("new", "N", "U", "n@example.com", published, Set.of("nx-viewer")));
+                    () -> userService.createUser(
+                            "new", "N", "U", "n@example.com", published, "ACTIVE", Set.of("nx-viewer")));
         }
 
         assertUnchanged(existing, "current-password", UserStatus.CHANGE_PASSWORD);
@@ -195,6 +201,45 @@ class UserServiceTest {
         userService.changePassword("alice", "a-password-of-my-own");
 
         assertEquals(List.of(new PasswordChangedEvent("alice")), events);
+    }
+
+    /**
+     * The login reads the stored value with {@code UserStatus.valueOf}. The web UI sent
+     * "active", which was stored like that, and the account could not log in any more.
+     */
+    @ParameterizedTest
+    @CsvSource({
+        "active, ACTIVE", "ACTIVE, ACTIVE", "Disabled, DISABLED", "locked, LOCKED",
+        "changepassword, CHANGE_PASSWORD", "change_password, CHANGE_PASSWORD"
+    })
+    void status_isStoredInOneForm(String sent, String stored) {
+        authenticateAsAdmin();
+        UserEntity existing = userWithPassword("alice", "current-password", UserStatus.ACTIVE);
+        existing.setRoles(Set.of());
+        when(userJpaRepository.findById("alice")).thenReturn(Optional.of(existing));
+        when(userJpaRepository.save(any())).thenAnswer(invocation -> invocation.getArgument(0));
+
+        assertEquals(stored, userService.updateUser("alice", "A", "L", "a@x.com", sent, Set.of()).getStatus());
+        assertEquals(
+                stored, userService.createUser("bob", "B", "O", "b@x.com", "secret123", sent, Set.of()).getStatus());
+    }
+
+    @ParameterizedTest
+    @NullSource
+    @ValueSource(strings = {"", "enabled", "activated"})
+    void unknownStatus_isRefused(String status) {
+        authenticateAsAdmin();
+        UserEntity existing = userWithPassword("alice", "current-password", UserStatus.ACTIVE);
+        existing.setRoles(Set.of());
+        when(userJpaRepository.findById("alice")).thenReturn(Optional.of(existing));
+
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> userService.updateUser("alice", "A", "L", "a@x.com", status, Set.of()));
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> userService.createUser("bob", "B", "O", "b@x.com", "secret123", status, Set.of()));
+        assertUnchanged(existing, "current-password", UserStatus.ACTIVE);
     }
 
     private UserEntity userWithPassword(String userId, String password, UserStatus status) {

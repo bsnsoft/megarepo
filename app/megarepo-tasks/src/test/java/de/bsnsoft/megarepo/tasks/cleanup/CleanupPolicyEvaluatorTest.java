@@ -85,6 +85,24 @@ class CleanupPolicyEvaluatorTest {
         assertFalse(evaluator.shouldDelete(policy, asset));
     }
 
+    /**
+     * The date is written once a day. A file downloaded an hour ago can carry yesterday's
+     * date, and "not downloaded for a day" must not delete it.
+     */
+    @Test
+    void shouldDelete_lastDownloaded_allowsForTheResolutionOfTheDate() {
+        var asset = createAsset("com/example/lib-1.0.jar");
+
+        asset.setLastDownloaded(Instant.now().minus(47, ChronoUnit.HOURS));
+        assertFalse(evaluator.shouldDelete(createPolicy(Map.of("lastDownloaded", 1)), asset));
+        asset.setLastDownloaded(Instant.now().minus(49, ChronoUnit.HOURS));
+        assertTrue(evaluator.shouldDelete(createPolicy(Map.of("lastDownloaded", 1)), asset));
+
+        // 0 days means every file, however recent.
+        asset.setLastDownloaded(Instant.now().minus(1, ChronoUnit.MINUTES));
+        assertTrue(evaluator.shouldDelete(createPolicy(Map.of("lastDownloaded", 0)), asset));
+    }
+
     @Test
     void shouldDelete_lastDownloaded_oldDownload_returnsTrue() {
         var policy = createPolicy(Map.of("lastDownloaded", 30));

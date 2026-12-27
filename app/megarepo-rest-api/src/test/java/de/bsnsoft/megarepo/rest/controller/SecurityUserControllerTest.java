@@ -72,11 +72,12 @@ class SecurityUserControllerTest {
     @Test
     void createUser_returns201() throws Exception {
         var request = new ApiCreateUser(
-                "newuser", "New", "User", "new@example.com", "secret123", "ACTIVE", List.of("nx-admin"));
+                "newuser", "New", "User", "new@example.com", "secret123", "DISABLED", List.of("nx-admin"));
 
         var savedEntity = createUserEntity("newuser", "New", "User", "new@example.com");
         savedEntity.setRoles(Set.of("nx-admin"));
-        when(userService.createUser(anyString(), anyString(), anyString(), anyString(), anyString(), any()))
+        when(userService.createUser(
+                        anyString(), anyString(), anyString(), anyString(), anyString(), anyString(), any()))
                 .thenReturn(savedEntity);
 
         mockMvc.perform(post("/api/v1/security/users")
@@ -90,7 +91,7 @@ class SecurityUserControllerTest {
                 .andExpect(jsonPath("$.emailAddress").value("new@example.com"));
 
         verify(userService).createUser(
-                eq("newuser"), eq("New"), eq("User"), eq("new@example.com"), eq("secret123"), any());
+                eq("newuser"), eq("New"), eq("User"), eq("new@example.com"), eq("secret123"), eq("DISABLED"), any());
     }
 
     @Test

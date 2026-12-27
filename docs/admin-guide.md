@@ -252,6 +252,42 @@ megarepo:
     default-path: ./data/blobs/default  # File system path for the default blob store
 ```
 
+### Audit Log
+
+```yaml
+megarepo:
+  audit:
+    retention-days: 180   # 0 keeps all entries
+    queue-capacity: 10000 # entries that may wait to be written
+```
+
+Downloads, uploads, deletions and proxy fetches are recorded in the table `audit_log`. The
+task "Purge old audit log entries" deletes entries older than `retention-days`
+(`MEGAREPO_AUDIT_RETENTION_DAYS`) every day at 04:00 UTC, and not before 24 hours have
+passed since the installation or upgrade that introduced it.
+
+Entries are written in the background, so they appear a moment after the request. When the
+queue is full, requests wait for their entry to be written instead; entries are not
+dropped. An orderly shutdown writes what is waiting. If the process is killed, the entries
+of the last moment are lost.
+
+### Background Tasks
+
+```yaml
+megarepo:
+  tasks:
+    lease-duration: 5m  # at least 10s
+```
+
+A task runs in one instance at a time, also if several instances share the database. While
+it runs, its state is `RUNNING`. If the instance dies, the task stays locked for up to
+`lease-duration` and then starts again; a longer task extends its lock itself.
+
+A task that fails shows `ERROR` with the reason, and runs again at its next scheduled time.
+Tasks of the same type exclude each other. "Run" and `POST /api/v1/tasks/{id}/run` start a
+task in the background and answer at once, with `409` if it is running already. "Stop" asks
+the task to end; until it has, its state is `STOPPING`.
+
 ### Proxy Settings
 
 ```yaml
@@ -437,6 +473,9 @@ On first run (empty database), MegaRepo automatically creates:
 - Cleanup repositories: daily at 01:00
 - Compact blob store: daily at 02:00
 - Purge negative cache: every 15 minutes
+- Purge old audit log entries: daily at 04:00, see [Audit Log](#audit-log)
+
+All times are UTC.
 
 ---
 
@@ -473,12 +512,16 @@ curl -X POST http://localhost:8080/api/v1/security/users \
     "userId": "deployer",
     "firstName": "CI",
     "lastName": "Deployer",
-    "email": "deployer@example.com",
+    "emailAddress": "deployer@example.com",
     "password": "s3curePassw0rd",
     "status": "ACTIVE",
     "roles": ["nx-anonymous"]
   }'
 ```
+
+The status is one of `ACTIVE`, `CHANGE_PASSWORD` (has to choose a new password in the web
+UI), `LOCKED` and `DISABLED` (both cannot log in). Upper and lower case do not matter; an
+unknown status is refused with `400`.
 
 ### Creating Custom Roles
 
@@ -913,6 +956,7 @@ docker compose logs -f megarepo
 ### Metrics
 
 The `/api/v1/metrics` endpoint provides repository and system metrics for monitoring dashboards.
+For Prometheus and Grafana, see [monitoring.md](monitoring.md).
 
 ---
 

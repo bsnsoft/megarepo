@@ -4,9 +4,11 @@ import de.bsnsoft.megarepo.database.entity.AuditLogEntity;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.List;
@@ -38,4 +40,19 @@ public interface AuditLogJpaRepository extends JpaRepository<AuditLogEntity, Lon
             + "WHERE a.timestamp > :since "
             + "AND a.userId IS NOT NULL AND a.userId <> 'anonymous'")
     int countDistinctActiveUsers(@Param("since") Instant since);
+
+    /**
+     * Deletes the oldest entries from before {@code cutoff}, at most {@code limit} of
+     * them, in a transaction of their own.
+     *
+     * @return how many were deleted
+     */
+    @Modifying
+    @Transactional
+    @Query(value = """
+            DELETE FROM audit_log
+            WHERE id IN (
+                SELECT id FROM audit_log WHERE timestamp < :cutoff ORDER BY timestamp LIMIT :limit)
+            """, nativeQuery = true)
+    int deleteOldest(@Param("cutoff") Instant cutoff, @Param("limit") int limit);
 }

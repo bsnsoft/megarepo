@@ -95,7 +95,6 @@ class RawRequestHandlerTest {
         when(assetRepository.findByRepositoryIdAndPath(REPO_ID, "test.txt")).thenReturn(Optional.of(asset));
         when(blobStoreManager.get(BLOB_STORE_NAME)).thenReturn(blobStore);
         when(blobStore.get(any(BlobRef.class))).thenReturn(Optional.of(blob));
-        when(assetRepository.save(any(AssetEntity.class))).thenReturn(asset);
 
         var response = handler.handleHostedGet(REPO_CONFIG, "test.txt", request);
 

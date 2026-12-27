@@ -2,7 +2,39 @@
 
 ## Unreleased
 
+### Changed
+- **Audit log entries are deleted after 180 days** — the audit log grew forever. A daily
+  task deletes older entries, those from before the upgrade included, for the first time
+  24 hours after the upgrade. `megarepo.audit.retention-days`
+  (`MEGAREPO_AUDIT_RETENTION_DAYS`) changes the limit, `0` keeps everything. See
+  [docs/upgrade-guide.md](docs/upgrade-guide.md#audit-log-entries-are-deleted-after-180-days).
+- **Tasks run in the background** — `POST /api/v1/tasks/{id}/run` answers at once instead of
+  when the task has ended, and with `409` if it is running already. The tasks page follows a
+  running task and shows why the last run failed.
+
 ### Fixed
+- **Downloads could undo uploads** — every download saved the whole asset to note its date,
+  and with it the content as it was when the download started. An upload of the same file at
+  that moment was lost: a new `maven-metadata.xml` or SNAPSHOT pointed to the old content
+  again, without an error anywhere. Downloads write only the date now, once a day per file,
+  and no longer wait for that or for their audit entry. Cleanup policies with "last
+  downloaded" allow for this and delete a file up to a day later than before.
+- **Background tasks** — a running task was shown as waiting, "Stop" did not stop it, several
+  instances on one database ran each task several times, and a task that failed in the
+  database started again every minute. The state is now visible while the task runs and locks
+  it against other instances; a failed task waits for its next scheduled time; the lock of an
+  instance that died ends after five minutes (`megarepo.tasks.lease-duration`).
+- **Cleanup policies** — a run skipped about as many files as it deleted, so it took several
+  days to catch up. It also deleted content that another file still used, as Docker images do
+  that share a layer, and deleted it before the entry in the database was gone, so that an
+  interrupted run left files without content behind.
+- **Monitoring counters** — downloads, uploads and proxy cache hits and misses were always 0
+  in `/actuator/prometheus`. `docs/monitoring.md` called the gauge for the used storage
+  `megarepo_storage_bytes_total`; its name is `megarepo_storage_bytes`.
+- **Accounts locked out by the user dialog** — changing the status of an account in the web UI
+  made it impossible to log in, even when it was set to active, and the status chosen for a
+  new account was ignored. Both work, and the upgrade repairs accounts that were affected.
+  The API accepts the status in upper or lower case and refuses an unknown one with `400`.
 - **Uploads with `curl --data-binary` are no longer stored empty** — curl labels
   such a body `application/x-www-form-urlencoded`, and for PUT and PATCH a Spring
   filter parsed it as a form before the repository saw it. The request was answered

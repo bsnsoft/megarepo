@@ -6,9 +6,25 @@ import ErrorState from '../../components/ErrorState';
 import Badge from '../../components/Badge';
 import ConfirmDialog from '../../components/ConfirmDialog';
 import { useToast } from '../../components/Toast';
-import type { ApiUser, RoleXO } from '../../types/api';
+import type { ApiUser, RoleXO, UserStatus } from '../../types/api';
 
 type UserRow = ApiUser & Record<string, unknown>;
+
+const STATUSES: Record<UserStatus, { label: string; variant: 'success' | 'warning' | 'danger' | 'default' }> = {
+  ACTIVE: { label: 'Active', variant: 'success' },
+  CHANGE_PASSWORD: { label: 'Password Change Required', variant: 'warning' },
+  LOCKED: { label: 'Locked', variant: 'danger' },
+  DISABLED: { label: 'Disabled', variant: 'danger' },
+};
+
+/** A status this version does not know is shown as it is. */
+function describeStatus(status: UserStatus) {
+  return STATUSES[status] ?? { label: status, variant: 'default' };
+}
+
+const statusOptions = Object.entries(STATUSES).map(([value, { label }]) => (
+  <option key={value} value={value}>{label}</option>
+));
 
 interface CreateUserForm {
   userId: string;
@@ -16,7 +32,7 @@ interface CreateUserForm {
   firstName: string;
   lastName: string;
   emailAddress: string;
-  status: 'active' | 'disabled';
+  status: UserStatus;
   roles: string[];
 }
 
@@ -26,33 +42,15 @@ const emptyUserForm: CreateUserForm = {
   firstName: '',
   lastName: '',
   emailAddress: '',
-  status: 'active',
+  status: 'ACTIVE',
   roles: [],
 };
-
-function statusLabel(status: string): string {
-  const map: Record<string, string> = {
-    active: 'Active',
-    disabled: 'Disabled',
-    locked: 'Locked',
-    CHANGE_PASSWORD: 'Password Change Required',
-    changepassword: 'Password Change Required',
-  };
-  return map[status] || status;
-}
-
-function statusVariant(status: string): 'success' | 'warning' | 'danger' | 'default' {
-  if (status === 'active') return 'success';
-  if (status === 'CHANGE_PASSWORD' || status === 'changepassword') return 'warning';
-  if (status === 'disabled' || status === 'locked') return 'danger';
-  return 'default';
-}
 
 interface EditUserForm {
   firstName: string;
   lastName: string;
   emailAddress: string;
-  status: 'active' | 'disabled';
+  status: UserStatus;
   roles: string[];
 }
 
@@ -167,7 +165,7 @@ export default function UsersPage() {
       firstName: user.firstName,
       lastName: user.lastName,
       emailAddress: user.emailAddress,
-      status: user.status as 'active' | 'disabled',
+      status: user.status,
       roles: [...user.roles],
     });
   }
@@ -246,8 +244,8 @@ export default function UsersPage() {
         sortable: true,
         width: '180px',
         render: (row) => (
-          <Badge variant={statusVariant(row.status)}>
-            {statusLabel(row.status)}
+          <Badge variant={describeStatus(row.status).variant}>
+            {describeStatus(row.status).label}
           </Badge>
         ),
       },
@@ -434,11 +432,10 @@ export default function UsersPage() {
                 <label className="block text-sm font-medium text-gray-700 mb-1.5">Status</label>
                 <select
                   value={createForm.status}
-                  onChange={(e) => setCreateForm({ ...createForm, status: e.target.value as 'active' | 'disabled' })}
+                  onChange={(e) => setCreateForm({ ...createForm, status: e.target.value as UserStatus })}
                   className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm text-gray-700 bg-white focus:outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600 transition-colors"
                 >
-                  <option value="active">Active</option>
-                  <option value="disabled">Disabled</option>
+                  {statusOptions}
                 </select>
               </div>
 
@@ -544,11 +541,10 @@ export default function UsersPage() {
                 <label className="block text-sm font-medium text-gray-700 mb-1.5">Status</label>
                 <select
                   value={editForm.status}
-                  onChange={(e) => setEditForm({ ...editForm, status: e.target.value as 'active' | 'disabled' })}
+                  onChange={(e) => setEditForm({ ...editForm, status: e.target.value as UserStatus })}
                   style={{ border: '1px solid #d1d5db', borderRadius: '0.375rem', padding: '0.5rem 0.75rem', width: '100%', fontSize: '0.875rem', color: '#374151', backgroundColor: '#fff', outline: 'none' }}
                 >
-                  <option value="active">Active</option>
-                  <option value="disabled">Disabled</option>
+                  {statusOptions}
                 </select>
               </div>
 
