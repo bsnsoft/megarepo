@@ -98,6 +98,8 @@ public class VerifiedPasswords {
      * <p>A build starts with many requests at once. If they bring the same password, one of them
      * has it checked and the others wait for that.
      *
+     * @param userId the name as it was typed. An account has exactly this name: in another spelling
+     *     it is another account, also if a directory finds the same entry for both
      * @param check says for which account the password is right, or throws
      */
     public Login findOrCheck(String userId, String password, Supplier<Login> check) {

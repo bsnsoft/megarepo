@@ -183,6 +183,28 @@ class LdapAwareAuthenticationProviderTest {
         verify(directory, times(1)).authenticate("jdoe", DIRECTORY_PASSWORD);
     }
 
+    /** A directory finds its entry in any spelling. Here each spelling is an account of its own. */
+    @Test
+    void aNameInAnotherSpellingIsCheckedOnceAsWellAndNotTakenForTheFirst() {
+        List<String> spellings = List.of("max.muster", "Max.Muster");
+        spellings.forEach(name -> directoryKnows(name, Set.of()));
+        when(users.save(any())).thenAnswer(call -> {
+            UserEntity created = call.getArgument(0);
+            when(users.findById(created.getUserId())).thenReturn(Optional.of(created));
+            return created;
+        });
+
+        for (int i = 0; i < 20; i++) {
+            for (String name : spellings) {
+                assertThat(authenticate(name, DIRECTORY_PASSWORD).getName()).isEqualTo(name);
+            }
+        }
+
+        for (String name : spellings) {
+            verify(directory, times(1)).authenticate(name, DIRECTORY_PASSWORD);
+        }
+    }
+
     @Test
     void aNameUnknownHereIsCreatedFromTheDirectory() {
         directoryKnows("newcomer", Set.of());
