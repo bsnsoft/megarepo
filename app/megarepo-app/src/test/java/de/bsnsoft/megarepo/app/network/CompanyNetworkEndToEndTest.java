@@ -124,7 +124,8 @@ class CompanyNetworkEndToEndTest extends HostedRepositoryTestBase {
                 .isBetween(200, 201);
 
         assertThat(jdbc.queryForObject(
-                "SELECT created_by_ip FROM assets WHERE path LIKE '%a.txt' AND created_by_ip IS NOT NULL", String.class))
+                "SELECT a.created_by_ip FROM assets a JOIN repositories r ON r.id = a.repository_id "
+                        + "WHERE r.name = 'company-raw'", String.class))
                 .isEqualTo("192.0.2.70");
     }
 

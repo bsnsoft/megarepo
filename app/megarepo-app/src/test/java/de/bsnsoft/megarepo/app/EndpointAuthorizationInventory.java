@@ -541,7 +541,7 @@ final class EndpointAuthorizationInventory {
                     "/api/v1/repositories/{name}",
                     Enforced.EDIT_SETTINGS,
                     "Updating a repository, the other half of that documented bootstrap. Same reservation "
-                            + "as the create above."),
+                            + "as the create above. Includes the routing rule a proxy uses."),
             authenticated(
                     HttpMethod.GET,
                     "/api/v1/repositories/{name}/members",
@@ -593,7 +593,8 @@ final class EndpointAuthorizationInventory {
                     "/api/v1/security/ssl/**",
                     "The TLS truststore. Adding a CA here makes this instance trust the certificates that "
                             + "CA issues, so a writer can make a machine-in-the-middle proxy look legitimate "
-                            + "to every outbound proxy-repository fetch."),
+                            + "to every outbound proxy-repository fetch. Confirming a certificate that is "
+                            + "stored already (PUT /truststore/{id}) has the same effect."),
             adminSubtree(
                     "/api/v1/security/nvd-firewall/**",
                     "The older NVD-based firewall surface: the vulnerability inventory, the whitelist, and "
@@ -632,7 +633,10 @@ final class EndpointAuthorizationInventory {
                     "/api/v1/system/**",
                     "Outbound HTTP proxy settings, which carry stored proxy credentials, and license "
                             + "administration. A writer can route all outbound repository traffic through a "
-                            + "host of their choosing. The license read is carved out above."),
+                            + "host of their choosing. Also /network: the private networks that upstreams may be "
+                            + "in and the reverse proxies whose headers are believed, so a writer could point a "
+                            + "proxy repository at internal services or forge the address in the audit log. "
+                            + "The license read is carved out above."),
             adminSubtree(
                     "/api/v1/tasks/**",
                     "Scheduled tasks: the list, the schedule, and the run and stop triggers. POST /{id}/run "
@@ -655,7 +659,9 @@ final class EndpointAuthorizationInventory {
             adminSubtree(
                     "/api/v1/routing-rules/**",
                     "Whether a request may reach a repository's upstream at all. A writer can block or "
-                            + "divert resolution for chosen coordinate patterns."),
+                            + "divert resolution for chosen coordinate patterns, in every repository that uses "
+                            + "the rule. Which one uses it is part of the settings of that repository: "
+                            + "assigning a rule takes edit on those, see PUT /api/v1/repositories/{name}."),
             adminSubtree(
                     "/api/v1/audit/**",
                     "The audit log and its CSV/JSON export of up to 10,000 rows. Gated for what it contains "
