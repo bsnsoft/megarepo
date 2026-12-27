@@ -154,7 +154,7 @@ public class NugetPushHandler {
         Optional<AssetEntity> existing = assetRepository.findByRepositoryIdAndPath(repo.id(), nupkgPath);
         if (existing.isPresent() && existing.get().getBlobRef() != null) {
             return new ErrorResponse(409,
-                    "Package %s %s already exists in repository %s".formatted(metadata.id(), version, repo.name()));
+                    "Package %s %s already exists in repository %s".formatted(metadata.id(), version, repo.displayName()));
         }
         firewall.check(repo, nupkgPath,
                 new ComponentCoordinates(null, idLower, version, Map.of()), () -> null);

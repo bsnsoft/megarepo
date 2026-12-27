@@ -10,6 +10,8 @@ import de.bsnsoft.megarepo.core.format.FormatResponse.ErrorResponseWithHeaders;
 import de.bsnsoft.megarepo.core.format.FormatResponse.NotFoundResponse;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.core.repository.RepositoryType;
+import de.bsnsoft.megarepo.core.security.CallerPermissions;
+import de.bsnsoft.megarepo.repository.hosted.WritePolicyGuard;
 import de.bsnsoft.megarepo.repository.proxy.UpstreamPatience;
 import jakarta.servlet.http.HttpServletRequest;
 import de.bsnsoft.megarepo.repository.routing.RoutingRules;
@@ -56,6 +58,9 @@ class GroupHandlerTest {
     private RoutingRules routingRules;
 
     @Mock
+    private CallerPermissions caller;
+
+    @Mock
     private FormatRegistry formatRegistry;
 
     @Mock
@@ -79,7 +84,8 @@ class GroupHandlerTest {
         lenient().when(formatRegistry.getPlugin("maven2")).thenReturn(formatPlugin);
         lenient().when(formatPlugin.getRequestHandler()).thenReturn(formatRequestHandler);
         lenient().when(formatRequestHandler.refusal(any(), any())).thenAnswer(call -> call.getArgument(1));
-        groupHandler = new GroupHandler(groupMemberResolver, formatRegistry, routingRules, Duration.ofSeconds(10));
+        lenient().when(caller.mayKnow(any())).thenReturn(true);
+        groupHandler = new GroupHandler(groupMemberResolver, formatRegistry, routingRules, caller, Duration.ofSeconds(10));
         groupRepo = new RepositoryConfig(
                 UUID.randomUUID(), "my-group", "maven2", RepositoryType.GROUP, true, "default", Map.of());
         hostedMember1 = new RepositoryConfig(
@@ -578,5 +584,54 @@ class GroupHandlerTest {
         assertInstanceOf(ErrorResponse.class, result);
         ErrorResponse error = (ErrorResponse) result;
         assertEquals(405, error.statusCode());
+    }
+
+    /** The caller gets the names they may know, and how many others there are. */
+    @Test
+    void handleGet_namesOnlyMembersTheCallerMayKnow() {
+        var secondProxy = new RepositoryConfig(
+                UUID.randomUUID(), "proxy-second", "maven2", RepositoryType.PROXY, true, "default", Map.of());
+        givenMembers(proxyMember, secondProxy);
+        when(formatRequestHandler.handleProxyGet(any(), eq(JAR), any())).thenReturn(new ErrorResponse(502, "down"));
+
+        when(caller.mayKnow("proxy-central")).thenReturn(false);
+        assertEquals("'%s' not found in group 'my-group', but these members could not be asked: proxy-second, 1 more"
+                .formatted(JAR), message(groupHandler.handleGet(groupRepo, JAR, request).response()));
+
+        when(caller.mayKnow("proxy-second")).thenReturn(false);
+        assertEquals("'%s' not found in group 'my-group', but these members could not be asked: 2 members"
+                .formatted(JAR), message(groupHandler.handleGet(groupRepo, JAR, request).response()));
+    }
+
+    @Test
+    void handleGet_whatAMemberSaysHasTheNameOfTheGroup_ifTheCallerMayNotKnowIt() {
+        givenMembers(proxyMember, hostedMember1);
+        when(caller.mayKnow("proxy-central")).thenReturn(false);
+        when(formatRequestHandler.handleProxyGet(any(), eq(JAR), any())).thenAnswer(call ->
+                new ErrorResponse(403, "refused by " + call.<RepositoryConfig>getArgument(0).displayName()));
+
+        GroupHandler.GroupResponse result = groupHandler.handleGet(groupRepo, JAR, request);
+
+        assertEquals("refused by my-group", message(result.response()));
+        assertEquals("proxy-central", result.servedBy().name(), "for the log and the firewall");
+    }
+
+    @Test
+    void handlePut_whoMayNotReplaceIsToldOfThePermissionOnTheGroup() {
+        when(groupMemberResolver.getWritableMember(groupRepo)).thenReturn(Optional.of(hostedMember1));
+        when(request.getAttribute(any())).thenReturn(true);
+        when(formatRequestHandler.handleHostedPut(any(), eq(JAR), any())).thenAnswer(call -> new ErrorResponse(403,
+                WritePolicyGuard.replacingDeniedMessage(call.getArgument(0), "it is there")));
+
+        assertEquals("Replacing what is published in 'my-group' needs the permission 'edit' (it is there)",
+                message(groupHandler.handlePut(groupRepo, JAR, request)));
+    }
+
+    private static String message(FormatResponse response) {
+        return switch (response) {
+            case ErrorResponse error -> error.message();
+            case FormatResponse.ErrorResponseWithHeaders error -> error.message();
+            default -> throw new AssertionError(response);
+        };
     }
 }

@@ -643,7 +643,8 @@ Some rules to know:
   themselves; the same goes for uploads that a group passes on to a member. Therefore only
   somebody who may read a repository can put it into a group, and only somebody who may add
   and edit there can make it the writable member. Permission to change the settings of that
-  repository is enough for both.
+  repository is enough for both. Messages and headers do not name members to somebody who has no
+  permission for them; the log does.
 - **Anonymous access comes first for reading.** While it is on, everybody can download what the
   role of `anonymous` allows, whatever their own role says: Maven, for example, asks without
   credentials first. To keep a repository from being read, restrict that role as well, or
@@ -869,7 +870,8 @@ only sends it when it is certain.
   packuments, PyPI index pages, NuGet registrations and NuGet search come from the first
   member that has them. If a proxy could not be asked, the document is still served, with
   the header `X-MegaRepo-Incomplete: <members>` and `Cache-Control: no-store`, and MegaRepo
-  logs a warning: it may be missing versions.
+  logs a warning: it may be missing versions. The header counts members that the caller may not know
+  instead of naming them.
 - **Groups in groups** are resolved. An inner group stands for its members at its position,
   a repository reachable twice is asked once, and groups that contain each other do no harm.
 

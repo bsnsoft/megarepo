@@ -5,6 +5,7 @@ import de.bsnsoft.megarepo.repository.firewall.identity.ComponentIdentity;
 
 import java.util.List;
 import java.util.UUID;
+import java.util.function.Predicate;
 
 /**
  * What one evaluation saw, and — on the enforcement path — what it decided.
@@ -99,6 +100,23 @@ public record FirewallEvaluation(
         return new FirewallEvaluation(
                 repositoryId, repositoryName, path, settings, identity, findings, outcome,
                 preExisting, newDecision);
+    }
+
+    /**
+     * The evaluation as somebody may read it who knows only some of the repositories. Whoever has
+     * asked a group and may not know the member that answered gets the name of the group instead.
+     *
+     * @param viaRepository the group, or null if the repository was asked directly
+     */
+    public FirewallEvaluation toldTo(Predicate<String> mayKnow, String viaRepository) {
+        return new FirewallEvaluation(
+                repositoryId,
+                viaRepository == null || mayKnow.test(repositoryName) ? repositoryName : viaRepository,
+                path, settings, identity, findings, outcome, preExisting,
+                new FirewallDecision(decision.blocked(), decision.reason(), decision.policyId(),
+                        decision.policyName(),
+                        decision.violations().stream().map(violation -> violation.toldTo(mayKnow)).toList(),
+                        decision.hold()));
     }
 
     /** How far the evaluation got. */

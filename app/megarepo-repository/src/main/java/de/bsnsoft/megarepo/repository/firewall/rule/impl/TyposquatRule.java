@@ -15,6 +15,7 @@ import de.bsnsoft.megarepo.repository.firewall.rule.corpus.CorpusEntry;
 import de.bsnsoft.megarepo.repository.firewall.rule.corpus.NameSkeleton;
 import org.springframework.stereotype.Component;
 
+import java.util.HashSet;
 import java.util.List;
 
 /**
@@ -197,11 +198,7 @@ public class TyposquatRule implements FirewallRule {
         if (best == null) {
             return FirewallRuleOutcome.notMatched();
         }
-        return FirewallRuleOutcome.matched(new FirewallRuleViolation(
-                FirewallRuleType.TYPOSQUAT,
-                settings.action(),
-                best.reason(context, purlType, namespace, name),
-                List.of()));
+        return FirewallRuleOutcome.matched(best.violation(settings, context, purlType, namespace, name));
     }
 
     /** Case 1: same namespace, name a near miss. */
@@ -361,24 +358,40 @@ public class TyposquatRule implements FirewallRule {
                     ? candidate : current;
         }
 
-        String reason(FirewallRuleContext context, String purlType, String namespace, String name) {
+        FirewallRuleViolation violation(
+                FirewallRuleSettings settings,
+                FirewallRuleContext context,
+                String purlType,
+                String namespace,
+                String name) {
+            var repositories = new HashSet<String>();
+            repositories.add(context.repositoryName());
+            String source = "this instance";
+            if (entry.exampleRepository() != null) {
+                repositories.add(entry.exampleRepository());
+                source = "'" + entry.exampleRepository() + "'";
+            }
+            return FirewallRuleViolation.naming(FirewallRuleType.TYPOSQUAT, settings.action(),
+                    reason("'" + context.repositoryName() + "'", source, purlType, namespace, name),
+                    new FirewallRuleViolation.Mentions(repositories,
+                            reason("a proxy repository", "this instance", purlType, namespace, name)));
+        }
+
+        private String reason(String proxy, String source, String purlType, String namespace, String name) {
             String requested = coordinate(purlType, namespace, name);
             String known = entry.coordinate();
             String held = entry.versions() == 1
                     ? "1 version"
                     : entry.versions() + " versions";
-            String source = entry.exampleRepository() == null
-                    ? "this instance"
-                    : "'" + entry.exampleRepository() + "'";
             String proximity = distance == 0
                     ? "differs only in look-alike characters or separators — both normalise to '%s'"
                             .formatted(normalised())
                     : "is %d edit%s away".formatted(distance, distance == 1 ? "" : "s");
 
             return ("Heuristic (name similarity, not a statement about the package): the %s of "
-                    + "'%s', proxied through '%s', %s from '%s', which %s already holds in %s. "
+                    + "'%s', proxied through %s, %s from '%s', which %s already holds in %s. "
                     + "A resemblance is a reason to check the coordinate, not proof of intent.")
-                    .formatted(subject(namespace, name), requested, context.repositoryName(),
+                    .formatted(subject(namespace, name), requested, proxy,
                             proximity, known, source, held);
         }
 

@@ -68,6 +68,9 @@
   and the log names them, see the
   [upgrade guide](docs/upgrade-guide.md#ldap-groups-also-take-roles-away). The directory is also
   asked before a session is renewed, so an open one does not keep a role for up to 30 days.
+- **Messages do not name members of a group** to somebody who may use the group but has no
+  permission for the member: error texts, `X-MegaRepo-Incomplete` and the page of a download that
+  the firewall has refused.
 - **The NVD API key is no longer readable** — the API returned it to administrators.
 
 ### Fixed

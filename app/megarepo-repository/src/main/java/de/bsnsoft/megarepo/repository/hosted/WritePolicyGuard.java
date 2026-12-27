@@ -35,7 +35,7 @@ public final class WritePolicyGuard {
     /** The refusal if the repository takes no uploads at all. */
     public static Optional<FormatResponse> refuseWrite(RepositoryConfig repo) {
         return repo.writePolicy() == WritePolicy.DENY
-                ? Optional.of(refusal("Repository is read only: " + repo.name()))
+                ? Optional.of(refusal("Repository is read only: " + repo.displayName()))
                 : Optional.empty();
     }
 
@@ -48,7 +48,7 @@ public final class WritePolicyGuard {
     public static Optional<FormatResponse> refuseStore(RepositoryConfig repo, Optional<AssetEntity> stored) {
         boolean replaces = stored.isPresent() && stored.get().getBlobRef() != null;
         if (replaces && repo.writePolicy() == WritePolicy.ALLOW_ONCE) {
-            return Optional.of(refusal("Repository does not allow updating assets: " + repo.name()
+            return Optional.of(refusal("Repository does not allow updating assets: " + repo.displayName()
                     + " (" + stored.get().getPath() + " already exists)"));
         }
         Optional<FormatResponse> refusal = refuseWrite(repo);
@@ -72,7 +72,7 @@ public final class WritePolicyGuard {
 
     /** What a caller is told who may publish in a repository, but not replace anything there. */
     public static String replacingDeniedMessage(RepositoryConfig repo, String reason) {
-        return "Replacing what is published in '%s' needs the permission 'edit' (%s)".formatted(repo.name(), reason);
+        return "Replacing what is published in '%s' needs the permission 'edit' (%s)".formatted(repo.displayName(), reason);
     }
 
     private static FormatResponse replacingDenied(RepositoryConfig repo, String reason) {

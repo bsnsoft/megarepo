@@ -8,6 +8,7 @@ import de.bsnsoft.megarepo.core.format.FormatResponse.CreatedResponse;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfigService;
 import de.bsnsoft.megarepo.core.repository.RepositoryType;
+import de.bsnsoft.megarepo.core.security.CallerPermissions;
 import de.bsnsoft.megarepo.database.entity.AnonymousAccessSettingsEntity;
 import de.bsnsoft.megarepo.database.entity.UserEntity;
 import de.bsnsoft.megarepo.database.repository.AnonymousAccessJpaRepository;
@@ -651,7 +652,8 @@ class AnonymousAccessAuthorizationTest {
                     mock(FirewallDownloadObserver.class),
                     mock(FirewallEnforcementService.class),
                     mock(FirewallBlockProperties.class),
-                    mock(RoutingRules.class));
+                    mock(RoutingRules.class),
+                    mock(CallerPermissions.class));
         }
 
         @Bean

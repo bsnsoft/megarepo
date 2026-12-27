@@ -10,6 +10,7 @@ import de.bsnsoft.megarepo.core.format.FormatResponse.ErrorResponseWithHeaders;
 import de.bsnsoft.megarepo.core.network.OutboundNetwork;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.core.repository.RepositoryType;
+import de.bsnsoft.megarepo.core.security.CallerPermissions;
 import de.bsnsoft.megarepo.core.security.RepositoryAction;
 import de.bsnsoft.megarepo.repository.group.GroupHandler;
 import de.bsnsoft.megarepo.repository.group.GroupHandler.GroupResponse;
@@ -40,6 +41,7 @@ import java.util.stream.StreamSupport;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
@@ -55,6 +57,7 @@ class DockerGroupTest extends DockerRegistryTest {
     private final List<String> asked = new CopyOnWriteArrayList<>();
     private HttpServer forwardProxy;
 
+    private final CallerPermissions caller = mock(CallerPermissions.class);
     private RepositoryConfig second;
     private RepositoryConfig hub;
     private RepositoryConfig group;
@@ -62,13 +65,14 @@ class DockerGroupTest extends DockerRegistryTest {
 
     @BeforeEach
     void createGroup() {
+        when(caller.mayKnow(any())).thenReturn(true);
         second = repository("docker-second", RepositoryType.HOSTED, Map.of());
         hub = repository("docker-hub", RepositoryType.PROXY, Map.of("proxy", Map.of("remoteUrl", "http://hub.example")));
         group = group(Map.of("group", Map.of("writableMember", "docker-second")), hosted, second, hub);
         var formats = new FormatRegistry();
         formats.register(new DockerFormatPlugin(registry, new DockerCoordinateExtractor()));
         groups = new GroupHandler(
-                new GroupMemberResolver(repositories), formats, routingRules, Duration.ofMillis(300));
+                new GroupMemberResolver(repositories), formats, routingRules, caller, Duration.ofMillis(300));
     }
 
     private RepositoryConfig group(Map<String, Object> attributes, RepositoryConfig... members) {

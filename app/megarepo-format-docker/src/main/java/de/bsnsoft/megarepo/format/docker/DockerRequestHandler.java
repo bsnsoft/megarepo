@@ -203,7 +203,7 @@ public class DockerRequestHandler implements FormatRequestHandler {
         log.debug("Docker PUT: repo={} path={}", repo.name(), path);
 
         if (repo.writePolicy() == WritePolicy.DENY) {
-            return writeRefused(400, "Repository is read only: " + repo.name());
+            return writeRefused(400, "Repository is read only: " + repo.displayName());
         }
 
         // PUT /v2/{name}/manifests/{reference} - push manifest
@@ -710,7 +710,7 @@ public class DockerRequestHandler implements FormatRequestHandler {
             if ((once || repo.replacingDenied()) && movesExistingTag(repo, imageName, reference, digestString)) {
                 String reason = "the tag " + imageName + ":" + reference + " already exists";
                 return once
-                        ? writeRefused(400, "Repository does not allow updating assets: " + repo.name()
+                        ? writeRefused(400, "Repository does not allow updating assets: " + repo.displayName()
                                 + " (" + reason + ")")
                         : writeRefused(403, WritePolicyGuard.replacingDeniedMessage(repo, reason));
             }

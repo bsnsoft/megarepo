@@ -242,9 +242,17 @@ public final class FirewallBlockResponse {
     /** Where the artifact came from, as one phrase. */
     private static String from(FirewallEvaluation evaluation, String viaRepository) {
         String member = "'" + orUnknown(evaluation.repositoryName()) + "'";
-        return viaRepository == null || viaRepository.isBlank()
-                ? member
-                : "%s (via group '%s')".formatted(member, viaRepository);
+        if (viaRepository == null || viaRepository.isBlank()) {
+            return member;
+        }
+        return namesMember(evaluation, viaRepository)
+                ? "%s (via group '%s')".formatted(member, viaRepository)
+                : "group " + member;
+    }
+
+    /** Not if the client may not know it, see {@link FirewallEvaluation#toldTo}. */
+    private static boolean namesMember(FirewallEvaluation evaluation, String viaRepository) {
+        return !viaRepository.equals(evaluation.repositoryName());
     }
 
     /** Headers to set alongside the 403. Values are ASCII-safe and single-line. */
@@ -339,7 +347,9 @@ public final class FirewallBlockResponse {
             // one the reader recognises. The member below it explains where the
             // artifact actually came from and whose policy refused it.
             out.append("  Requested  : ").append(viaRepository).append(" (group)\n");
-            out.append("  Resolved by: ").append(orUnknown(evaluation.repositoryName())).append('\n');
+            if (namesMember(evaluation, viaRepository)) {
+                out.append("  Resolved by: ").append(orUnknown(evaluation.repositoryName())).append('\n');
+            }
         } else {
             out.append("  Repository : ").append(orUnknown(evaluation.repositoryName())).append('\n');
         }
@@ -452,8 +462,9 @@ public final class FirewallBlockResponse {
      * The exemption-request link, or null when the deployment turned it off.
      *
      * <p>{@code {baseUrl}} expands to the pinned or request-derived base URL,
-     * {@code {repository}} to the member that resolved the artifact (never the
-     * group — the exemption is scoped to where the component lives),
+     * {@code {repository}} to the member that resolved the artifact (the exemption is
+     * scoped to where the component lives, which {@code {repositoryId}} says also to
+     * a client that may not know the name and gets that of the group),
      * {@code {componentKey}} to the purl or digest, {@code {rule}} to the rule
      * that denied it. All of them URL-encoded, because a purl contains
      * {@code /}, {@code @} and {@code :}.
@@ -545,7 +556,8 @@ public final class FirewallBlockResponse {
         appendField(json, "message", summary(evaluation, context), false);
         // "repository" stays the member that holds the component: it is the one
         // an operator can act on, and a tool that keys on this field must not
-        // start pointing at a group once a consumer switches to one.
+        // start pointing at a group once a consumer switches to one. Only a client
+        // that may not know the member gets the group here.
         appendField(json, "repository", evaluation.repositoryName(), false);
         appendField(json, "viaRepository", context.viaRepository(), false);
         appendField(json, "path", evaluation.path(), false);

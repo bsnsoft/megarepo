@@ -15,6 +15,10 @@ import de.bsnsoft.megarepo.database.repository.FirewallQuarantineJpaRepository;
 import de.bsnsoft.megarepo.database.repository.FirewallViolationJpaRepository;
 import de.bsnsoft.megarepo.database.repository.RepositoryJpaRepository;
 import de.bsnsoft.megarepo.storage.BlobStoreManager;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -25,6 +29,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.security.MessageDigest;
 import java.time.Instant;
+import java.util.Base64;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
@@ -201,6 +206,41 @@ class FirewallUploadRoutesEndToEndTest extends HostedRepositoryTestBase {
         assertThat(put("/repository/fw-blobs/f.txt", "refused").status()).isEqualTo(403);
 
         assertThat(blobCount()).isEqualTo(before);
+    }
+
+    @Test
+    @DisplayName("through a group, the refusal names the member only to those who may know it")
+    void namesThroughAGroup() throws Exception {
+        armed("fw-secret", "npm");
+        createRepository("fw-all", "npm", "GROUP", Map.of("group", Map.of(
+                "memberNames", List.of("fw-secret"), "writableMember", "fw-secret")));
+        advisory("npm", null, "evil-in-group");
+        postJson("/api/v1/security/roles", Map.of("id", "fw-role", "name", "fw-role", "description", "",
+                "privileges", List.of("nx-repository-view-npm-fw-all-*"), "roles", List.of()));
+        postJson("/api/v1/security/users", Map.of("userId", "fw-user", "firstName", "F", "lastName", "W",
+                "emailAddress", "fw@example.com", "password", "firewall-password", "status", "ACTIVE",
+                "roles", List.of("fw-role")));
+
+        Response administrator = publishNpm("fw-all", "evil-in-group", "1.0.0", "x");
+        assertThat(administrator).satisfies(refused("pkg:npm/evil-in-group@1.0.0"));
+        assertThat(administrator.body()).contains("'fw-secret' (via group 'fw-all')");
+
+        byte[] document = JSON.writeValueAsBytes(Map.of("name", "evil-in-group",
+                "dist-tags", Map.of("latest", "1.0.0"),
+                "versions", Map.of("1.0.0", Map.of("name", "evil-in-group", "version", "1.0.0")),
+                "_attachments", Map.of("evil-in-group-1.0.0.tgz", Map.of("data", Base64.getEncoder()
+                        .encodeToString(tarball(Map.of("name", "evil-in-group", "version", "1.0.0")))))));
+        try (HttpClient http = HttpClient.newHttpClient()) {
+            HttpResponse<String> response = http.send(
+                    HttpRequest.newBuilder(URI.create(url("/repository/fw-all/evil-in-group")))
+                            .header("Authorization", "Basic " + Base64.getEncoder()
+                                    .encodeToString("fw-user:firewall-password".getBytes(StandardCharsets.UTF_8)))
+                            .PUT(HttpRequest.BodyPublishers.ofByteArray(document)).build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertThat(response.statusCode()).isEqualTo(403);
+            assertThat(response.body()).contains("pkg:npm/evil-in-group@1.0.0", "from group 'fw-all'");
+            assertThat(response.headers().map() + response.body()).doesNotContain("fw-secret");
+        }
     }
 
     // ------------------------------------------------------------------ and nothing else changes
