@@ -169,6 +169,66 @@ running. A script that needs the result has to ask `GET /api/v1/tasks/{id}` unti
 `currentState` is `WAITING` again, and then look at `lastRunResult`. `POST
 /api/v1/tasks/{id}/stop` really stops the task now; before, it only changed the state shown.
 
+### Docker: Images That Earlier Versions Have Damaged
+
+*Since 0.11.0.* Until now, deleting a tag or a layer could delete content that other images
+still used, and the Docker garbage collection could delete layers of a push that was still
+running. Both are fixed, but what is gone stays gone: such an image is still listed and
+cannot be pulled. Find out after the upgrade whether you have any. This only reads, and it
+covers the repositories of all formats:
+
+```bash
+MEGAREPO=http://localhost:8080
+token=
+while :; do
+  page=$(curl -sf -H "Authorization: Bearer $TOKEN" \
+    "$MEGAREPO/api/v1/admin/missing-blobs?continuationToken=$token") || { echo "failed" >&2; break; }
+  jq -r '.items[] | [.repository, .path, (.missingParts | join(" "))] | @tsv' <<<"$page"
+  token=$(jq -r '.continuationToken // empty' <<<"$page")
+  [ -n "$token" ] || break
+done
+```
+
+Each line is an artifact without content, or a Docker image followed by the digests it lacks.
+No output means there is nothing to do. Otherwise:
+
+- **Docker images:** push them again. That restores everything that is missing. If you do not
+  need an image any more, delete it by its digest:
+  `curl -X DELETE $MEGAREPO/repository/docker-hosted/v2/<image>/manifests/sha256:<digest>`.
+  Until then, the garbage collection (`docker.gc`) may leave the repository alone and show
+  `ERROR`, because it cannot tell which layers a manifest without content needs.
+- **Other hosted repositories:** publish the artifact again.
+- **Proxy repositories:** Docker images are fetched again by themselves. For other formats
+  [empty the cache](#helm-artifacts-were-not-stored-on-the-volume), as described there.
+
+### Docker: Cleanup Policies Do Not Delete Layers
+
+*Since 0.11.0.* A cleanup policy used to look at every layer on its own. Downloads of layers
+were never noted, so "last downloaded" deleted layers of images in daily use. Policies now
+decide about tags and manifests only. **If you use one for a Docker repository, create a task
+of the type "Docker Garbage Collection"** (System → Tasks), scheduled after the cleanup;
+without it, layers are no longer deleted and no disk space is freed.
+
+The garbage collection leaves layers alone for 24 hours after their upload. More about both in
+the [admin guide](admin-guide.md#docker).
+
+Deleting a tag now deletes just the tag, as the registry protocol says. The image behind it
+stays until it is deleted by its digest or by a policy.
+
+### Docker: Stricter Answers
+
+*Since 0.11.0.* The registry follows the OCI Distribution Specification, which is what Docker,
+containerd, Helm and others expect. Scripts that talk to it with `curl` may notice:
+
+- Starting an upload and sending a chunk is answered with `202` instead of `201`, deleting
+  with `202` instead of `200`.
+- A manifest whose layers are not in the repository is refused with `400`
+  (`MANIFEST_BLOB_UNKNOWN`). It used to be stored and could not be pulled.
+- `tags/list` of an unknown image is a `404` instead of an empty list.
+
+Passwords of Docker proxy repositories were ignored so far and are used now. If the password
+stored there is wrong, images that are not cached fail with `502` and a message that says so.
+
 ### Default Credentials Removed
 
 *Since 0.11.0.* Earlier versions started with the password `admin123` and signed login

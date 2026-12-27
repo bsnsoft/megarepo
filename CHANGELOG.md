@@ -13,6 +13,45 @@
   running task and shows why the last run failed.
 
 ### Fixed
+- **Docker: deleting one image could damage others** — tags of the same image, and images
+  that share a layer, use the same file. Deleting one of them deleted the file for all, so
+  after `latest` was deleted, `1.4.2` could not be pulled either. A file is now deleted with
+  the last image that uses it, also while others are being pushed. This applies to deletions
+  through the registry, the management API and the cache of proxy repositories.
+  **Images damaged before the update stay damaged.** The new
+  `GET /api/v1/admin/missing-blobs` lists them, together with artifacts of other formats
+  whose content is missing; pushing an image again repairs it. See the
+  [upgrade guide](docs/upgrade-guide.md#docker-images-that-earlier-versions-have-damaged).
+- **Docker garbage collection** — it deleted the layers of a push that was still running, and
+  those of an image whose manifest it could not read. Layers are now left alone for 24 hours
+  (`megarepo.docker.gc.grace-period`), a push that relies on an older layer keeps it, and a
+  repository with an unreadable manifest is skipped and named in the result of the task.
+- **Docker: cleanup policies keep layers** — "last downloaded" deleted layers of images in
+  use, because downloads of layers were never noted. Policies now decide about tags and
+  manifests, and keep every manifest that a tag, a multi-platform image or a signature still
+  needs. Layers are deleted by the garbage collection: **a repository with a cleanup policy
+  needs the task "Docker Garbage Collection" to free disk space**, see the
+  [upgrade guide](docs/upgrade-guide.md#docker-cleanup-policies-do-not-delete-layers).
+- **Docker proxy in company networks** — it ignored the outbound proxy
+  (`megarepo.outbound-proxy.*`, System → HTTP) and the HTTP proxy of the repository, and
+  failed where only the proxy can resolve public names. It also ignored the user name and
+  password of the repository, so private images and the higher limits of a Docker Hub
+  account were out of reach. The password is sent to the registry and its own token server
+  only, never to a host it redirects to.
+- **Docker proxy: only complete images in the cache** — layers and manifests are stored after
+  their digest has been checked. An expired tag is checked with a request Docker Hub does not
+  count as a pull; if the upstream is down or its pull limit is reached, the cached tag is
+  served instead of an error. Clients that want the same layer at the same time cause one
+  download, a stalled one ends after `megarepo.proxy.read-timeout`, long tag lists are no
+  longer cut off after the first page, and content lost from the cache is fetched again.
+- **`helm push`** and other OCI clients failed because the start of an upload was answered
+  with 201 instead of 202. The registry now follows the OCI Distribution Specification:
+  status codes, error format, uploads that are continued or cancelled, `n` and `last` for tag
+  lists and the catalog, and partial downloads (`Range`). A manifest whose layers are missing
+  is refused instead of stored. See the
+  [upgrade guide](docs/upgrade-guide.md#docker-stricter-answers).
+- **Outbound proxy with a login set in the UI** — it answered every `https://` upstream with
+  `407`, for all formats, because the login was not sent.
 - **Uploads with `curl --data-binary` are no longer stored empty** — curl labels
   such a body `application/x-www-form-urlencoded`, and for PUT and PATCH a Spring
   filter parsed it as a form before the repository saw it. The request was answered
