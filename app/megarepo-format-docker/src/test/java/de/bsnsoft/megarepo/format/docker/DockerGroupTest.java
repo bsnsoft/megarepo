@@ -393,7 +393,10 @@ class DockerGroupTest extends DockerRegistryTest {
                 String.class, member.id(), path)).isEqualTo(digest(fast).substring("sha256:".length()));
     }
 
-    /** What Helm sends was recorded, what containerd and docker send is from their source code. */
+    /**
+     * What Helm 4.0.5 sends when it pushes was recorded. Nobody has recorded docker and containerd:
+     * the other cases say what the rule makes of such a request, not that these clients send it.
+     */
     @Test
     @DisplayName("a HEAD for a manifest is before a push or before a pull, depending on what it asks for")
     void pushOrPull() {
@@ -405,12 +408,12 @@ class DockerGroupTest extends DockerRegistryTest {
         internet.put("hub.example/" + byDigest, 503);
 
         assertThat(headAccepting(byDigest, all + ", application/vnd.oci.artifact.manifest.v1+json"))
-                .as("helm push").isEqualTo(404);
-        assertThat(headAccepting(tag, MANIFEST + ", */*")).as("containerd push").isEqualTo(404);
-        assertThat(headAccepting(byDigest, MANIFEST + ", */*")).as("containerd push of a platform").isEqualTo(404);
-        assertThat(headAccepting(tag, all + ", */*")).as("containerd pull").isEqualTo(502);
-        assertThat(headAccepting(byDigest, all + ", */*")).as("containerd pull by digest").isEqualTo(502);
-        assertThat(headAccepting(tag, all.split(", "))).as("docker pull").isEqualTo(502);
+                .as("push with Helm").isEqualTo(404);
+        assertThat(headAccepting(tag, MANIFEST + ", */*")).as("tag, one type").isEqualTo(404);
+        assertThat(headAccepting(byDigest, MANIFEST + ", */*")).as("digest, one type").isEqualTo(404);
+        assertThat(headAccepting(tag, all + ", */*")).as("tag, all types and anything").isEqualTo(502);
+        assertThat(headAccepting(byDigest, all + ", */*")).as("digest, all types and anything").isEqualTo(502);
+        assertThat(headAccepting(tag, all.split(", "))).as("tag, all types").isEqualTo(502);
     }
 
     private int headAccepting(String path, String... types) {

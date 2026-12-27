@@ -354,10 +354,13 @@ public class DockerRequestHandler implements FormatRequestHandler {
     /**
      * Before it pushes, a client looks for every layer and for the manifest.
      *
-     * <p>A pull can begin with a HEAD for the manifest as well, which has to be told apart: whoever
-     * pulls names a tag and accepts all types of manifests. Whoever pushes asks for the one type it
-     * has (containerd), or for the digest of what it has (Helm and oras, which list all types then,
-     * too). containerd also looks for a digest before it pulls one, and would take anything.
+     * <p>A pull can begin with a HEAD for the manifest as well, and nothing in the protocol tells the
+     * two apart. This goes by what is asked for. Helm (4.0.5, recorded) asks for the digest of what it
+     * is about to push, and lists all types of manifests. Whoever accepts one type at most is taken for
+     * a push, too, and everybody else for a pull, also if they ask for a digest but would take
+     * anything. That other clients behave like this is an assumption. A wrong guess matters only
+     * while a proxy cannot reach its upstream: a push fails with 502, or a pull that would have
+     * failed with that is told 404.
      */
     @Override
     public boolean asksBeforeUpload(String path, HttpServletRequest request) {

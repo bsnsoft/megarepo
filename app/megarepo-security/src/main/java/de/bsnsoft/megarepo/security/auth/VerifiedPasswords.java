@@ -30,8 +30,9 @@ import java.util.function.Supplier;
 /**
  * Remembers for a short time that a password was right.
  *
- * <p>Maven, pip and NuGet send name and password with every request. Checking one is slow on
- * purpose (bcrypt), or a question to the directory, so a build spent nearly all of its time there.
+ * <p>Build tools send name and password with every request: pip 21 from the first one on, Maven 3.9
+ * as soon as one has been refused without (recorded). Checking a password is slow on purpose
+ * (bcrypt), or a question to the directory, so a build spent nearly all of its time there.
  *
  * <p><b>What is kept</b> is neither the password nor anything that could be used in its place: an
  * HMAC with a random key that only this process has and never writes down. It covers the stored

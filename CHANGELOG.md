@@ -37,11 +37,11 @@ in the upgrade guide.
   groups, where the next member is asked instead. **Existing rules do not change anything until
   they are assigned** to a proxy repository, see the
   [upgrade guide](docs/upgrade-guide.md#routing-rules-take-effect-where-they-are-assigned).
-- **Builds with a password are as fast as with a token** — Maven, pip and NuGet send it with every
-  request, and every time it was checked anew, which is slow on purpose. It is now remembered for a
-  short time, in a form that is of no use to anybody. A new password, a locked account or a lost
-  role counts as quickly as before. An LDAP directory is asked once a minute instead of for every
-  file, see `megarepo.security.ldap.password-check-interval` in the
+- **Builds with a password are as fast as with a token** — build tools such as Maven and pip send it
+  with every request, and every time it was checked anew, which is slow on purpose. It is now
+  remembered for a short time, in a form that is of no use to anybody. A new password, a locked
+  account or a lost role counts as quickly as before. An LDAP directory is asked once a minute
+  instead of for every file, see `megarepo.security.ldap.password-check-interval` in the
   [admin guide](docs/admin-guide.md#passwords-of-build-tools).
 - **Replaced and deleted artifacts give their disk space back** — the file of an artifact that
   was replaced stayed on the disk for ever, and so did all files of a deleted repository. They
@@ -95,7 +95,7 @@ in the upgrade guide.
   inside the group, and showed components of members that are offline, which the group does
   not deliver. It now consists of the same repositories as the downloads.
 - **Pushing to a group of Docker repositories** no longer fails with 502 while a proxy in it cannot
-  reach its upstream.
+  reach its upstream. Tested with Helm.
 - **Proxy repositories behind a company proxy** — could not be saved if the server itself does
   not know the names of the internet.
 - **LDAP groups without a role no longer prevent the login** — if one group of an account

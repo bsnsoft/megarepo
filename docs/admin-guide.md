@@ -772,9 +772,9 @@ address. The counts are kept in memory, for each instance.
 
 ### Passwords of Build Tools
 
-Maven, pip and NuGet send name and password with every request. MegaRepo checks a password once and
-then takes it as right for a while, so a build is not slower with a password than with a token.
-What it remembers is no password and of no use outside the running process.
+Build tools such as Maven and pip send name and password with every request. MegaRepo checks a
+password once and then takes it as right for a while, so a build is not slower with a password than
+with a token. What it remembers is no password and of no use outside the running process.
 
 - **Changes count as they do for tokens.** A new password, a locked account and a role that is taken
   away have an effect at once on the instance where they are made, and within half a minute on others.
@@ -1355,7 +1355,8 @@ With [permissions per repository](#roles-and-permissions), those on the group co
 Before it uploads something, a client asks whether it is there already. If a proxy in the group cannot
 reach its upstream then, the answer to somebody who may push is what the other members have, so a push
 does not depend on Docker Hub. A pull is answered with 502 in that case, see
-[above](#how-a-group-resolves-a-request).
+[above](#how-a-group-resolves-a-request). This is tested with `helm push`. A client that asks for the
+manifest in another way may still be answered with 502; it can push to `docker-hosted` directly.
 
 #### Finding damaged images
 
