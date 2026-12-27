@@ -15,7 +15,7 @@ import { useToast } from '../../components/Toast';
 import TypeBadge from '../../components/TypeBadge';
 import UpstreamState from '../../components/UpstreamState';
 import { writePolicyLabel } from '../../components/WritePolicyField';
-import { useRepositoryAccess } from '../../lib/access';
+import { useRepositoryAccess, type RepositoryAccess } from '../../lib/access';
 import { clientUrl, installGuides, publishGuides } from '../../lib/clientSetup';
 import { errorMessage, formatBytes, formatCount } from '../../lib/format';
 import { groupsWith, kindOf, membersOf } from '../../lib/formats';
@@ -64,18 +64,19 @@ export default function RepositoryDetailPage() {
       }
     >
       <Loadable source={repository} what="the repository">
-        {(loaded) => <Details repository={loaded} canEdit={accessTo(loaded).edit} />}
+        {(loaded) => <Details repository={loaded} access={accessTo(loaded)} />}
       </Loadable>
       {data && confirmDelete && <DeleteDialog repository={data} onCancel={() => setConfirmDelete(false)} />}
     </Page>
   );
 }
 
-function Details({ repository, canEdit }: { repository: Repository; canEdit: boolean }) {
+function Details({ repository, access }: { repository: Repository; access: RepositoryAccess }) {
   const { isAdmin } = useAuth();
   const context = useSetupContext(repository.format === 'docker');
   const kind = kindOf(repository);
-  const publish = publishGuides(repository, context);
+  const mayPublish = kind === 'group' || access.upload;
+  const publish = mayPublish ? publishGuides(repository, context) : [];
   const url = clientUrl(context.origin, repository);
   const settings = settingsOf(repository);
   const members = membersOf(repository);
@@ -89,7 +90,7 @@ function Details({ repository, canEdit }: { repository: Repository; canEdit: boo
         <Notice
           tone="warning"
           title="This repository is offline"
-          action={canEdit && <LinkButton to={`/admin/repositories/${repository.name}/edit`}>Edit</LinkButton>}
+          action={access.edit && <LinkButton to={`/admin/repositories/${repository.name}/edit`}>Edit</LinkButton>}
         >
           It answers no requests, neither at its own address nor through a group.
         </Notice>
@@ -144,7 +145,7 @@ function Details({ repository, canEdit }: { repository: Repository; canEdit: boo
               description="Searched from top to bottom."
               padded={false}
               actions={
-                canEdit && (
+                access.edit && (
                   <LinkButton size="sm" to={`/admin/repositories/${repository.name}/edit`}>
                     Edit members
                   </LinkButton>
