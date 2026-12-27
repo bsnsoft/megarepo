@@ -38,6 +38,17 @@ export default function AppLayout() {
     if (document.activeElement === document.body) main.current?.focus({ preventScroll: true });
   }, [pathname]);
 
+  // Somebody who submits a form with the keyboard is at its end when it is refused. The first
+  // field that has to be put right can be far above, and out of sight.
+  useEffect(() => {
+    function handleSubmit(event: SubmitEvent) {
+      const form = event.target as HTMLFormElement;
+      setTimeout(() => form.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus());
+    }
+    document.addEventListener('submit', handleSubmit);
+    return () => document.removeEventListener('submit', handleSubmit);
+  }, []);
+
   const toggleSidebar = useCallback(() => setSidebarOpen((open) => !open), []);
 
   return (

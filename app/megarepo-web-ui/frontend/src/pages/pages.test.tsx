@@ -196,6 +196,7 @@ describe('creating a repository', () => {
     await user.click(screen.getByRole('button', { name: 'Create Repository' }));
 
     expect(name).toHaveAccessibleDescription(/already a repository with this name/);
+    await waitFor(() => expect(name).toHaveFocus());
     expect(screen.getByLabelText('Remote URL')).toHaveAccessibleDescription(/starting with https/);
     expect(screen.getByLabelText('Remote URL')).toHaveValue('registry.example.com');
     expect(last(mock, 'POST')?.url).not.toBe('/api/v1/repositories');
