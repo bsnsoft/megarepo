@@ -2,7 +2,6 @@ package de.bsnsoft.megarepo.format.npm.upload;
 
 import org.springframework.stereotype.Component;
 
-import java.io.ByteArrayInputStream;
 import java.io.DataInputStream;
 import java.io.EOFException;
 import java.io.IOException;
@@ -46,10 +45,6 @@ public class NpmTarballReader {
         public InvalidTarballException(String message) {
             super(message);
         }
-    }
-
-    public Optional<byte[]> extractPackageJson(byte[] tarballGzBytes) throws IOException {
-        return read(new ByteArrayInputStream(tarballGzBytes)).map(NpmTarball::packageJson);
     }
 
     /**

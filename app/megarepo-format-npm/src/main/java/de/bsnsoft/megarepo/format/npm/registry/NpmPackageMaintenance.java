@@ -13,9 +13,8 @@ import de.bsnsoft.megarepo.database.entity.AssetEntity;
 import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
 import de.bsnsoft.megarepo.format.npm.registry.NpmHostedPackages.Version;
-import de.bsnsoft.megarepo.repository.AssetService;
-import de.bsnsoft.megarepo.repository.ComponentService;
-import de.bsnsoft.megarepo.repository.hosted.WritePolicyGuard;
+import de.bsnsoft.megarepo.repository.assets.AssetStore;
+import de.bsnsoft.megarepo.repository.assets.WritePolicyGuard;
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -45,8 +44,7 @@ public class NpmPackageMaintenance {
     private final NpmDistTags distTags;
     private final ComponentJpaRepository componentRepository;
     private final AssetJpaRepository assetRepository;
-    private final ComponentService componentService;
-    private final AssetService assetService;
+    private final AssetStore assetStore;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     public NpmPackageMaintenance(
@@ -54,14 +52,12 @@ public class NpmPackageMaintenance {
             NpmDistTags distTags,
             ComponentJpaRepository componentRepository,
             AssetJpaRepository assetRepository,
-            ComponentService componentService,
-            AssetService assetService) {
+            AssetStore assetStore) {
         this.packages = packages;
         this.distTags = distTags;
         this.componentRepository = componentRepository;
         this.assetRepository = assetRepository;
-        this.componentService = componentService;
-        this.assetService = assetService;
+        this.assetStore = assetStore;
     }
 
     /** {@code GET -/package/{name}/dist-tags} */
@@ -174,7 +170,7 @@ public class NpmPackageMaintenance {
         if (!isCurrent(repo, packageName, versions, revision)) {
             return changedMeanwhile(packageName);
         }
-        versions.forEach(version -> componentService.deleteComponentWithAssets(version.component().getId()));
+        versions.forEach(version -> assetStore.deleteComponent(version.component().getId()));
         log.info("Unpublished npm package {} from {} ({} versions)", packageName, repo.name(), versions.size());
         return json(Map.of("ok", true));
     }
@@ -186,8 +182,8 @@ public class NpmPackageMaintenance {
             return new NotFoundResponse("Asset not found: " + tarballPath);
         }
         if (tarball.get().getComponentId() == null
-                || !componentService.deleteComponentWithAssets(tarball.get().getComponentId())) {
-            assetService.deleteAsset(tarball.get().getId());
+                || !assetStore.deleteComponent(tarball.get().getComponentId())) {
+            assetStore.delete(tarball.get().getId());
         }
         return json(Map.of("ok", true));
     }
