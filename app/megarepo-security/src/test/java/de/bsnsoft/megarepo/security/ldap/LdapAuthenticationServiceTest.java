@@ -6,15 +6,20 @@ import de.bsnsoft.megarepo.database.repository.LdapServerJpaRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import javax.naming.CommunicationException;
 import javax.naming.NamingEnumeration;
 import javax.naming.NamingException;
+import javax.naming.NoPermissionException;
 import javax.naming.PartialResultException;
 import javax.naming.ServiceUnavailableException;
 import javax.naming.SizeLimitExceededException;
+import javax.naming.TimeLimitExceededException;
 import javax.naming.directory.Attributes;
 import javax.naming.directory.BasicAttribute;
 import javax.naming.directory.BasicAttributes;
@@ -36,20 +41,26 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.clearInvocations;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -414,6 +425,95 @@ class LdapAuthenticationServiceTest {
 
         assertEquals(Set.of("group of cn=devs,ou=groups"),
                 service.extractUserInfo(context, server, "JDOE", JANE).groups());
+    }
+
+    // ---- Groups that cannot be read ----
+
+    private static Stream<NamingException> failures() {
+        return Stream.of(
+                new NamingException("LDAP response read timed out, timeout used: 5000 ms."),
+                new CommunicationException("connection reset"),
+                new TimeLimitExceededException(),
+                new NoPermissionException(),
+                new SizeLimitExceededException());
+    }
+
+    /** A directory that has one group more than it is able to say, or loses its voice before the first. */
+    private LdapAuthenticationService failingAtTheGroups(LdapServerEntity server, NamingException failure, String... groups)
+            throws NamingException {
+        when(ldapServerRepository.findAllByEnabledTrueOrderBySortOrder()).thenReturn(List.of(server));
+        LdapContext context = mock(LdapContext.class);
+        when(context.search(eq("ou=users,dc=example,dc=com"), anyString(), any(SearchControls.class)))
+                .thenAnswer(call -> results(null, JANE));
+        when(context.getAttributes(anyString(), any(String[].class))).thenReturn(new BasicAttributes("uid", "jdoe"));
+        when(context.search(eq("ou=groups,dc=example,dc=com"), anyString(), any(SearchControls.class)))
+                .thenAnswer(call -> results(failure, groups));
+        LdapAuthenticationService spied = spy(service);
+        lenient().doReturn(context).when(spied).createContext(server);
+        return spied;
+    }
+
+    @ParameterizedTest
+    @MethodSource("failures")
+    void groupsThatCannotBeRead_areNoAnswer(NamingException failure) throws Exception {
+        try (AcceptingDirectory directory = new AcceptingDirectory()) {
+            LdapServerEntity server = createTestServer("test-ldap");
+            server.setHostname("127.0.0.1");
+            server.setPort(directory.port());
+            server.setGroupType("static");
+            server.setGroupMemberFormat("${dn}");
+
+            for (String[] before : new String[][] {{}, {"cn=devs,ou=groups"}}) {
+                LdapAuthenticationService failing = failingAtTheGroups(server, failure, before);
+
+                assertSame(failure, assertThrows(NamingException.class, () -> failing.lookUp("jdoe", server.getId())));
+                assertEquals(Optional.empty(), failing.authenticate("jdoe", "secret"), "a login changes nothing either");
+            }
+            assertEquals(2, directory.binds(), "the password was right");
+        }
+    }
+
+    /** Null leaves the roles as they are. An empty set would take them away. */
+    @Test
+    void moreGroupsThanTheServerListsAtOnce_areNotKnown() throws NamingException {
+        LdapServerEntity server = createTestServer("test-ldap");
+        var attributes = new BasicAttributes(true);
+        attributes.put(new BasicAttribute("uid", "jdoe"));
+        attributes.put(new BasicAttribute("memberOf;range=0-1499", "cn=developers,ou=groups,dc=example,dc=com"));
+        LdapContext context = mock(LdapContext.class);
+        when(context.getAttributes(anyString(), any(String[].class))).thenReturn(attributes);
+
+        assertNull(service.extractUserInfo(context, server, "jdoe", JANE).groups());
+    }
+
+    /** OpenLDAP says "no results" to somebody who may not see the groups. */
+    @ParameterizedTest
+    @CsvSource({
+        "static, 'ou=groups,dc=example,dc=com', (objectClass=groupOfNames)",
+        "dynamic, 'ou=users,dc=example,dc=com', (memberOf=*)"
+    })
+    void noGroups_countsOnlyIfTheServerShowsAnyAtAll(String type, String base, String anyGroup) throws NamingException {
+        LdapServerEntity server = createTestServer("test-ldap");
+        server.setGroupType(type);
+        server.setGroupMemberFormat("${dn}");
+        LdapContext context = mock(LdapContext.class);
+        when(context.getAttributes(anyString(), any(String[].class))).thenReturn(new BasicAttributes("uid", "jdoe"));
+        lenient().when(context.search(anyString(), anyString(), any(SearchControls.class))).thenAnswer(call -> results(null));
+        when(context.search(eq(base), eq(anyGroup), any(SearchControls.class)))
+                .thenAnswer(call -> results(null, "cn=somebody"));
+
+        assertEquals(Set.of(), service.extractUserInfo(context, server, "jdoe", JANE).groups());
+
+        for (NamingEnumeration<SearchResult> hidden : List.of(results(null), results(new TimeLimitExceededException()))) {
+            doReturn(hidden).when(context).search(eq(base), eq(anyGroup), any(SearchControls.class));
+            var fresh = new LdapAuthenticationService(ldapServerRepository, network);
+            clearInvocations(context);
+            for (int i = 0; i < 3; i++) {
+                assertNull(fresh.extractUserInfo(context, server, "jdoe", JANE).groups());
+            }
+            verify(context, times(1).description("not with every login"))
+                    .search(eq(base), eq(anyGroup), any(SearchControls.class));
+        }
     }
 
     private static LdapServerEntity createTestServer(String name) {

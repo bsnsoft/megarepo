@@ -1,5 +1,7 @@
 package de.bsnsoft.megarepo.security.ldap;
 
+import com.google.common.cache.Cache;
+import com.google.common.cache.CacheBuilder;
 import de.bsnsoft.megarepo.core.network.OutboundNetwork;
 import de.bsnsoft.megarepo.database.entity.LdapServerEntity;
 import de.bsnsoft.megarepo.database.repository.LdapServerJpaRepository;
@@ -20,11 +22,13 @@ import javax.naming.directory.SearchResult;
 import javax.naming.ldap.InitialLdapContext;
 import javax.naming.ldap.LdapContext;
 import javax.naming.ldap.LdapName;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.Hashtable;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
@@ -38,6 +42,10 @@ public class LdapAuthenticationService {
 
     private final LdapServerJpaRepository ldapServerRepository;
 
+    /** Servers that have shown no groups not long ago. Not asked for them with every login. */
+    private final Cache<UUID, Boolean> withoutGroups =
+            CacheBuilder.newBuilder().expireAfterWrite(Duration.ofMinutes(5)).build();
+
     public LdapAuthenticationService(LdapServerJpaRepository ldapServerRepository, OutboundNetwork network) {
         this.ldapServerRepository = ldapServerRepository;
         LdapTlsSocketFactory.use(network);
@@ -46,6 +54,9 @@ public class LdapAuthenticationService {
     /**
      * Attempts authentication against all enabled LDAP servers in sort order.
      * Returns the first successful match.
+     *
+     * <p>If a server fails to answer one of the questions, there is no match with it, even if it has
+     * confirmed the password. Somebody whose groups are not known must not look like one who has none.
      *
      * <p>An empty password never reaches a server. A simple bind with a DN and no password
      * is an <em>unauthenticated</em> bind (RFC 4513, 5.1.2), which Active Directory and
@@ -352,6 +363,11 @@ public class LdapAuthenticationService {
         Set<String> groups = new HashSet<>();
 
         if ("dynamic".equals(server.getGroupType())) {
+            if (hasOnlyPartOf(userAttrs, server.getUserMemberOfAttribute())) {
+                log.warn("{} has more groups than the LDAP server '{}' lists at once. The roles of its account stay as "
+                        + "they are", userDn, server.getName());
+                return null;
+            }
             Attribute memberOfAttr = userAttrs.get(server.getUserMemberOfAttribute());
             if (memberOfAttr != null) {
                 for (int i = 0; i < memberOfAttr.size(); i++) {
@@ -368,7 +384,56 @@ public class LdapAuthenticationService {
             return null; // Nobody has looked, so nothing is known.
         }
 
-        return groups;
+        return groups.isEmpty() && !seesGroups(ctx, server) ? null : groups;
+    }
+
+    /**
+     * Whether the server shows any groups at all. If the account it is asked with has no right to see
+     * them, many servers do not say so: they answer that there are none. For everybody who logs in
+     * then, that would look like having left all groups.
+     */
+    private boolean seesGroups(LdapContext ctx, LdapServerEntity server) {
+        if (withoutGroups.getIfPresent(server.getId()) != null) {
+            return false;
+        }
+        boolean isStatic = "static".equals(server.getGroupType());
+        String ownBase = isStatic ? server.getGroupBaseDn() : server.getUserBaseDn();
+        String filter = isStatic
+                ? "(objectClass=" + server.getGroupObjectClass() + ")"
+                : "(" + server.getUserMemberOfAttribute() + "=*)";
+        SearchControls controls = new SearchControls();
+        controls.setSearchScope((isStatic ? server.isGroupSubtree() : server.isUserSubtree())
+                ? SearchControls.SUBTREE_SCOPE
+                : SearchControls.ONELEVEL_SCOPE);
+        controls.setReturningAttributes(new String[] {"objectClass"});
+        controls.setCountLimit(1);
+        controls.setTimeLimit(server.getConnectionTimeout() * 1000);
+        String reason = "it shows none at all";
+        try {
+            if (ctx.search(ownBase != null ? ownBase : server.getSearchBase(), filter, controls).hasMore()) {
+                return true;
+            }
+        } catch (NamingException e) {
+            reason = e.getMessage();
+        }
+        withoutGroups.put(server.getId(), true);
+        log.warn("The LDAP server '{}' does not say which groups there are: {}. Roles of LDAP accounts stay as they are. "
+                + "Check the group settings, and whether the account in them may read the groups", server.getName(), reason);
+        return false;
+    }
+
+    /**
+     * Active Directory returns the first values of a long list as "memberOf;range=0-1499", and nothing
+     * under the name that was asked for. That must not look like having no groups.
+     */
+    private static boolean hasOnlyPartOf(Attributes attributes, String name) throws NamingException {
+        NamingEnumeration<String> ids = attributes.getIDs();
+        while (ids.hasMore()) {
+            if (ids.next().toLowerCase(Locale.ROOT).startsWith((name + ";range=").toLowerCase(Locale.ROOT))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private Set<String> searchStaticGroups(

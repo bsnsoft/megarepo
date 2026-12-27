@@ -89,7 +89,8 @@ in the upgrade guide.
   stay; a login used to delete them. Roles from before the upgrade are kept if in doubt,
   and the log names them, see the
   [upgrade guide](docs/upgrade-guide.md#ldap-groups-also-take-roles-away). The directory is also
-  asked before a session is renewed, so an open one does not keep a role for up to 30 days.
+  asked before a session is renewed, so an open one does not keep a role for up to 30 days. A
+  directory that does not show its groups takes no roles away.
 - **Messages do not name members of a group** to somebody who may use the group but has no
   permission for the member: error texts, `X-MegaRepo-Incomplete` and the page of a download that
   the firewall has refused.

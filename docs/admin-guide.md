@@ -815,6 +815,11 @@ before a login, with the user name and password in the settings of the LDAP serv
 - **The account is only disabled in the directory** but still there with its groups: nobody can log
   in with it, but MegaRepo does not see that when it renews a session.
 
+- **The directory does not say which groups the account is in:** the roles stay as they are. If it
+  reports an error, a timeout or a limit for example, that is no answer, and nobody can log in until
+  it is solved. If it shows no groups at all, logins go on, and the log says so: the account in the
+  settings of the LDAP server may not be allowed to see them. If only some of the groups are hidden from
+  it, MegaRepo cannot tell that from having left them.
 
 A token that is not renewed is valid until it expires, for 12 hours unless configured otherwise. If
 somebody has to lose access at once, lock the account in MegaRepo.
