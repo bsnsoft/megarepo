@@ -11,9 +11,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
-import java.io.IOException;
-import java.io.InputStream;
-
 /**
  * Manual upload (Web-UI / REST) for NuGet hosted repositories.
  *
@@ -40,14 +37,8 @@ public class NugetUploadHandler implements ComponentUploadHandler {
         }
         UploadFile file = upload.files().getFirst();
 
-        byte[] nupkgData;
-        try (InputStream in = file.content().open()) {
-            nupkgData = in.readAllBytes();
-        } catch (IOException e) {
-            return new ErrorResponse(400, "Failed to read uploaded file: " + e.getMessage());
-        }
-
-        FormatResponse result = pushHandler.storePackage(repo, nupkgData, upload.username(), upload.clientIp());
+        FormatResponse result =
+                pushHandler.storePackage(repo, file.content(), upload.username(), upload.clientIp());
         if (result instanceof FormatResponse.CreatedResponse created) {
             log.info("Manual upload of NuGet package to repository {} ({})", repo.name(), created.path());
         }

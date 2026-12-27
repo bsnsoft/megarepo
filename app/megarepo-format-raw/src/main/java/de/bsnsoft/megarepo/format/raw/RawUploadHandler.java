@@ -1,5 +1,6 @@
 package de.bsnsoft.megarepo.format.raw;
 
+import de.bsnsoft.megarepo.core.format.ComponentCoordinates;
 import de.bsnsoft.megarepo.core.format.ComponentUpload;
 import de.bsnsoft.megarepo.core.format.ComponentUpload.UploadFile;
 import de.bsnsoft.megarepo.core.format.ComponentUploadHandler;
@@ -7,17 +8,12 @@ import de.bsnsoft.megarepo.core.format.FormatResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.CreatedResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.ErrorResponse;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
+import de.bsnsoft.megarepo.repository.assets.AssetStore;
+import de.bsnsoft.megarepo.repository.assets.AssetUpload;
 import org.springframework.stereotype.Component;
 
-import java.io.IOException;
-import java.io.InputStream;
-import java.io.OutputStream;
-import java.io.UncheckedIOException;
-import java.security.DigestOutputStream;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.util.HexFormat;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
@@ -31,10 +27,12 @@ import java.util.Optional;
 @Component
 public class RawUploadHandler implements ComponentUploadHandler {
 
-    private final RawRequestHandler requestHandler;
+    private final AssetStore assetStore;
+    private final RawCoordinateExtractor coordinateExtractor;
 
-    public RawUploadHandler(RawRequestHandler requestHandler) {
-        this.requestHandler = requestHandler;
+    public RawUploadHandler(AssetStore assetStore, RawCoordinateExtractor coordinateExtractor) {
+        this.assetStore = assetStore;
+        this.coordinateExtractor = coordinateExtractor;
     }
 
     @Override
@@ -50,53 +48,28 @@ public class RawUploadHandler implements ComponentUploadHandler {
 
         String directory = normalizeDirectory(upload.field("directory"));
 
-        // Refuse the upload as a whole rather than halfway through
-        Map<String, UploadFile> targets = new LinkedHashMap<>();
+        // Stored together: either all of them or none
+        Map<String, AssetUpload> uploads = new LinkedHashMap<>();
         for (UploadFile file : upload.files()) {
             String target = explicitPath != null ? stripLeadingSlashes(explicitPath) : directory + file.filename();
             if (target.isBlank()) {
                 return new ErrorResponse(400, "Cannot determine target path for upload");
             }
-            Optional<FormatResponse> refusal = requestHandler.refuseStore(repo, target);
-            if (refusal.isPresent()) {
-                return refusal.get();
+            Optional<ComponentCoordinates> coordinates = coordinateExtractor.extractFromPath(target);
+            if (coordinates.isEmpty()) {
+                return new ErrorResponse(400, "Invalid path: " + target);
             }
-            targets.put(target, file);
+            uploads.put(target, new AssetUpload(repo, upload.username(), upload.clientIp())
+                    .component(coordinates.get())
+                    .identifiedByDigest()
+                    .file(target, file.contentType() != null ? file.contentType() : "application/octet-stream",
+                            file.content()));
         }
-        targets.forEach((target, file) -> requestHandler.askFirewall(repo, target, () -> sha256(file)));
 
-        FormatResponse last = null;
-        for (Map.Entry<String, UploadFile> entry : targets.entrySet()) {
-            UploadFile file = entry.getValue();
-            try (InputStream in = file.content().open()) {
-                last = requestHandler.putContent(
-                        repo,
-                        entry.getKey(),
-                        in,
-                        file.size(),
-                        file.contentType() != null ? file.contentType() : "application/octet-stream",
-                        upload.username(),
-                        upload.clientIp());
-            } catch (IOException e) {
-                return new ErrorResponse(400, "Failed to read uploaded file '" + file.filename() + "': " + e.getMessage());
-            }
-            if (!(last instanceof CreatedResponse)) {
-                return last;
-            }
-        }
-        return last;
-    }
-
-    private static String sha256(UploadFile file) {
-        try (InputStream in = file.content().open()) {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            in.transferTo(new DigestOutputStream(OutputStream.nullOutputStream(), digest));
-            return HexFormat.of().formatHex(digest.digest());
-        } catch (IOException e) {
-            throw new UncheckedIOException(e);
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException(e);
-        }
+        FormatResponse result = assetStore.store(List.copyOf(uploads.values()), components -> {});
+        return result instanceof CreatedResponse
+                ? new CreatedResponse(List.copyOf(uploads.keySet()).getLast(), Map.of())
+                : result;
     }
 
     private static String normalizeDirectory(String directory) {

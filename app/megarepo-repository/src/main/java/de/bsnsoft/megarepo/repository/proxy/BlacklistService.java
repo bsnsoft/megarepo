@@ -27,7 +27,9 @@ public class BlacklistService {
         }
 
         List<Pattern> patterns = compiledPatternsCache.computeIfAbsent(repo.id(), key -> compilePatterns(rawPatterns));
-        return patterns.stream().anyMatch(pattern -> pattern.matcher(path).matches());
+        String decoded = DecodedPath.of(path);
+        return patterns.stream()
+                .anyMatch(pattern -> pattern.matcher(path).matches() || pattern.matcher(decoded).matches());
     }
 
     public void invalidateCache(UUID repoId) {

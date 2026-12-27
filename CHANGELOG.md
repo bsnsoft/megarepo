@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+Before upgrading, read [Files Are Deleted Later](docs/upgrade-guide.md#files-are-deleted-later)
+in the upgrade guide.
+
 ### Added
 - **Permissions per repository** — roles decide who may read, publish, replace and delete
   what in which repository, with the privileges of Nexus
@@ -34,6 +37,17 @@
   groups, where the next member is asked instead. **Existing rules do not change anything until
   they are assigned** to a proxy repository, see the
   [upgrade guide](docs/upgrade-guide.md#routing-rules-take-effect-where-they-are-assigned).
+- **Replaced and deleted artifacts give their disk space back** — the file of an artifact that
+  was replaced stayed on the disk for ever, and so did all files of a deleted repository. They
+  are deleted now by the task **Compact blob store**, which ran every night and did nothing. It
+  waits for `megarepo.storage.deletion-grace-period` (24 hours) first, so that a download that
+  is running can finish and a restored database still finds its files.
+- **A check for files without an artifact, and artifacts without a file** — the task **Check
+  blob stores** counts what earlier versions have left behind, once an hour after the upgrade
+  and then every Sunday. The numbers are in the log and at
+  `GET /api/v1/admin/blob-store-checks`. It deletes nothing unless you set
+  `megarepo.storage.remove-orphaned-files`, and never touches a file that is not from MegaRepo.
+  See [Disk Space and Orphaned Files](docs/admin-guide.md#disk-space-and-orphaned-files).
 
 ### Security
 - **Tokens end with their account** — a token stayed valid after its account had been
@@ -61,6 +75,9 @@
   stay; a login used to delete them. Roles from before the upgrade are kept if in doubt,
   and the log names them, see the
   [upgrade guide](docs/upgrade-guide.md#ldap-groups-also-take-roles-away).
+- **A blocked package cannot be had by writing its address differently** — a proxy answered
+  `com/ac%6de/lib` with the package `com/acme/lib`, but both firewalls and the blacklist took it
+  for another one. This concerned proxies of all formats but Docker.
 - **The NVD API key is no longer readable** — the API returned it to administrators.
 
 ### Fixed
@@ -72,6 +89,41 @@
 - **LDAP groups without a role no longer prevent the login** — if one group of an account
   had no role of the same name in MegaRepo, its login was answered with an error.
 - An upload beyond the size limit is answered with 413 instead of 500.
+- **An artifact can no longer be listed without its content** — deleting from a raw, Maven, PyPI
+  or NuGet repository removed the file first and the database entry afterwards. If MegaRepo was
+  killed or lost the database in between, the artifact stayed in the list and answered 404.
+- **A version is published once, also if several clients try at the same time** — with the write
+  policy `ALLOW_ONCE`, simultaneous `npm publish` or `dotnet nuget push` of one version, or
+  `docker push` of one tag, could all be accepted, each replacing the one before.
+- **npm packages over about 15 MB can be published** — they were answered with 400.
+- **Large packages no longer need memory** — `npm publish`, `dotnet nuget push` and the upload of
+  npm and NuGet packages through the web UI or the REST API held the whole package in memory. A
+  package of 1 GB ended the request with an `OutOfMemoryError` on a small heap. All of them are
+  streamed now; 1 GB in every format takes 256 MB of heap.
+- **A file is complete or not there** — artifacts are written under a temporary name, synced to
+  the disk and renamed. After a power failure a file could be there with only part of its content.
+- **An upload of several files is stored as a whole or not at all** — this applies to the web UI
+  and the REST API, and to `npm publish` with several versions.
+- **An index page of PyPI cannot interfere with a download** — refreshing it while one of its
+  files was being fetched could take the content away from that file.
+- **A NuGet version is the same one, whatever its spelling** — `1.0.0-Beta` could not be deleted
+  with `dotnet nuget delete`, and `1.0` or `1.0.0+build.7` found nothing where `1.0.0` was
+  stored. Ids and versions are compared the way NuGet does it now: case does not count, `1.0`
+  is `1.0.0`, and neither does anything after a `+`. This applies to publishing, downloading,
+  deleting and the metadata, to hosted, proxy and group repositories, to routing rules, and
+  **to both firewalls**: they did not recognize a package whose URL was not in lower case, and
+  let it through.
+- **Artifacts of more than 5 GB can be stored on S3** — they were answered with 500, because S3
+  takes no more in one request. Objects of more than 100 MB are uploaded in parts now. The parts
+  of an upload that failed are removed; for this, the account needs
+  [three more permissions](docs/admin-guide.md#large-objects-on-s3).
+- **A full disk is not the client's fault** — `npm publish` answered every storage failure with
+  400 "Invalid publish payload". It is 500 now, as in the other formats.
+
+### Changed
+- Blob stores no longer keep counters in `metadata.properties`, and a start no longer counts all
+  files. The numbers per blob store on the dashboard are those of the database, as they are in
+  the list of blob stores already.
 
 ## 0.11.0 (2026-12-27)
 

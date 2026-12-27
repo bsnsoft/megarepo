@@ -1,12 +1,13 @@
 package de.bsnsoft.megarepo.format.maven.metadata;
 
-import de.bsnsoft.megarepo.core.storage.BlobRef;
-import de.bsnsoft.megarepo.core.storage.BlobStore;
-import de.bsnsoft.megarepo.database.entity.AssetEntity;
+import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
+import de.bsnsoft.megarepo.core.storage.BlobContent;
 import de.bsnsoft.megarepo.database.entity.ComponentEntity;
 import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
-import de.bsnsoft.megarepo.storage.BlobStoreManager;
+import de.bsnsoft.megarepo.repository.assets.AssetStore;
+import de.bsnsoft.megarepo.repository.assets.AssetUpload;
+import javax.xml.parsers.DocumentBuilderFactory;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Component;
 import org.w3c.dom.Document;
@@ -14,25 +15,14 @@ import org.w3c.dom.Element;
 import org.w3c.dom.NodeList;
 import org.xml.sax.InputSource;
 
-import javax.xml.parsers.DocumentBuilderFactory;
-import javax.xml.transform.OutputKeys;
-import javax.xml.transform.TransformerFactory;
-import javax.xml.transform.dom.DOMSource;
-import javax.xml.transform.stream.StreamResult;
-import java.io.ByteArrayInputStream;
 import java.io.StringReader;
-import java.io.StringWriter;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HexFormat;
 import java.util.List;
-import java.util.Map;
-import java.util.UUID;
 
 @Component
 public class MavenMetadataGenerator {
@@ -42,24 +32,24 @@ public class MavenMetadataGenerator {
 
     private final ComponentJpaRepository componentJpaRepository;
     private final AssetJpaRepository assetJpaRepository;
-    private final BlobStoreManager blobStoreManager;
+    private final AssetStore assetStore;
 
     public MavenMetadataGenerator(
             ComponentJpaRepository componentJpaRepository,
             AssetJpaRepository assetJpaRepository,
-            BlobStoreManager blobStoreManager) {
+            AssetStore assetStore) {
         this.componentJpaRepository = componentJpaRepository;
         this.assetJpaRepository = assetJpaRepository;
-        this.blobStoreManager = blobStoreManager;
+        this.assetStore = assetStore;
     }
 
     /**
      * Generates artifact-level (A-level) maven-metadata.xml listing all versions
      * of a given groupId:artifactId in the repository.
      */
-    public String generateMetadata(UUID repoId, String blobStoreName, String groupId, String artifactId) {
+    public String generateMetadata(RepositoryConfig repo, String groupId, String artifactId) {
         List<ComponentEntity> components =
-                componentJpaRepository.findByRepositoryIdAndNamespaceAndName(repoId, groupId, artifactId);
+                componentJpaRepository.findByRepositoryIdAndNamespaceAndName(repo.id(), groupId, artifactId);
 
         List<String> versions = components.stream()
                 .map(ComponentEntity::getVersion)
@@ -83,7 +73,7 @@ public class MavenMetadataGenerator {
 
         String xml = serializeToXml(model);
 
-        storeMetadataAsset(repoId, blobStoreName, groupId, artifactId, null, xml);
+        storeMetadataAsset(repo, groupId, artifactId, null, xml);
 
         return xml;
     }
@@ -92,13 +82,13 @@ public class MavenMetadataGenerator {
      * Generates version-level (V-level) maven-metadata.xml for a SNAPSHOT version.
      */
     public String generateSnapshotMetadata(
-            UUID repoId, String blobStoreName, String groupId, String artifactId, String version) {
+            RepositoryConfig repo, String groupId, String artifactId, String version) {
         if (!version.endsWith("-SNAPSHOT")) {
             throw new IllegalArgumentException("Version must end with -SNAPSHOT: " + version);
         }
 
         var componentOpt = componentJpaRepository.findByRepositoryIdAndNamespaceAndNameAndVersion(
-                repoId, groupId, artifactId, version);
+                repo.id(), groupId, artifactId, version);
 
         String lastUpdated = TIMESTAMP_FORMAT.format(Instant.now());
 
@@ -142,7 +132,7 @@ public class MavenMetadataGenerator {
 
         String xml = serializeToXml(model);
 
-        storeMetadataAsset(repoId, blobStoreName, groupId, artifactId, version, xml);
+        storeMetadataAsset(repo, groupId, artifactId, version, xml);
 
         return xml;
     }
@@ -308,52 +298,15 @@ public class MavenMetadataGenerator {
     }
 
     private void storeMetadataAsset(
-            UUID repoId, String blobStoreName, String groupId, String artifactId, String version, String xml) {
+            RepositoryConfig repo, String groupId, String artifactId, String version, String xml) {
         String groupPath = groupId.replace('.', '/');
         String path = version != null
                 ? groupPath + "/" + artifactId + "/" + version + "/maven-metadata.xml"
                 : groupPath + "/" + artifactId + "/maven-metadata.xml";
 
-        byte[] xmlBytes = xml.getBytes(StandardCharsets.UTF_8);
-
-        BlobStore blobStore = blobStoreManager.get(blobStoreName);
-        BlobRef blobRef = blobStore.store(
-                new ByteArrayInputStream(xmlBytes), xmlBytes.length, Map.of("Content-Type", "application/xml"));
-
-        Instant now = Instant.now();
-
-        AssetEntity asset = assetJpaRepository.findByRepositoryIdAndPath(repoId, path).orElseGet(() -> {
-            AssetEntity newAsset = new AssetEntity();
-            newAsset.setRepositoryId(repoId);
-            newAsset.setPath(path);
-            newAsset.setFormat("maven2");
-            newAsset.setCreatedAt(now);
-            return newAsset;
-        });
-
-        asset.setBlobRef(blobRef.toExternalForm());
-        asset.setContentType("application/xml");
-        asset.setSize((long) xmlBytes.length);
-        asset.setGenerated(true);
-        asset.setLastModified(now);
-        asset.setUpdatedAt(now);
-
-        // Compute checksums
-        try {
-            asset.setChecksumMd5(computeChecksum(xmlBytes, "MD5"));
-            asset.setChecksumSha1(computeChecksum(xmlBytes, "SHA-1"));
-            asset.setChecksumSha256(computeChecksum(xmlBytes, "SHA-256"));
-        } catch (Exception e) {
-            // checksums are best-effort for generated metadata
-        }
-
-        assetJpaRepository.save(asset);
-    }
-
-    private String computeChecksum(byte[] data, String algorithm) throws Exception {
-        MessageDigest digest = MessageDigest.getInstance(algorithm);
-        byte[] hash = digest.digest(data);
-        return HexFormat.of().formatHex(hash);
+        assetStore.record(new AssetUpload(repo, null, null)
+                .file(path, "application/xml", BlobContent.of(xml.getBytes(StandardCharsets.UTF_8)))
+                .generated());
     }
 
     private String extractExtension(String fileName) {

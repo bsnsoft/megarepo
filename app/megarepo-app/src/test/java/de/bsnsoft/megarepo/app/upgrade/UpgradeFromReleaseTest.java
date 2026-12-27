@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import de.bsnsoft.megarepo.app.MegaRepoApplication;
 import de.bsnsoft.megarepo.database.config.SchemaNewerThanApplicationException;
+import de.bsnsoft.megarepo.repository.assets.BlobStoreCheck;
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.MigrationInfo;
 import org.junit.jupiter.api.BeforeAll;
@@ -31,18 +32,23 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
 import java.security.MessageDigest;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
@@ -134,6 +140,8 @@ class UpgradeFromReleaseTest {
             }
             publishingWorks(old);
             permissionsAreNotEnforced(admin, output);
+            theCheckOfTheBlobStoresIsRight(running, jdbcUrl);
+            everyArtifactIsTheSame(old, admin);
         }
 
         Map<String, Long> rowsAfter = countRows(jdbcUrl);
@@ -241,6 +249,58 @@ class UpgradeFromReleaseTest {
         HttpResponse<byte[]> settings = get("/api/v1/security/repository-permissions", admin, null);
         assertThat(JSON.readTree(settings.body()).get("enforced").asBoolean()).isFalse();
         assertThat(output).contains("Repository permissions are not enforced");
+    }
+
+    /** It names the files nobody needs, and people delete what it names. */
+    private void theCheckOfTheBlobStoresIsRight(ConfigurableApplicationContext running, String jdbcUrl)
+            throws Exception {
+        Path stores = dataDirectory.resolve("blobs");
+        Map<String, Set<String>> filesBefore = blobFiles(stores);
+        assertThat(filesBefore.values().stream().mapToInt(Set::size).sum()).isGreaterThan(20);
+
+        var check = running.getBean(BlobStoreCheck.class);
+        check.run();
+
+        Set<String> used = usedBlobs(jdbcUrl);
+        for (BlobStoreCheck.Finding finding : check.findings()) {
+            Set<String> files = filesBefore.getOrDefault(finding.blobStore(), Set.of());
+            long orphans = files.stream().filter(file -> !used.contains(finding.blobStore() + "@" + file)).count();
+            assertThat(finding.report().blobs()).as("files in %s", finding.blobStore()).isEqualTo(files.size());
+            assertThat(finding.report().orphanedBlobs()).as("orphans in %s", finding.blobStore()).isEqualTo(orphans);
+            assertThat(finding.report().assetsWithoutContent()).as("missing in %s", finding.blobStore()).isZero();
+            assertThat(finding.report().remainsRemoved()).as("remains in %s", finding.blobStore()).isZero();
+            assertThat(finding.report().foreignExamples()).as("unknown in %s", finding.blobStore()).isEmpty();
+        }
+        assertThat(blobFiles(stores)).as("nothing is deleted without being asked").isEqualTo(filesBefore);
+    }
+
+    /** The ids of the blobs by blob store. They are aged, because the check leaves out new files. */
+    private static Map<String, Set<String>> blobFiles(Path stores) throws IOException {
+        var blobs = new TreeMap<String, Set<String>>();
+        try (Stream<Path> files = Files.walk(stores)) {
+            for (Path file : files.filter(Files::isRegularFile).toList()) {
+                Files.setLastModifiedTime(file, FileTime.from(Instant.now().minus(Duration.ofDays(3))));
+                Path name = stores.relativize(file);
+                if (name.toString().endsWith(".bytes")) {
+                    String id = name.subpath(2, name.getNameCount()).toString();
+                    blobs.computeIfAbsent(name.getName(0).toString(), store -> new TreeSet<>())
+                            .add(id.substring(0, id.length() - ".bytes".length()));
+                }
+            }
+        }
+        return blobs;
+    }
+
+    private static Set<String> usedBlobs(String jdbcUrl) throws SQLException {
+        var used = new TreeSet<String>();
+        try (Connection connection = DriverManager.getConnection(jdbcUrl, DB_USER, DB_PASSWORD);
+             Statement statement = connection.createStatement();
+             ResultSet result = statement.executeQuery("SELECT blob_ref FROM assets WHERE blob_ref IS NOT NULL")) {
+            while (result.next()) {
+                used.add(result.getString(1));
+            }
+        }
+        return used;
     }
 
     private ConfigurableApplicationContext start(String jdbcUrl) {

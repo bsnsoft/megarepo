@@ -6,7 +6,7 @@ import de.bsnsoft.megarepo.database.entity.AssetEntity;
 import de.bsnsoft.megarepo.database.entity.RepositoryEntity;
 import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.database.repository.RepositoryJpaRepository;
-import de.bsnsoft.megarepo.repository.AssetService;
+import de.bsnsoft.megarepo.repository.assets.AssetStore;
 import de.bsnsoft.megarepo.rest.dto.common.PageResponse;
 import de.bsnsoft.megarepo.rest.dto.component.AssetXO;
 import de.bsnsoft.megarepo.security.rbac.RepositoryAccess;
@@ -31,17 +31,17 @@ public class AssetController {
 
     private final AssetJpaRepository assetJpaRepository;
     private final RepositoryJpaRepository repositoryJpaRepository;
-    private final AssetService assetService;
+    private final AssetStore assetStore;
     private final RepositoryAccess repositoryAccess;
 
     public AssetController(
             AssetJpaRepository assetJpaRepository,
             RepositoryJpaRepository repositoryJpaRepository,
-            AssetService assetService,
+            AssetStore assetStore,
             RepositoryAccess repositoryAccess) {
         this.assetJpaRepository = assetJpaRepository;
         this.repositoryJpaRepository = repositoryJpaRepository;
-        this.assetService = assetService;
+        this.assetStore = assetStore;
         this.repositoryAccess = repositoryAccess;
     }
 
@@ -81,10 +81,7 @@ public class AssetController {
 
     @DeleteMapping("/{id}")
     public ResponseEntity<Void> delete(@PathVariable UUID id) {
-        // deleteAsset removes the backing blob from storage as well as the DB row,
-        // keeping storage and database consistent (raw deleteById would leak the blob).
-        boolean deleted = assetService.deleteAsset(id);
-        if (!deleted) {
+        if (!assetStore.delete(id)) {
             throw new NotFoundException("Asset not found: " + id);
         }
         return ResponseEntity.noContent().build();

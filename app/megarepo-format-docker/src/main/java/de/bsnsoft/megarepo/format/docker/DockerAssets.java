@@ -2,22 +2,16 @@ package de.bsnsoft.megarepo.format.docker;
 
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.core.storage.Blob;
-import de.bsnsoft.megarepo.core.storage.BlobRef;
-import de.bsnsoft.megarepo.repository.UnreferencedBlobs;
-import de.bsnsoft.megarepo.storage.BlobStoreManager;
+import de.bsnsoft.megarepo.core.storage.BlobContent;
+import de.bsnsoft.megarepo.repository.assets.AssetRows;
+import de.bsnsoft.megarepo.repository.assets.AssetRows.NewRow;
+import de.bsnsoft.megarepo.repository.assets.AssetRows.StoredRow;
+import de.bsnsoft.megarepo.repository.assets.AssetStore;
+import de.bsnsoft.megarepo.repository.assets.StagedBlob;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.TransactionDefinition;
-import org.springframework.transaction.support.TransactionTemplate;
 
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
-import java.io.InputStream;
-import java.io.UncheckedIOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -25,12 +19,10 @@ import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
-import java.util.stream.Collectors;
 
 /**
  * Everything the Docker format changes in the {@code assets} table.
@@ -46,8 +38,8 @@ import java.util.stream.Collectors;
  * are pushed, deleted and cleaned up at the same time:
  *
  * <ol>
- *   <li>A blob is deleted after the row, and only if no other row uses it
- *       ({@link UnreferencedBlobs}).
+ *   <li>A blob is deleted some time after the row, and only if no other row uses it then. The
+ *       {@link AssetStore} takes care of that.
  *   <li>Whoever adds a row for an existing blob holds a lock on a row that has it already.
  *       A delete waits for that lock, and then finds the new row.
  *   <li>A push renews {@code updated_at} of everything it relies on. The garbage collector
@@ -65,30 +57,47 @@ public class DockerAssets {
         static final Origin PROXY = new Origin("proxy", null);
     }
 
-    record StoredRow(UUID id, String path, String blobRef) {}
+    /** The content is not what the client or the upstream says it is. */
+    static final class WrongDigestException extends IOException {
+
+        private final String actual;
+        private final long size;
+
+        WrongDigestException(String actual, long size) {
+            super("The content has the digest " + actual);
+            this.actual = actual;
+            this.size = size;
+        }
+
+        String actual() {
+            return actual;
+        }
+
+        long size() {
+            return size;
+        }
+    }
+
+    /** The tag points to another image, and has to stay where it is. */
+    static final class TagExistsException extends RuntimeException {
+
+        TagExistsException(String path) {
+            super("The tag " + path + " exists already", null, false, false);
+        }
+    }
 
     /** Some names in the order of the protocol, and whether there are more behind them. */
     record Names(List<String> names, boolean more) {}
 
-    private static final RowMapper<StoredRow> ROW = (rs, number) -> new StoredRow(
-            rs.getObject("id", UUID.class), rs.getString("path"), rs.getString("blob_ref"));
-
     private final JdbcTemplate jdbc;
-    private final TransactionTemplate transaction;
-    private final BlobStoreManager blobStoreManager;
-    private final UnreferencedBlobs unreferencedBlobs;
+    private final AssetStore assetStore;
+    private final DockerCoordinateExtractor coordinateExtractor;
 
     public DockerAssets(
-            JdbcTemplate jdbc,
-            PlatformTransactionManager transactionManager,
-            BlobStoreManager blobStoreManager,
-            UnreferencedBlobs unreferencedBlobs) {
+            JdbcTemplate jdbc, AssetStore assetStore, DockerCoordinateExtractor coordinateExtractor) {
         this.jdbc = jdbc;
-        this.transaction = new TransactionTemplate(transactionManager);
-        // A blob may only be deleted after a commit, so a commit must not be left to a caller.
-        this.transaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
-        this.blobStoreManager = blobStoreManager;
-        this.unreferencedBlobs = unreferencedBlobs;
+        this.assetStore = assetStore;
+        this.coordinateExtractor = coordinateExtractor;
     }
 
     static String manifestPath(String image, String reference) {
@@ -102,40 +111,25 @@ public class DockerAssets {
     // ---- Push ----
 
     /**
-     * Stores a layer or config. The caller has checked that the content matches the digest.
+     * Stores a layer or config. If the image has this blob already, that one is kept.
      *
-     * <p>If the image has this blob already, that one is kept.
+     * @return its size
+     * @throws WrongDigestException if the content does not match the digest. Nothing has been
+     *     stored then
      */
-    void storeBlob(RepositoryConfig repo, String image, String digest, Path content, Origin origin) {
-        if (keepExisting(repo, blobPath(image, digest))) {
-            return;
-        }
-        long size;
-        BlobRef stored;
-        try (InputStream in = Files.newInputStream(content)) {
-            size = Files.size(content);
-            stored = blobStoreManager.get(repo.blobStoreName()).store(in, size, Map.of("Content-Type", BLOB_TYPE));
-        } catch (IOException e) {
-            throw new UncheckedIOException("Failed to store blob " + digest, e);
-        }
-        String blobRef = stored.toExternalForm();
-        try {
-            transaction.executeWithoutResult(status -> putBlob(repo, image, digest, blobRef, size, origin));
-        } finally {
-            // Another push of the same layer can have been faster, or the transaction has failed.
-            unreferencedBlobs.delete(blobRef);
-        }
-    }
-
-    private boolean keepExisting(RepositoryConfig repo, String path) {
-        return Boolean.TRUE.equals(transaction.execute(status -> {
-            List<StoredRow> own = lock(repo.id(), List.of(path));
-            if (own.isEmpty() || !hasContent(own.getFirst())) {
-                return false;
+    long storeBlob(RepositoryConfig repo, String image, String digest, BlobContent content, Origin origin)
+            throws WrongDigestException {
+        try (StagedBlob received = assetStore.receive(repo, BLOB_TYPE, content)) {
+            String actual = DockerDigest.PREFIX + received.checksums().get("sha256");
+            if (!actual.equals(digest)) {
+                throw new WrongDigestException(actual, received.size());
             }
-            touch(own);
-            return true;
-        }));
+            assetStore.inTransaction(List.of(received), rows -> {
+                putBlob(rows, repo, image, digest, received.blobRef(), received.size(), origin);
+                return null;
+            });
+            return received.size();
+        }
     }
 
     /**
@@ -144,13 +138,28 @@ public class DockerAssets {
      * deleting the row, not against changing it).
      */
     private void putBlob(
-            RepositoryConfig repo, String image, String digest, String blobRef, Long size, Origin origin) {
-        String path = blobPath(image, digest);
-        String before = put(repo, path, blobRef, BLOB_TYPE, size, digest, origin);
-        if (before != null && hasContent(before)) {
-            jdbc.update(
-                    "UPDATE assets SET blob_ref = ? WHERE repository_id = ? AND path = ?", before, repo.id(), path);
-        }
+            AssetRows rows,
+            RepositoryConfig repo,
+            String image,
+            String digest,
+            String blobRef,
+            Long size,
+            Origin origin) {
+        rows.put(row(repo, blobPath(image, digest), blobRef, BLOB_TYPE, size, digest, origin),
+                        existing -> Optional.of(existing).filter(this::hasContent))
+                .ifPresent(existing -> rows.touch(List.of(existing)));
+    }
+
+    private static NewRow row(
+            RepositoryConfig repo,
+            String path,
+            String blobRef,
+            String contentType,
+            Long size,
+            String digest,
+            Origin origin) {
+        return new NewRow(repo.id(), "docker", null, path, blobRef, contentType, size,
+                Map.of("sha256", DockerDigest.hex(digest).orElseThrow()), false, origin.user(), origin.ip());
     }
 
     /**
@@ -159,8 +168,8 @@ public class DockerAssets {
      * @return whether the repository has such a blob
      */
     boolean mountBlob(RepositoryConfig repo, String image, String digest, Origin origin) {
-        return Boolean.TRUE.equals(transaction.execute(status ->
-                linkBlobs(repo, image, List.of(digest), origin).isEmpty()));
+        return assetStore.inTransaction(
+                List.of(), rows -> linkBlobs(rows, repo, image, List.of(digest), origin).isEmpty());
     }
 
     /**
@@ -170,8 +179,11 @@ public class DockerAssets {
      * layer it finds in the registry, and it finds those of other images as well; without a
      * row of its own, this image would lose the layer together with the other one.
      *
-     * @param tag {@code null} if the manifest was pushed by its digest
+     * @param tag        {@code null} if the manifest was pushed by its digest
+     * @param mayMoveTag whether a tag may be taken from the image it points to now. That is decided
+     *                   with the row of the tag locked, because another push may have just created it
      * @return the blobs that are missing. If there are any, nothing has been stored
+     * @throws TagExistsException if the tag would have to be moved. Nothing has been stored then
      */
     Set<String> storeManifest(
             RepositoryConfig repo,
@@ -181,48 +193,54 @@ public class DockerAssets {
             String contentType,
             byte[] manifest,
             DockerManifestContent content,
+            boolean mayMoveTag,
             Origin origin) {
-        List<String> unused = new ArrayList<>();
-        String[] stored = new String[1];
-        boolean committed = false;
-        try {
-            Set<String> missing = transaction.execute(status -> {
+        try (StagedBlob received = assetStore.receive(repo, contentType, BlobContent.of(manifest))) {
+            assetStore.inTransaction(List.of(received), rows -> {
+                // The entry in the search and in the component list
+                coordinateExtractor.extractFromPath(manifestPath(image, tag != null ? tag : digest))
+                        .ifPresent(coordinates -> rows.putComponent(repo.id(), "docker", coordinates, null));
+
                 Set<String> wanted = new TreeSet<>(content.requiredBlobs());
                 wanted.addAll(content.children());
-                Set<String> unknown = linkBlobs(repo, image, wanted, origin);
+                Set<String> unknown = linkBlobs(rows, repo, image, wanted, origin);
                 unknown.retainAll(content.requiredBlobs());
                 if (!unknown.isEmpty()) {
-                    status.setRollbackOnly();
-                    return unknown;
+                    throw new MissingBlobsException(unknown);
                 }
                 // A cleanup that has just found these unused does not delete them after this.
-                touch(lock(
+                rows.touch(rows.lock(
                         repo.id(),
                         content.children().stream().map(child -> manifestPath(image, child)).toList()));
 
-                String blobRef = existingContent(repo, manifestPath(image, digest));
-                if (blobRef == null) {
-                    blobRef = blobStoreManager
-                            .get(repo.blobStoreName())
-                            .store(new ByteArrayInputStream(manifest), manifest.length,
-                                    Map.of("Content-Type", contentType))
-                            .toExternalForm();
-                    stored[0] = blobRef;
+                String blobRef = existingContent(rows, repo, manifestPath(image, digest))
+                        .orElseGet(received::blobRef);
+                for (String reference : tag != null ? List.of(digest, tag) : List.of(digest)) {
+                    rows.put(row(repo, manifestPath(image, reference), blobRef, contentType,
+                                    received.size(), digest, origin),
+                            existing -> mayMoveTag || DockerDigest.hex(digest).equals(Optional.ofNullable(existing.sha256()))
+                                    ? Optional.empty()
+                                    : Optional.of(existing))
+                            .ifPresent(existing -> {
+                                throw new TagExistsException(existing.path());
+                            });
                 }
-                unused.add(put(repo, manifestPath(image, digest), blobRef, contentType, manifest.length, digest, origin));
-                if (tag != null) {
-                    unused.add(put(repo, manifestPath(image, tag), blobRef, contentType, manifest.length, digest, origin));
-                }
-                return Set.of();
+                return null;
             });
-            committed = missing.isEmpty();
-            return missing;
-        } finally {
-            if (committed) {
-                deleteUnused(unused);
-            } else {
-                unreferencedBlobs.delete(stored[0]);
-            }
+            return Set.of();
+        } catch (MissingBlobsException e) {
+            return e.digests;
+        }
+    }
+
+    /** Ends the transaction without a commit. */
+    private static final class MissingBlobsException extends RuntimeException {
+
+        private final transient Set<String> digests;
+
+        MissingBlobsException(Set<String> digests) {
+            super(null, null, false, false);
+            this.digests = digests;
         }
     }
 
@@ -232,27 +250,18 @@ public class DockerAssets {
      * @return {@code false} if it does not, or not any more
      */
     boolean tagManifest(RepositoryConfig repo, String image, String tag, String digest, Origin origin) {
-        List<String> unused = new ArrayList<>();
-        boolean done = Boolean.TRUE.equals(transaction.execute(status -> {
-            String blobRef = existingContent(repo, manifestPath(image, digest));
-            if (blobRef == null) {
+        return assetStore.inTransaction(List.of(), rows -> {
+            Optional<String> blobRef = existingContent(rows, repo, manifestPath(image, digest));
+            if (blobRef.isEmpty()) {
                 return false;
             }
             Map<String, Object> manifest = jdbc.queryForMap(
                     "SELECT content_type, size FROM assets WHERE repository_id = ? AND path = ?",
                     repo.id(), manifestPath(image, digest));
-            unused.add(put(
-                    repo,
-                    manifestPath(image, tag),
-                    blobRef,
-                    (String) manifest.get("content_type"),
-                    (Long) manifest.get("size"),
-                    digest,
-                    origin));
+            rows.put(row(repo, manifestPath(image, tag), blobRef.get(), (String) manifest.get("content_type"),
+                    (Long) manifest.get("size"), digest, origin), existing -> Optional.empty());
             return true;
-        }));
-        deleteUnused(unused);
-        return done;
+        });
     }
 
     /**
@@ -270,38 +279,39 @@ public class DockerAssets {
      *
      * @return the digests of which the repository has no usable copy
      */
-    private Set<String> linkBlobs(RepositoryConfig repo, String image, Collection<String> digests, Origin origin) {
+    private Set<String> linkBlobs(
+            AssetRows rows, RepositoryConfig repo, String image, Collection<String> digests, Origin origin) {
         // Always in the same order, so that two pushes wait for each other instead of blocking each other.
         Set<String> missing = new TreeSet<>(digests);
-        List<StoredRow> own = lock(repo.id(), missing.stream().map(digest -> blobPath(image, digest)).toList())
+        List<StoredRow> own = rows.lock(repo.id(), missing.stream().map(digest -> blobPath(image, digest)).toList())
                 .stream()
                 .filter(this::hasContent)
                 .toList();
-        touch(own);
+        rows.touch(own);
         own.forEach(row -> missing.remove(row.path().substring(row.path().lastIndexOf('/') + 1)));
-        missing.removeIf(digest -> linkCopy(repo, image, digest, origin));
+        missing.removeIf(digest -> linkCopy(rows, repo, image, digest, origin));
         return missing;
     }
 
-    private boolean linkCopy(RepositoryConfig repo, String image, String digest, Origin origin) {
+    private boolean linkCopy(AssetRows rows, RepositoryConfig repo, String image, String digest, Origin origin) {
         String checksum = DockerDigest.hex(digest).orElse(null);
         if (checksum == null) {
             return false;
         }
         List<StoredRow> copies = jdbc.query(
                 """
-                SELECT id, path, blob_ref FROM assets
+                SELECT id, path, blob_ref, checksum_sha256 FROM assets
                 WHERE repository_id = ? AND checksum_sha256 = ? AND strpos(path, '/blobs/') > 0
                 ORDER BY id
                 """,
-                ROW, repo.id(), checksum);
+                AssetRows.STORED_ROW, repo.id(), checksum);
         for (StoredRow copy : copies) {
             // This lock keeps the row from being deleted. It does not wait for other pushes.
             List<Long> size = jdbc.queryForList(
                     "SELECT size FROM assets WHERE id = ? AND blob_ref = ? FOR KEY SHARE",
                     Long.class, copy.id(), copy.blobRef());
             if (!size.isEmpty() && hasContent(copy)) {
-                putBlob(repo, image, digest, copy.blobRef(), size.getFirst(), origin);
+                putBlob(rows, repo, image, digest, copy.blobRef(), size.getFirst(), origin);
                 return true;
             }
         }
@@ -309,89 +319,15 @@ public class DockerAssets {
     }
 
     /** The blob of this row, which cannot be deleted before the transaction ends. */
-    private String existingContent(RepositoryConfig repo, String path) {
-        return lock(repo.id(), List.of(path)).stream()
+    private Optional<String> existingContent(AssetRows rows, RepositoryConfig repo, String path) {
+        return rows.lock(repo.id(), List.of(path)).stream()
                 .filter(this::hasContent)
                 .map(StoredRow::blobRef)
-                .findFirst()
-                .orElse(null);
+                .findFirst();
     }
 
-    /**
-     * Creates or changes the row at this path.
-     *
-     * @return the blob the row had before, {@code null} if it is new
-     */
-    private String put(
-            RepositoryConfig repo,
-            String path,
-            String blobRef,
-            String contentType,
-            Number size,
-            String digest,
-            Origin origin) {
-        String checksum = DockerDigest.hex(digest).orElseThrow();
-        while (true) {
-            List<StoredRow> existing = lock(repo.id(), List.of(path));
-            if (!existing.isEmpty()) {
-                jdbc.update(
-                        """
-                        UPDATE assets SET blob_ref = ?, content_type = ?, size = ?, checksum_sha256 = ?,
-                            created_by = ?, created_by_ip = ?, last_modified = now(), updated_at = now()
-                        WHERE id = ?
-                        """,
-                        blobRef, contentType, size, checksum, origin.user(), origin.ip(), existing.getFirst().id());
-                String before = existing.getFirst().blobRef();
-                return blobRef.equals(before) ? null : before;
-            }
-            int inserted = jdbc.update(
-                    """
-                    INSERT INTO assets (repository_id, format, path, blob_ref, content_type, size, checksum_sha256,
-                        created_by, created_by_ip, last_modified, created_at, updated_at)
-                    VALUES (?, 'docker', ?, ?, ?, ?, ?, ?, ?, now(), now(), now())
-                    ON CONFLICT (repository_id, path) DO NOTHING
-                    """,
-                    repo.id(), path, blobRef, contentType, size, checksum, origin.user(), origin.ip());
-            if (inserted == 1) {
-                return null;
-            }
-            // Somebody else has just created it.
-        }
-    }
-
-    private List<StoredRow> lock(UUID repositoryId, List<String> paths) {
-        if (paths.isEmpty()) {
-            return List.of();
-        }
-        return jdbc.query(
-                connection -> {
-                    var statement = connection.prepareStatement(
-                            """
-                            SELECT id, path, blob_ref FROM assets
-                            WHERE repository_id = ? AND path = ANY (?)
-                            ORDER BY id FOR NO KEY UPDATE
-                            """);
-                    statement.setObject(1, repositoryId);
-                    statement.setArray(2, connection.createArrayOf("text", paths.toArray()));
-                    return statement;
-                },
-                ROW);
-    }
-
-    private void touch(List<StoredRow> rows) {
-        rows.forEach(row -> jdbc.update("UPDATE assets SET updated_at = now() WHERE id = ?", row.id()));
-    }
-
-    boolean hasContent(StoredRow row) {
-        return hasContent(row.blobRef());
-    }
-
-    boolean hasContent(String blobRef) {
-        if (blobRef == null) {
-            return false;
-        }
-        BlobRef ref = BlobRef.parse(blobRef);
-        return blobStoreManager.get(ref.blobStoreName()).exists(ref);
+    private boolean hasContent(StoredRow row) {
+        return assetStore.hasContent(row.blobRef());
     }
 
     // ---- Proxy ----
@@ -403,7 +339,8 @@ public class DockerAssets {
      */
     void cacheManifest(
             RepositoryConfig repo, String image, String tag, String digest, String contentType, byte[] manifest) {
-        storeManifest(repo, image, tag, digest, contentType, manifest, DockerManifestContent.EMPTY, Origin.PROXY);
+        storeManifest(
+                repo, image, tag, digest, contentType, manifest, DockerManifestContent.EMPTY, true, Origin.PROXY);
     }
 
     /** The upstream has confirmed that the tag still points to the same manifest. */
@@ -463,44 +400,22 @@ public class DockerAssets {
      */
     boolean deleteManifest(UUID repositoryId, String image, String reference) {
         String checksum = DockerDigest.hex(reference).orElse(null);
-        List<String> blobRefs = transaction.execute(status -> {
-            if (checksum == null) {
-                return delete("repository_id = ? AND path = ?", repositoryId, manifestPath(image, reference));
-            }
+        return assetStore.inTransaction(List.of(), rows -> {
             // First the manifest alone: a push that is just adding a tag to it has locked this
             // row, and the next statement has to see that tag.
-            List<String> manifest =
-                    delete("repository_id = ? AND path = ?", repositoryId, manifestPath(image, reference));
-            List<String> tags = delete(
-                    "repository_id = ? AND checksum_sha256 = ? AND starts_with(path, ?)",
-                    repositoryId, checksum, manifestPath(image, ""));
-            manifest.addAll(tags);
-            return manifest;
+            int deleted = rows.delete(
+                    "repository_id = ? AND path = ?", repositoryId, manifestPath(image, reference));
+            if (checksum != null) {
+                deleted += rows.delete("repository_id = ? AND checksum_sha256 = ? AND starts_with(path, ?)",
+                        repositoryId, checksum, manifestPath(image, ""));
+            }
+            return deleted > 0;
         });
-        deleteUnused(blobRefs);
-        return !blobRefs.isEmpty();
     }
 
     /** Deletes a layer or config from this image. Other images keep theirs. */
     boolean deleteBlob(UUID repositoryId, String image, String digest) {
-        List<String> blobRefs = transaction.execute(status ->
-                delete("repository_id = ? AND path = ?", repositoryId, blobPath(image, digest)));
-        deleteUnused(blobRefs);
-        return !blobRefs.isEmpty();
-    }
-
-    private List<String> delete(String condition, Object... arguments) {
-        return new ArrayList<>(jdbc.query(
-                "DELETE FROM assets WHERE " + condition + " RETURNING blob_ref",
-                (rs, number) -> Objects.requireNonNullElse(rs.getString(1), ""),
-                arguments));
-    }
-
-    private void deleteUnused(List<String> blobRefs) {
-        blobRefs.stream()
-                .filter(blobRef -> blobRef != null && !blobRef.isEmpty())
-                .collect(Collectors.toSet())
-                .forEach(unreferencedBlobs::delete);
+        return assetStore.delete(repositoryId, blobPath(image, digest));
     }
 
     // ---- Cleanup and garbage collection ----
@@ -547,12 +462,8 @@ public class DockerAssets {
         if (blobRef == null) {
             throw new IOException("no content");
         }
-        BlobRef ref = BlobRef.parse(blobRef);
-        Optional<Blob> stored = blobStoreManager.get(ref.blobStoreName()).get(ref);
-        if (stored.isEmpty()) {
-            throw new IOException("blob " + blobRef + " is missing");
-        }
-        try (Blob blob = stored.get()) {
+        try (Blob blob = assetStore.open(blobRef)
+                .orElseThrow(() -> new IOException("blob " + blobRef + " is missing"))) {
             return blob.inputStream().readAllBytes();
         }
     }
@@ -561,21 +472,16 @@ public class DockerAssets {
     List<StoredRow> blobsUntouchedSince(UUID repositoryId, Instant cutoff) {
         return jdbc.query(
                 """
-                SELECT id, path, blob_ref FROM assets
+                SELECT id, path, blob_ref, checksum_sha256 FROM assets
                 WHERE repository_id = ? AND strpos(path, '/blobs/') > 0 AND updated_at < ?
                 """,
-                ROW, repositoryId, Timestamp.from(cutoff));
+                AssetRows.STORED_ROW, repositoryId, Timestamp.from(cutoff));
     }
 
     /** @return {@code false} if a push has claimed the row in the meantime */
     boolean deleteIfUntouchedSince(StoredRow row, Instant cutoff) {
-        Integer deleted = transaction.execute(status -> jdbc.update(
-                "DELETE FROM assets WHERE id = ? AND updated_at < ? AND blob_ref IS NOT DISTINCT FROM ?",
-                row.id(), Timestamp.from(cutoff), row.blobRef()));
-        if (deleted == null || deleted == 0) {
-            return false;
-        }
-        unreferencedBlobs.delete(row.blobRef());
-        return true;
+        return assetStore.inTransaction(List.of(), rows -> rows.delete(
+                "id = ? AND updated_at < ? AND blob_ref IS NOT DISTINCT FROM ?",
+                row.id(), Timestamp.from(cutoff), row.blobRef())) > 0;
     }
 }

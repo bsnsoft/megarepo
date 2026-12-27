@@ -1,23 +1,24 @@
 package de.bsnsoft.megarepo.tasks.compact;
 
-import de.bsnsoft.megarepo.storage.BlobStoreManager;
+import de.bsnsoft.megarepo.repository.assets.BlobDeletions;
 import de.bsnsoft.megarepo.tasks.TaskRunner;
 import jakarta.annotation.PostConstruct;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
+/** Deletes the blobs of artifacts that were deleted or replaced longer ago than the grace period. */
 @Component
 public class BlobStoreCompactTask {
 
     private static final Logger log = LoggerFactory.getLogger(BlobStoreCompactTask.class);
     private static final String TASK_TYPE = "blobstore.compact";
 
-    private final BlobStoreManager blobStoreManager;
+    private final BlobDeletions deletions;
     private final TaskRunner taskRunner;
 
-    public BlobStoreCompactTask(BlobStoreManager blobStoreManager, TaskRunner taskRunner) {
-        this.blobStoreManager = blobStoreManager;
+    public BlobStoreCompactTask(BlobDeletions deletions, TaskRunner taskRunner) {
+        this.deletions = deletions;
         this.taskRunner = taskRunner;
     }
 
@@ -26,21 +27,14 @@ public class BlobStoreCompactTask {
         taskRunner.registerHandler(TASK_TYPE, this::execute);
     }
 
+    /** @throws IllegalStateException if a blob store reported an error; the others have been cleaned up by then */
     public void execute() {
-        log.info("Starting blob store compaction for all stores");
-        var stores = blobStoreManager.list();
-
-        for (var storeInfo : stores) {
-            try {
-                log.info("Compacting blob store: {}", storeInfo.name());
-                var store = blobStoreManager.get(storeInfo.name());
-                store.compact();
-                log.info("Blob store '{}' compaction complete", storeInfo.name());
-            } catch (Exception e) {
-                log.error("Failed to compact blob store '{}': {}", storeInfo.name(), e.getMessage(), e);
-            }
+        var purged = deletions.purge();
+        log.info("Deleted {} blob(s) that no artifact uses any more, {} MB",
+                purged.blobs(), Math.round(purged.bytes() / 1e6));
+        if (purged.failed() > 0) {
+            throw new IllegalStateException(purged.failed()
+                    + " blob(s) could not be deleted, the log says why. The next run tries again.");
         }
-
-        log.info("Blob store compaction finished for {} stores", stores.size());
     }
 }

@@ -4,17 +4,13 @@ import de.bsnsoft.megarepo.core.format.FormatResponse.ContentResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.NotFoundResponse;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.core.repository.RepositoryType;
-import de.bsnsoft.megarepo.core.storage.Blob;
-import de.bsnsoft.megarepo.core.storage.BlobProperties;
-import de.bsnsoft.megarepo.core.storage.BlobRef;
-import de.bsnsoft.megarepo.core.storage.BlobStore;
 import de.bsnsoft.megarepo.database.entity.AssetEntity;
 import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.format.npm.proxy.NpmProxyUrlRewriter;
 import de.bsnsoft.megarepo.format.npm.publish.NpmPublishHandler;
 import de.bsnsoft.megarepo.format.npm.registry.NpmPackageMaintenance;
 import de.bsnsoft.megarepo.format.npm.registry.NpmPackageMetadataBuilder;
-import de.bsnsoft.megarepo.storage.BlobStoreManager;
+import de.bsnsoft.megarepo.repository.assets.AssetStore;
 import jakarta.servlet.http.HttpServletRequest;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -23,7 +19,6 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.io.ByteArrayInputStream;
-import java.io.InputStream;
 import java.time.Instant;
 import java.util.Map;
 import java.util.Optional;
@@ -32,6 +27,7 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.verify;
@@ -45,16 +41,13 @@ class NpmRequestHandlerTest {
     private AssetJpaRepository assetRepository;
 
     @Mock
-    private BlobStoreManager blobStoreManager;
+    private AssetStore assetStore;
 
     @Mock
     private NpmPackageMetadataBuilder metadataBuilder;
 
     @Mock
     private NpmPublishHandler publishHandler;
-
-    @Mock
-    private BlobStore blobStore;
 
     @Mock
     private HttpServletRequest request;
@@ -74,7 +67,7 @@ class NpmRequestHandlerTest {
         NpmCoordinateExtractor extractor = new NpmCoordinateExtractor();
         handler = new NpmRequestHandler(
                 assetRepository,
-                blobStoreManager,
+                assetStore,
                 metadataBuilder,
                 publishHandler,
                 maintenance,
@@ -93,24 +86,15 @@ class NpmRequestHandlerTest {
     }
 
     @Test
-    void handleHostedGet_tarballFound_returnsContent() {
+    void handleHostedGet_tarballFound_isServedFromTheStore() {
         AssetEntity asset = createAssetEntity("-/lodash-4.17.21.tgz", "default@blob-123");
-        BlobRef blobRef = new BlobRef("default", "blob-123");
-        BlobProperties props = new BlobProperties(
-                1024L, "application/gzip", Map.of("sha1", "abc123"), Instant.now(), Map.of());
-        Blob blob = new Blob(blobRef, new ByteArrayInputStream(new byte[1024]), props);
-
+        var content = new ContentResponse(
+                new ByteArrayInputStream(new byte[1024]), "application/gzip", 1024, Map.of(), Map.of());
         when(assetRepository.findByRepositoryIdAndPath(REPO_ID, "-/lodash-4.17.21.tgz"))
                 .thenReturn(Optional.of(asset));
-        when(blobStoreManager.get(BLOB_STORE_NAME)).thenReturn(blobStore);
-        when(blobStore.get(any(BlobRef.class))).thenReturn(Optional.of(blob));
+        when(assetStore.serve(asset)).thenReturn(content);
 
-        var response = handler.handleHostedGet(REPO_CONFIG, "-/lodash-4.17.21.tgz", request);
-
-        assertInstanceOf(ContentResponse.class, response);
-        ContentResponse content = (ContentResponse) response;
-        assertEquals("application/gzip", content.contentType());
-        assertEquals(1024L, content.contentLength());
+        assertSame(content, handler.handleHostedGet(REPO_CONFIG, "-/lodash-4.17.21.tgz", request));
     }
 
     @Test

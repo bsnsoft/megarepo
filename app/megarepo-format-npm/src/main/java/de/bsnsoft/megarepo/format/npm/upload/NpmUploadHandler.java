@@ -48,28 +48,21 @@ public class NpmUploadHandler implements ComponentUploadHandler {
         }
         UploadFile file = upload.files().getFirst();
 
-        byte[] tarballData;
+        Optional<NpmTarball> tarball;
         try (InputStream in = file.content().open()) {
-            tarballData = in.readAllBytes();
-        } catch (IOException e) {
-            return new ErrorResponse(400, "Failed to read uploaded file: " + e.getMessage());
-        }
-
-        Optional<byte[]> packageJsonBytes;
-        try {
-            packageJsonBytes = tarballReader.extractPackageJson(tarballData);
+            tarball = tarballReader.read(in);
         } catch (IOException e) {
             return new ErrorResponse(
                     400, "Not a valid npm package tarball (" + e.getMessage() + ")");
         }
-        if (packageJsonBytes.isEmpty()) {
+        if (tarball.isEmpty()) {
             return new ErrorResponse(
                     400, "Tarball does not contain package/package.json — is this an npm package (npm pack)?");
         }
 
         JsonNode packageJson;
         try {
-            packageJson = objectMapper.readTree(packageJsonBytes.get());
+            packageJson = objectMapper.readTree(tarball.get().packageJson());
         } catch (IOException e) {
             return new ErrorResponse(400, "Invalid package.json in tarball: " + e.getMessage());
         }
@@ -81,7 +74,8 @@ public class NpmUploadHandler implements ComponentUploadHandler {
         }
 
         FormatResponse result = publishHandler.publishTarball(
-                repo, name, version, packageJson, tarballData, upload.username(), upload.clientIp());
+                repo, name, version, packageJson, tarball.get(), file.content(),
+                upload.username(), upload.clientIp());
         if (result instanceof FormatResponse.CreatedResponse) {
             log.info("Manual upload of npm package {}@{} to repository {}", name, version, repo.name());
         }

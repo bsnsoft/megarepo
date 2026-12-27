@@ -4,6 +4,7 @@ import com.sun.net.httpserver.HttpsConfigurator;
 import com.sun.net.httpserver.HttpsServer;
 import de.bsnsoft.megarepo.core.network.OutboundNetwork;
 import de.bsnsoft.megarepo.core.network.OutboundProxy;
+import de.bsnsoft.megarepo.core.storage.BlobProperties;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -17,6 +18,7 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
@@ -31,6 +33,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -47,6 +50,9 @@ class S3NetworkSettingsTest {
     private final OutboundNetwork network = new OutboundNetwork();
     private final List<String> stored = new CopyOnWriteArrayList<>();
     private final List<String> tunnels = new CopyOnWriteArrayList<>();
+    private final AtomicLong received = new AtomicLong();
+    private volatile String breakOff;
+    private volatile long largeObject;
     private KeyStore certificate;
     private HttpsServer server;
     private ServerSocket proxy;
@@ -72,10 +78,23 @@ class S3NetworkSettingsTest {
         server = HttpsServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
         server.setHttpsConfigurator(new HttpsConfigurator(tls));
         server.createContext("/", exchange -> {
-            exchange.getRequestBody().readAllBytes();
+            String query = String.valueOf(exchange.getRequestURI().getQuery());
+            if (breakOff != null && query.contains(breakOff)) {
+                breakOff = null;
+                exchange.getRequestBody().readNBytes(1000);
+                exchange.close();
+                return;
+            }
+            received.addAndGet(exchange.getRequestBody().transferTo(OutputStream.nullOutputStream()));
             stored.add(exchange.getRequestMethod() + " " + exchange.getRequestURI().getPath());
             exchange.getResponseHeaders().add("ETag", "\"1\"");
-            exchange.sendResponseHeaders(200, -1);
+            if (exchange.getRequestMethod().equals("HEAD")) {
+                exchange.getResponseHeaders().add("Content-Length", String.valueOf(largeObject));
+            }
+            byte[] answer = (exchange.getRequestMethod().equals("POST")
+                    ? "<Result><UploadId>1</UploadId><ETag>1</ETag></Result>" : "").getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, answer.length == 0 ? -1 : answer.length);
+            exchange.getResponseBody().write(answer);
             exchange.close();
         });
         server.setExecutor(task -> Thread.ofVirtual().start(task));
@@ -113,6 +132,32 @@ class S3NetworkSettingsTest {
 
         assertThat(tunnels).isNotEmpty().allMatch("CONNECT s3.corp.example:443"::equals);
         assertThat(stored).hasSize(2).allMatch(request -> request.startsWith("PUT /bucket/"));
+    }
+
+    /** The first attempt at the second part ends in the middle, as if the proxy had closed the connection. */
+    @Test
+    @DisplayName("a large object goes the same way in parts, and a part that breaks off is sent again")
+    void inParts() throws Exception {
+        network.trust(List.of(certificateOf(certificate)));
+        network.useProxy(new OutboundProxy("127.0.0.1", proxy.getLocalPort(), "corp", "password", List.of()));
+        long size = MultipartUploads.PART_SIZE * 2 + 1;
+        breakOff = "partNumber=2";
+        largeObject = size;
+
+        BlobProperties stored = store(Map.of()).write(out -> {
+            byte[] block = new byte[1024 * 1024 + 1];
+            for (long left = size; left > 0; left -= block.length) {
+                out.write(block, 0, (int) Math.min(block.length, left));
+            }
+        }, "application/zip").properties();
+
+        assertThat(stored.size()).isEqualTo(size);
+        assertThat(breakOff).as("has happened").isNull();
+        assertThat(tunnels).isNotEmpty().allMatch("CONNECT s3.corp.example:443"::equals);
+        assertThat(this.stored.stream().map(request -> request.substring(0, request.indexOf(' '))).toList())
+                .as("properties, begin, three parts, complete, and a look at the size")
+                .containsExactly("PUT", "POST", "PUT", "PUT", "PUT", "POST", "HEAD");
+        assertThat(received).hasValueGreaterThanOrEqualTo(size);
     }
 
     @Test

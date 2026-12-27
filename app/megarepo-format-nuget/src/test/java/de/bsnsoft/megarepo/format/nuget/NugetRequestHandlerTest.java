@@ -8,10 +8,6 @@ import de.bsnsoft.megarepo.core.format.FormatResponse.ErrorResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.NotFoundResponse;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.core.repository.RepositoryType;
-import de.bsnsoft.megarepo.core.storage.Blob;
-import de.bsnsoft.megarepo.core.storage.BlobProperties;
-import de.bsnsoft.megarepo.core.storage.BlobRef;
-import de.bsnsoft.megarepo.core.storage.BlobStore;
 import de.bsnsoft.megarepo.database.entity.AssetEntity;
 import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
@@ -23,14 +19,15 @@ import de.bsnsoft.megarepo.format.nuget.proxy.UpstreamServiceIndexResolver;
 import de.bsnsoft.megarepo.format.nuget.push.MultipartNupkgExtractor;
 import de.bsnsoft.megarepo.format.nuget.push.NugetPushHandler;
 import de.bsnsoft.megarepo.format.nuget.search.NugetSearchService;
-import de.bsnsoft.megarepo.repository.firewall.FirewallUploadGate;
+import de.bsnsoft.megarepo.repository.assets.AssetStore;
+import de.bsnsoft.megarepo.repository.assets.AssetUpload;
 import de.bsnsoft.megarepo.repository.proxy.ProxyCacheChecker;
 import de.bsnsoft.megarepo.repository.proxy.RemoteHttpClient;
-import de.bsnsoft.megarepo.storage.BlobStoreManager;
 import jakarta.servlet.http.HttpServletRequest;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -49,9 +46,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -70,10 +65,7 @@ class NugetRequestHandlerTest {
     private ComponentJpaRepository componentRepository;
 
     @Mock
-    private BlobStoreManager blobStoreManager;
-
-    @Mock
-    private BlobStore blobStore;
+    private AssetStore assetStore;
 
     @Mock
     private HttpServletRequest request;
@@ -86,16 +78,14 @@ class NugetRequestHandlerTest {
         handler = new NugetRequestHandler(
                 assetRepository,
                 componentRepository,
-                blobStoreManager,
+                assetStore,
                 new ServiceIndexGenerator(),
                 new FlatContainerGenerator(componentRepository),
                 new RegistrationGenerator(componentRepository),
                 new NugetSearchService(componentRepository),
                 new NugetPushHandler(
-                        blobStoreManager, componentRepository, assetRepository,
-                        new de.bsnsoft.megarepo.format.nuget.meta.NupkgReader(),
-                        new MultipartNupkgExtractor(),
-                        org.mockito.Mockito.mock(FirewallUploadGate.class)),
+                        assetStore, componentRepository, new de.bsnsoft.megarepo.format.nuget.meta.NupkgReader(),
+                        new MultipartNupkgExtractor()),
                 new NugetCoordinateExtractor(),
                 new NugetProxyUrlRewriter(),
                 new de.bsnsoft.megarepo.format.nuget.v2.NugetV2FeedGenerator(
@@ -128,11 +118,7 @@ class NugetRequestHandlerTest {
         when(assetRepository.findByRepositoryIdAndPath(
                         eq(REPO_ID), eq("v3-flatcontainer/my.pkg/1.0.0/my.pkg.1.0.0.nupkg")))
                 .thenReturn(Optional.of(asset));
-        when(blobStoreManager.get("default")).thenReturn(blobStore);
-        when(blobStore.get(new BlobRef("default", "blob1"))).thenReturn(Optional.of(new Blob(
-                new BlobRef("default", "blob1"),
-                new ByteArrayInputStream("PK".getBytes(StandardCharsets.ISO_8859_1)),
-                new BlobProperties(4, "application/zip", Map.of(), Instant.now(), Map.of()))));
+        when(assetStore.serve(asset)).thenReturn(jsonContent("content"));
 
         // Request with mixed case must still resolve (client should lowercase, but be tolerant)
         FormatResponse response = handler.handleHostedGet(
@@ -149,12 +135,8 @@ class NugetRequestHandlerTest {
         assertTrue(handler.isFirstHitMetadata("v3/search"));
     }
 
-    /**
-     * Refreshing a cached registration used to delete the old document first. If storing the
-     * new one then failed, the package was gone until the cache entry expired.
-     */
     @Test
-    void refreshedRegistration_replacesTheOldBlobOnlyAfterTheRowPointsToTheNewOne() throws IOException {
+    void refreshedRegistration_isRecordedAndServed_evenIfItCannotBeCached() throws IOException {
         String path = "v3/registrations/my.pkg/index.json";
         var proxy = new RepositoryConfig(REPO_ID, "nuget-proxy", "nuget", RepositoryType.PROXY, true, "default",
                 Map.of("proxy", Map.of("remoteUrl", "https://api.nuget.org/v3/index.json")));
@@ -163,8 +145,8 @@ class NugetRequestHandlerTest {
         asset.setBlobRef("default@old");
         asset.setLastModified(Instant.EPOCH);
         when(assetRepository.findByRepositoryIdAndPath(REPO_ID, path)).thenReturn(Optional.of(asset));
-        when(blobStoreManager.get("default")).thenReturn(blobStore);
-        when(blobStore.store(any(), anyLong(), any())).thenReturn(new BlobRef("default", "new"));
+        ArgumentCaptor<AssetUpload> recorded = ArgumentCaptor.forClass(AssetUpload.class);
+        when(assetStore.record(recorded.capture())).thenThrow(new IllegalStateException("disk is full"));
 
         var resolver = mock(UpstreamServiceIndexResolver.class);
         when(resolver.resolve(proxy)).thenReturn(Optional.of(new UpstreamServiceIndexResolver.UpstreamResources(
@@ -176,11 +158,7 @@ class NugetRequestHandlerTest {
 
         assertInstanceOf(ContentResponse.class, handler.handleProxyGet(proxy, path, request));
 
-        assertEquals("default@new", asset.getBlobRef());
-        var order = inOrder(blobStore, assetRepository);
-        order.verify(blobStore).store(any(), anyLong(), any());
-        order.verify(assetRepository).save(asset);
-        order.verify(blobStore).delete(new BlobRef("default", "old"));
+        assertEquals(path, recorded.getValue().path());
     }
 
     @Test
@@ -262,11 +240,7 @@ class NugetRequestHandlerTest {
         when(assetRepository.findByRepositoryIdAndPath(
                         eq(proxy.id()), eq("v3-flatcontainer/pkg/1.0.0/pkg.1.0.0.nupkg")))
                 .thenReturn(Optional.of(asset));
-        when(blobStoreManager.get("default")).thenReturn(blobStore);
-        when(blobStore.get(new BlobRef("default", "blob2"))).thenReturn(Optional.of(new Blob(
-                new BlobRef("default", "blob2"),
-                new ByteArrayInputStream(new byte[] {1, 2}),
-                new BlobProperties(2, "application/zip", Map.of(), Instant.now(), Map.of()))));
+        when(assetStore.serve(asset)).thenReturn(jsonContent("content"));
 
         // No ProxyFetchService / resolver injected: fresh cache must still serve.
         // (proxyCacheChecker is null => cache treated as fresh)

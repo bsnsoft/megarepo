@@ -5,9 +5,6 @@ import de.bsnsoft.megarepo.core.format.FormatResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.ContentResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.NotFoundResponse;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
-import de.bsnsoft.megarepo.core.storage.Blob;
-import de.bsnsoft.megarepo.core.storage.BlobRef;
-import de.bsnsoft.megarepo.core.storage.BlobStore;
 import de.bsnsoft.megarepo.database.entity.AssetEntity;
 import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.format.pypi.naming.PythonNameNormalizer;
@@ -15,24 +12,21 @@ import de.bsnsoft.megarepo.format.pypi.simple.PypiProxyUrlRewriter;
 import de.bsnsoft.megarepo.format.pypi.simple.SimpleIndexGenerator;
 import de.bsnsoft.megarepo.format.pypi.simple.SimplePackagePageGenerator;
 import de.bsnsoft.megarepo.format.pypi.upload.PypiUploadHandler;
-import de.bsnsoft.megarepo.repository.DownloadTracker;
 import de.bsnsoft.megarepo.repository.RepositoryMetrics;
+import de.bsnsoft.megarepo.repository.assets.AssetStore;
 import de.bsnsoft.megarepo.repository.proxy.ProxyCacheChecker;
 import de.bsnsoft.megarepo.repository.proxy.ProxyFetchService;
 import de.bsnsoft.megarepo.repository.proxy.ProxyFetchService.FetchOptions;
 import de.bsnsoft.megarepo.repository.proxy.ProxyFetchService.RewrittenDocument;
-import de.bsnsoft.megarepo.storage.BlobStoreManager;
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Component;
 import org.springframework.web.util.UriUtils;
 
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
-import java.time.Instant;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
@@ -44,12 +38,10 @@ public class PypiRequestHandler implements FormatRequestHandler {
 
     private static final PythonNameNormalizer NAMES = new PythonNameNormalizer();
     private static final Logger log = LoggerFactory.getLogger(PypiRequestHandler.class);
-    private static final String DEFAULT_CONTENT_TYPE = "application/octet-stream";
-
     private static final String ATTR_UPSTREAM_URL = "upstreamUrl";
 
     private final AssetJpaRepository assetRepository;
-    private final BlobStoreManager blobStoreManager;
+    private final AssetStore assetStore;
     private final SimpleIndexGenerator simpleIndexGenerator;
     private final SimplePackagePageGenerator simplePackagePageGenerator;
     private final PypiUploadHandler uploadHandler;
@@ -62,19 +54,16 @@ public class PypiRequestHandler implements FormatRequestHandler {
     @Autowired(required = false)
     private ProxyCacheChecker proxyCacheChecker;
 
-    @Autowired(required = false)
-    private DownloadTracker downloadTracker;
-
     public PypiRequestHandler(
             AssetJpaRepository assetRepository,
-            BlobStoreManager blobStoreManager,
+            AssetStore assetStore,
             SimpleIndexGenerator simpleIndexGenerator,
             SimplePackagePageGenerator simplePackagePageGenerator,
             PypiUploadHandler uploadHandler,
             PypiCoordinateExtractor coordinateExtractor,
             PypiProxyUrlRewriter proxyUrlRewriter) {
         this.assetRepository = assetRepository;
-        this.blobStoreManager = blobStoreManager;
+        this.assetStore = assetStore;
         this.simpleIndexGenerator = simpleIndexGenerator;
         this.simplePackagePageGenerator = simplePackagePageGenerator;
         this.uploadHandler = uploadHandler;
@@ -96,21 +85,9 @@ public class PypiRequestHandler implements FormatRequestHandler {
 
     @Override
     public FormatResponse handleHostedDelete(RepositoryConfig repo, String path, HttpServletRequest request) {
-        Optional<AssetEntity> assetOpt = assetRepository.findByRepositoryIdAndPath(repo.id(), path);
-        if (assetOpt.isEmpty()) {
+        if (!assetStore.delete(repo.id(), path)) {
             return new NotFoundResponse("Asset not found: " + path);
         }
-
-        AssetEntity asset = assetOpt.get();
-
-        if (asset.getBlobRef() != null) {
-            BlobRef blobRef = BlobRef.parse(asset.getBlobRef());
-            BlobStore blobStore = blobStoreManager.get(repo.blobStoreName());
-            blobStore.delete(blobRef);
-        }
-
-        assetRepository.delete(asset);
-
         return new ContentResponse(InputStream.nullInputStream(), "application/json", 0, Map.of(), Map.of());
     }
 
@@ -148,7 +125,7 @@ public class PypiRequestHandler implements FormatRequestHandler {
                 expired = proxyCacheChecker != null && proxyCacheChecker.isExpired(asset, repo);
             }
             if (!expired) {
-                FormatResponse cached = serveCachedAsset(repo, asset);
+                FormatResponse cached = assetStore.serve(asset);
                 if (!cached.isNotFound()) {
                     log.debug("PyPI proxy cache hit for repo={} path={}", repo.name(), path);
                     RepositoryMetrics.countCacheHit();
@@ -197,7 +174,7 @@ public class PypiRequestHandler implements FormatRequestHandler {
         if (response.isServerError()
                 && cachedAsset.isPresent()
                 && cachedAsset.get().getBlobRef() != null) {
-            FormatResponse stale = serveCachedAsset(repo, cachedAsset.get());
+            FormatResponse stale = assetStore.serve(cachedAsset.get());
             if (!stale.isNotFound()) {
                 log.info("Upstream unavailable, serving stale cache for repo={} path={}",
                         repo.name(), cachedAsset.get().getPath());
@@ -259,44 +236,11 @@ public class PypiRequestHandler implements FormatRequestHandler {
      * the actual package is downloaded.
      */
     private void storeUpstreamUrlMappings(RepositoryConfig repo, Map<String, String> urlMappings) {
-        for (Map.Entry<String, String> entry : urlMappings.entrySet()) {
-            String assetPath = "packages/" + entry.getKey();
-            try {
-                storeUpstreamUrl(repo, assetPath, entry.getValue());
-            } catch (DataIntegrityViolationException e) {
-                // The page is also reachable under other spellings of the project name, and
-                // such a request created the row in the meantime. Now it can be updated.
-                storeUpstreamUrl(repo, assetPath, entry.getValue());
-            }
-        }
+        Map<String, Map<String, Object>> attributes = new HashMap<>();
+        urlMappings.forEach((filename, upstreamUrl) ->
+                attributes.put("packages/" + filename, Map.of(ATTR_UPSTREAM_URL, upstreamUrl)));
+        assetStore.describe(repo, "proxy", attributes);
         log.debug("Stored {} upstream URL mappings for repo={}", urlMappings.size(), repo.name());
-    }
-
-    private void storeUpstreamUrl(RepositoryConfig repo, String assetPath, String upstreamUrl) {
-        Instant now = Instant.now();
-        AssetEntity asset = assetRepository
-                .findByRepositoryIdAndPath(repo.id(), assetPath)
-                .orElseGet(() -> {
-                    // Placeholder without content until the file is downloaded
-                    var placeholder = new AssetEntity();
-                    placeholder.setRepositoryId(repo.id());
-                    placeholder.setPath(assetPath);
-                    placeholder.setFormat(repo.format());
-                    placeholder.setCreatedAt(now);
-                    placeholder.setLastModified(now);
-                    placeholder.setCreatedBy("proxy");
-                    return placeholder;
-                });
-        if (upstreamUrl.equals(getUpstreamUrl(asset))) {
-            // The usual case when a page is refreshed. Writing the row back anyway would
-            // race with a download of the file, which fills in the same row.
-            return;
-        }
-        Map<String, Object> attributes = new HashMap<>(asset.getAttributes());
-        attributes.put(ATTR_UPSTREAM_URL, upstreamUrl);
-        asset.setAttributes(attributes);
-        asset.setUpdatedAt(now);
-        assetRepository.save(asset);
     }
 
     /**
@@ -315,7 +259,7 @@ public class PypiRequestHandler implements FormatRequestHandler {
             if (asset.getBlobRef() != null) {
                 boolean expired = proxyCacheChecker != null && proxyCacheChecker.isExpired(asset, repo);
                 if (!expired) {
-                    FormatResponse cached = serveCachedAsset(repo, asset);
+                    FormatResponse cached = assetStore.serve(asset);
                     if (!cached.isNotFound()) {
                         log.debug("PyPI proxy package cache hit for repo={} path={}", repo.name(), path);
                         RepositoryMetrics.countCacheHit();
@@ -392,54 +336,8 @@ public class PypiRequestHandler implements FormatRequestHandler {
     }
 
     private FormatResponse lookupAsset(RepositoryConfig repo, String path) {
-        Optional<AssetEntity> assetOpt = assetRepository.findByRepositoryIdAndPath(repo.id(), path);
-        if (assetOpt.isEmpty()) {
-            return new NotFoundResponse("Asset not found: " + path);
-        }
-
-        AssetEntity asset = assetOpt.get();
-        if (asset.getBlobRef() == null) {
-            return new NotFoundResponse("Asset has no content: " + path);
-        }
-
-        return serveCachedAsset(repo, asset);
-    }
-
-    private FormatResponse serveCachedAsset(RepositoryConfig repo, AssetEntity asset) {
-        BlobRef blobRef = BlobRef.parse(asset.getBlobRef());
-        BlobStore blobStore = blobStoreManager.get(repo.blobStoreName());
-        Optional<Blob> blobOpt = blobStore.get(blobRef);
-
-        if (blobOpt.isEmpty()) {
-            return new NotFoundResponse("Blob not found for cached asset: " + asset.getPath());
-        }
-
-        Blob blob = blobOpt.get();
-        if (downloadTracker != null) {
-            downloadTracker.recordDownload(asset);
-        }
-
-        String contentType = asset.getContentType() != null ? asset.getContentType() : DEFAULT_CONTENT_TYPE;
-        long size = asset.getSize() != null ? asset.getSize() : blob.properties().size();
-
-        Map<String, String> checksums = buildChecksumMap(asset);
-        return new ContentResponse(blob.inputStream(), contentType, size, Map.of(), checksums);
-    }
-
-    private Map<String, String> buildChecksumMap(AssetEntity asset) {
-        Map<String, String> checksums = new HashMap<>();
-        if (asset.getChecksumMd5() != null) {
-            checksums.put("md5", asset.getChecksumMd5());
-        }
-        if (asset.getChecksumSha1() != null) {
-            checksums.put("sha1", asset.getChecksumSha1());
-        }
-        if (asset.getChecksumSha256() != null) {
-            checksums.put("sha256", asset.getChecksumSha256());
-        }
-        if (asset.getChecksumSha512() != null) {
-            checksums.put("sha512", asset.getChecksumSha512());
-        }
-        return checksums;
+        return assetRepository.findByRepositoryIdAndPath(repo.id(), path)
+                .map(assetStore::serve)
+                .orElseGet(() -> new NotFoundResponse("Asset not found: " + path));
     }
 }
