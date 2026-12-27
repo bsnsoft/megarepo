@@ -15,7 +15,8 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * Applies the {@link WritePolicy} of a hosted repository.
+ * Applies the {@link WritePolicy} of a hosted repository, and the permission of the caller to
+ * replace something ({@link RepositoryConfig#replacingDenied()}).
  *
  * <p>{@link AssetStore} asks for every upload. Formats ask themselves only for changes that store
  * no file, npm dist-tags for example.
@@ -36,12 +37,40 @@ public final class WritePolicyGuard {
                 : Optional.empty();
     }
 
-    /** The refusal if a file that is there must not be replaced. */
+    /**
+     * The refusal if a file that is there must not be replaced: never in this repository, or not by
+     * this caller.
+     */
     static Optional<FormatResponse> refuseReplacing(RepositoryConfig repo, String path) {
-        return repo.writePolicy() == WritePolicy.ALLOW_ONCE
-                ? Optional.of(refusal("Repository does not allow updating assets: " + repo.name()
-                        + " (" + path + " already exists)"))
+        if (repo.writePolicy() == WritePolicy.ALLOW_ONCE) {
+            return Optional.of(refusal("Repository does not allow updating assets: " + repo.name()
+                    + " (" + path + " already exists)"));
+        }
+        return repo.replacingDenied()
+                ? Optional.of(replacingDenied(repo, path + " already exists"))
                 : Optional.empty();
+    }
+
+    /**
+     * The refusal if something published may not be changed, although no file is replaced: an
+     * npm dist-tag, a deprecation. {@link WritePolicy#ALLOW_ONCE} allows that.
+     *
+     * @param what the thing that would change, for the message
+     */
+    public static Optional<FormatResponse> refuseChange(RepositoryConfig repo, String what) {
+        Optional<FormatResponse> refusal = refuseWrite(repo);
+        return refusal.isEmpty() && repo.replacingDenied()
+                ? Optional.of(replacingDenied(repo, what))
+                : refusal;
+    }
+
+    /** What a caller is told who may publish in a repository, but not replace anything there. */
+    public static String replacingDeniedMessage(RepositoryConfig repo, String reason) {
+        return "Replacing what is published in '%s' needs the permission 'edit' (%s)".formatted(repo.name(), reason);
+    }
+
+    private static FormatResponse replacingDenied(RepositoryConfig repo, String reason) {
+        return refusal(403, "Forbidden", replacingDeniedMessage(repo, reason));
     }
 
     /**
@@ -61,15 +90,19 @@ public final class WritePolicyGuard {
      * {@code error}, twine and curl show the text as it is.
      */
     private static FormatResponse refusal(String message) {
+        return refusal(400, "Bad Request", message);
+    }
+
+    private static FormatResponse refusal(int status, String title, String message) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("type", "about:blank");
-        body.put("title", "Bad Request");
-        body.put("status", 400);
+        body.put("title", title);
+        body.put("status", status);
         body.put("detail", message);
         body.put("error", message);
         try {
             return new ErrorResponseWithHeaders(
-                    400,
+                    status,
                     message,
                     Map.of("Content-Type", "application/problem+json"),
                     MAPPER.writeValueAsString(body));

@@ -1,10 +1,9 @@
 package de.bsnsoft.megarepo.rest.controller;
 
-import de.bsnsoft.megarepo.core.exception.ValidationException;
-import de.bsnsoft.megarepo.core.validation.UrlSsrfValidator;
 import de.bsnsoft.megarepo.database.entity.SslCertificateEntity;
 import de.bsnsoft.megarepo.rest.dto.ssl.AddCertificateFromPemRequest;
 import de.bsnsoft.megarepo.rest.dto.ssl.SslCertificateXO;
+import de.bsnsoft.megarepo.rest.dto.ssl.TrustCertificateRequest;
 import de.bsnsoft.megarepo.security.ssl.SslCertificateService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
@@ -15,12 +14,14 @@ import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.net.URI;
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
@@ -53,20 +54,16 @@ public class SslCertificateController {
     public ResponseEntity<List<SslCertificateXO>> fetchFromHost(
             @RequestParam @Size(max = 500) String host,
             @RequestParam(defaultValue = "443") @Min(1) @Max(65535) int port) {
-        validateHostNotInternal(host);
         var certs = sslCertificateService.fetchCertificatesFromHost(host, port).stream()
                 .map(this::toXO)
                 .toList();
         return ResponseEntity.ok(certs);
     }
 
-    /**
-     * Validates that the hostname does not resolve to a loopback or private/link-local address
-     * to prevent SSRF attacks against internal infrastructure.
-     * Delegates to the shared {@link UrlSsrfValidator}.
-     */
-    private void validateHostNotInternal(String host) {
-        UrlSsrfValidator.validateHostNotInternal(host);
+    @PutMapping("/truststore/{id}")
+    public ResponseEntity<SslCertificateXO> setTrusted(
+            @PathVariable UUID id, @Valid @RequestBody TrustCertificateRequest request) {
+        return ResponseEntity.ok(toXO(sslCertificateService.setTrusted(id, request.trusted())));
     }
 
     @DeleteMapping("/truststore/{id}")
@@ -85,6 +82,8 @@ public class SslCertificateController {
                 entity.getFingerprint(),
                 entity.getIssuedOn(),
                 entity.getExpiresOn(),
-                entity.getCreatedAt());
+                entity.getCreatedAt(),
+                entity.isTrusted(),
+                entity.getExpiresOn() != null && entity.getExpiresOn().isBefore(Instant.now()));
     }
 }

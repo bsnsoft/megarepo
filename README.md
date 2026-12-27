@@ -214,6 +214,7 @@ Key endpoint categories under `/api/v1/`:
 | `/api/v1/security/auth`       | Login, token refresh                     |
 | `/api/v1/security/users`      | User management (CRUD)                   |
 | `/api/v1/security/roles`      | Role management (CRUD)                   |
+| `/api/v1/security/repository-permissions` | Whether roles decide who may use which repository |
 | `/api/v1/security/anonymous`  | Anonymous access settings                |
 | `/api/v1/blobstores`          | Blob store management                    |
 | `/api/v1/tasks`               | Scheduled task management                |
@@ -240,6 +241,7 @@ MegaRepo is configured via `application.yml` or environment variables. Key prope
 | `megarepo.storage.remove-orphaned-files`  | `false`                    | Whether the weekly check deletes files that no artifact uses, instead of only counting them |
 | `megarepo.security.jwt.secret`            | (generated)                | JWT signing secret, >= 32 bytes. If empty, a random one is generated and kept in the database |
 | `megarepo.security.jwt.access-token-expiry`  | `12h`                   | UI session token lifetime            |
+| `megarepo.security.jwt.max-session`       | `30d`                      | How long tokens can be renewed after a login |
 | `megarepo.security.default-admin-password`| (generated)                | Initial admin password. If empty, a random one is written to `<data-directory>/admin.password` |
 | `megarepo.proxy.connect-timeout`          | `5s`                       | Proxy repository connect timeout     |
 | `megarepo.proxy.read-timeout`             | `30s`                      | Longest silence tolerated from an upstream, before and during the download |

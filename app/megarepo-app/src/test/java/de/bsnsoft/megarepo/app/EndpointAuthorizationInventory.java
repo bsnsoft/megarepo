@@ -111,6 +111,53 @@ final class EndpointAuthorizationInventory {
         ADMIN_ONLY
     }
 
+    /**
+     * What decides once permissions per repository are enforced
+     * ({@code RepositoryAuthorization}). The {@link Decision} says what applies while they are
+     * not, and both have to be stated: which of the two an installation uses is up to its
+     * administrator. {@link RepositoryPermissionMatrixTest} drives every endpoint with every
+     * kind of role and compares.
+     */
+    enum Enforced {
+
+        /** The same as the {@link Decision}; the endpoint is not about a repository. */
+        UNCHANGED,
+
+        /**
+         * Open to every account, and the answer leaves out what the caller may not see. The
+         * chain cannot check that, so there has to be a test for the content of the answer in
+         * {@code RepositoryPermissionsEndToEndTest}.
+         */
+        FILTERED,
+
+        /** {@code read} on the repository; for the guest, by the roles it borrows. */
+        READ,
+
+        /** {@code browse} or {@code read} on the repository, or on a group that contains it. */
+        BROWSE,
+
+        /** {@code add} on the repository. */
+        ADD,
+
+        /** {@code add} or {@code edit}: which one it takes is known when the file is stored. */
+        ADD_OR_EDIT,
+
+        /** {@code delete} on the repository. */
+        DELETE,
+
+        /** {@code browse} on the repository, or {@code read} on its settings. */
+        READ_SETTINGS,
+
+        /** {@code add} for the settings of some repository; the controller knows which one. */
+        ADD_SETTINGS,
+
+        /** {@code edit} on the settings of the repository. */
+        EDIT_SETTINGS,
+
+        /** {@code delete} on the settings of the repository. */
+        DELETE_SETTINGS
+    }
+
     /** Any verb: the entry covers every method mapped on its pattern. */
     private static final Set<HttpMethod> ANY_METHOD = Set.of();
 
@@ -122,12 +169,18 @@ final class EndpointAuthorizationInventory {
      *     for a subtree entry, the prefix pattern the chain gates
      * @param methods the verbs this entry decides for, or empty for all of them
      * @param decision what the chain is expected to do
+     * @param enforced what it is expected to do with permissions per repository enforced
      * @param rationale why that is the right answer — mandatory
      * @param subtree whether this entry covers everything below {@code pattern}
      *     rather than one mapping
      */
     record Entry(
-            String pattern, Set<HttpMethod> methods, Decision decision, String rationale, boolean subtree) {
+            String pattern,
+            Set<HttpMethod> methods,
+            Decision decision,
+            Enforced enforced,
+            String rationale,
+            boolean subtree) {
 
         Entry {
             if (pattern == null || pattern.isBlank()) {
@@ -192,37 +245,40 @@ final class EndpointAuthorizationInventory {
     // you read on every line below, because the decision is what a reviewer is
     // here for.
 
-    private static Entry exact(String pattern, Set<HttpMethod> methods, Decision decision, String rationale) {
-        return new Entry(pattern, methods, decision, rationale, false);
+    private static Entry exact(
+            String pattern, Set<HttpMethod> methods, Decision decision, Enforced enforced, String rationale) {
+        return new Entry(pattern, methods, decision, enforced, rationale, false);
     }
 
     /** A whole prefix, gated as {@code nx-admin} by a subtree matcher in the chain. */
     private static Entry adminSubtree(String pattern, String rationale) {
-        return new Entry(pattern, ANY_METHOD, Decision.ADMIN_ONLY, rationale, true);
+        return new Entry(pattern, ANY_METHOD, Decision.ADMIN_ONLY, Enforced.UNCHANGED, rationale, true);
     }
 
     private static Entry publicEndpoint(HttpMethod method, String pattern, String rationale) {
-        return exact(pattern, Set.of(method), Decision.PUBLIC, rationale);
+        return exact(pattern, Set.of(method), Decision.PUBLIC, Enforced.UNCHANGED, rationale);
     }
 
     private static Entry accountOrGuest(String pattern, String rationale) {
-        return exact(pattern, Set.of(HttpMethod.GET, HttpMethod.HEAD), Decision.ACCOUNT_OR_GUEST, rationale);
+        return exact(
+                pattern,
+                Set.of(HttpMethod.GET, HttpMethod.HEAD),
+                Decision.ACCOUNT_OR_GUEST,
+                Enforced.READ,
+                rationale);
     }
 
-    private static Entry authenticated(HttpMethod method, String pattern, String rationale) {
-        return exact(pattern, Set.of(method), Decision.AUTHENTICATED, rationale);
+    private static Entry authenticated(HttpMethod method, String pattern, Enforced enforced, String rationale) {
+        return exact(pattern, Set.of(method), Decision.AUTHENTICATED, enforced, rationale);
     }
 
-    private static Entry authenticated(Set<HttpMethod> methods, String pattern, String rationale) {
-        return exact(pattern, methods, Decision.AUTHENTICATED, rationale);
+    private static Entry authenticated(
+            Set<HttpMethod> methods, String pattern, Enforced enforced, String rationale) {
+        return exact(pattern, methods, Decision.AUTHENTICATED, enforced, rationale);
     }
 
-    private static Entry adminOnly(HttpMethod method, String pattern, String rationale) {
-        return exact(pattern, Set.of(method), Decision.ADMIN_ONLY, rationale);
-    }
-
-    private static Entry adminOnly(String pattern, String rationale) {
-        return exact(pattern, ANY_METHOD, Decision.ADMIN_ONLY, rationale);
+    private static Entry adminOnly(HttpMethod method, String pattern, Enforced enforced, String rationale) {
+        return exact(pattern, Set.of(method), Decision.ADMIN_ONLY, enforced, rationale);
     }
 
     /**
@@ -231,8 +287,9 @@ final class EndpointAuthorizationInventory {
      * because the whole value of the category is that it is uncomfortable to
      * write.
      */
-    private static Entry authenticatedByFallback(HttpMethod method, String pattern, String rationale) {
-        return exact(pattern, Set.of(method), Decision.AUTHENTICATED_BY_FALLBACK, rationale);
+    private static Entry authenticatedByFallback(
+            HttpMethod method, String pattern, Enforced enforced, String rationale) {
+        return exact(pattern, Set.of(method), Decision.AUTHENTICATED_BY_FALLBACK, enforced, rationale);
     }
 
     /**
@@ -303,12 +360,14 @@ final class EndpointAuthorizationInventory {
             authenticated(
                     HttpMethod.POST,
                     "/api/v1/security/auth/regenerate-token",
+                    Enforced.UNCHANGED,
                     "Issues a new token for the caller. Takes the caller from the security context rather than "
                             + "from a credential it checks itself, so unlike login and refresh next to it, it "
                             + "cannot be public: it was, and handed a working token to anybody who asked."),
             authenticated(
                     HttpMethod.POST,
                     "/api/v1/firewall/exemptions",
+                    Enforced.UNCHANGED,
                     "Filing an exemption request, and the one verb on this prefix that is not nx-admin. A "
                             + "request changes nothing — it is created REQUESTED and lets no download through "
                             + "until an approver acts — and the point of the feature is that a developer who "
@@ -318,27 +377,38 @@ final class EndpointAuthorizationInventory {
             authenticated(
                     HttpMethod.GET,
                     "/api/v1/security/users/me",
+                    Enforced.UNCHANGED,
                     "The caller's own profile, carved out of the nx-admin rule over /api/v1/security/users. "
                             + "Reading your own record is not user administration."),
             authenticated(
                     HttpMethod.PUT,
                     "/api/v1/security/users/me",
+                    Enforced.UNCHANGED,
                     "Editing your own profile. Safe to carve out because it binds ApiUpdateProfile, which "
                             + "carries names and an e-mail address and no role list — unlike PUT on the "
                             + "per-user path, which is how any account could once grant itself nx-admin."),
             authenticated(
                     HttpMethod.POST,
                     "/api/v1/security/users/me/verify-password",
+                    Enforced.UNCHANGED,
                     "Confirms the caller's own current password, the step that guards the password change "
                             + "below. Requires knowing the password it verifies."),
             authenticated(
                     HttpMethod.PUT,
                     "/api/v1/security/users/me/change-password",
+                    Enforced.UNCHANGED,
                     "Changing your own password. Distinct from the administrative reset on the per-user "
                             + "path in that the handler verifies the current password first."),
             authenticated(
                     HttpMethod.GET,
+                    "/api/v1/security/users/me/permissions",
+                    Enforced.UNCHANGED,
+                    "What the caller's own roles allow: whether permissions are enforced and whether they "
+                            + "may create repositories. The web UI hides what would only answer 403."),
+            authenticated(
+                    HttpMethod.GET,
                     "/api/v1/system/license",
+                    Enforced.UNCHANGED,
                     "The license banner, fetched by the sidebar and the dashboard on every page load for "
                             + "every logged-in user. The deliberate exception inside the nx-admin rule over "
                             + "/api/v1/system: the payload is the edition, the licensee and a seat count, all "
@@ -346,28 +416,145 @@ final class EndpointAuthorizationInventory {
                             + "the banner for non-administrators and buy nothing. Installing and removing a "
                             + "license stay administrative."),
             authenticated(
-                    Set.of(HttpMethod.POST, HttpMethod.PUT, HttpMethod.PATCH),
+                    Set.of(HttpMethod.POST, HttpMethod.PATCH),
                     "/repository/{repoName}",
-                    "Format-native publish against a repository root. Writes need an account — the "
-                            + "/repository/** rule that follows the two read rules, which the guest does not "
-                            + "satisfy — but not the admin role: the documented CI identity in admin-guide.md "
-                            + "is a plain user, and publishing is what it exists to do."),
+                    Enforced.ADD,
+                    "Format-native publish against a repository root: twine and NuGet. Writes need an account, "
+                            + "which the guest is not, but not the admin role: the documented CI identity in "
+                            + "admin-guide.md is a plain user, and publishing is what it exists to do."),
             authenticated(
-                    Set.of(HttpMethod.POST, HttpMethod.PUT, HttpMethod.PATCH, HttpMethod.DELETE),
+                    HttpMethod.PUT,
+                    "/repository/{repoName}",
+                    Enforced.ADD_OR_EDIT,
+                    "The same with a PUT, which in Nexus takes edit instead of add. A role with either one "
+                            + "keeps working; replacing something takes edit, see WritePolicyGuard."),
+            authenticated(
+                    Set.of(HttpMethod.POST, HttpMethod.PATCH),
                     "/repository/{repoName}/**",
-                    "The same publish path one or more segments deep, which is where a Maven or npm client "
-                            + "actually PUTs. Same rule, same reasoning."),
+                    Enforced.ADD,
+                    "The same publish path one or more segments deep, for example a Docker upload addressed "
+                            + "to one repository. Same rule, same reasoning."),
             authenticated(
-                    Set.of(HttpMethod.PUT, HttpMethod.POST, HttpMethod.PATCH, HttpMethod.DELETE),
+                    HttpMethod.PUT,
+                    "/repository/{repoName}/**",
+                    Enforced.ADD_OR_EDIT,
+                    "Where a Maven or npm client actually PUTs. Same rule, same reasoning."),
+            authenticated(
+                    HttpMethod.DELETE,
+                    "/repository/{repoName}/**",
+                    Enforced.DELETE,
+                    "Deleting an artifact the way npm unpublish does it. Open to every account while "
+                            + "permissions are not enforced, unlike the DELETE of the management API: that is "
+                            + "how it was before there were any, and existing installations keep it."),
+            authenticated(
+                    Set.of(HttpMethod.POST, HttpMethod.PATCH),
                     "/v2",
+                    Enforced.ADD,
                     "The write verbs on the registry root. DockerV2Controller maps the whole /v2 surface as "
                             + "one catch-all per verb and dispatches inside, so the chain decides for the "
-                            + "surface rather than per Docker operation."),
+                            + "surface rather than per Docker operation. It stands for one repository, "
+                            + "megarepo.docker.default-repository."),
             authenticated(
-                    Set.of(HttpMethod.PUT, HttpMethod.POST, HttpMethod.PATCH, HttpMethod.DELETE),
+                    HttpMethod.PUT,
+                    "/v2",
+                    Enforced.ADD_OR_EDIT,
+                    "The same for PUT, with the same distinction as below /repository."),
+            authenticated(
+                    HttpMethod.DELETE,
+                    "/v2",
+                    Enforced.DELETE,
+                    "The same for DELETE. Nothing answers it on the root itself."),
+            authenticated(
+                    Set.of(HttpMethod.POST, HttpMethod.PATCH),
                     "/v2/**",
-                    "Pushing to the Docker registry and deleting from it: blob uploads and manifests. Needs an "
+                    Enforced.ADD,
+                    "Pushing to the Docker registry: starting an upload and sending its chunks. Needs an "
                             + "account like every other publish; a guest token from /v2/token is not one."),
+            authenticated(
+                    HttpMethod.PUT,
+                    "/v2/**",
+                    Enforced.ADD_OR_EDIT,
+                    "Completing a blob and storing a manifest. Moving a tag that exists takes edit."),
+            authenticated(
+                    HttpMethod.DELETE,
+                    "/v2/**",
+                    Enforced.DELETE,
+                    "Deleting a manifest or a blob from the Docker registry."),
+
+            // Repositories, components and assets. Any account while permissions per
+            // repository are not enforced; each has a matcher, because with them
+            // enforced each needs a permission of its own.
+
+            authenticated(
+                    HttpMethod.GET,
+                    "/api/v1/components",
+                    Enforced.BROWSE,
+                    "Browsing components in a repository. The read surface a plain account is for, and "
+                            + "called by the browse page for every logged-in user."),
+            authenticated(
+                    HttpMethod.GET,
+                    "/api/v1/components/{id}",
+                    Enforced.BROWSE,
+                    "One component's detail. Same surface as the list above; the DELETE on this same path "
+                            + "is gated separately."),
+            authenticated(
+                    HttpMethod.GET,
+                    "/api/v1/assets",
+                    Enforced.BROWSE,
+                    "Asset listing, the level below components in the same browse surface."),
+            authenticated(
+                    HttpMethod.GET,
+                    "/api/v1/assets/{id}",
+                    Enforced.BROWSE,
+                    "One asset's metadata. Same surface; the DELETE on this path is gated separately."),
+            authenticated(
+                    HttpMethod.POST,
+                    "/api/v1/components/upload",
+                    Enforced.ADD_OR_EDIT,
+                    "The documented publish endpoint. The CI user of admin-guide.md calls this after mvn "
+                            + "package, npm pack or dotnet pack, and three CI recipes in the docs do the same. "
+                            + "Until 0.12.0 the guide gave that user nx-anonymous, so requiring a role while "
+                            + "permissions are not enforced would break build jobs written from it."),
+            authenticated(
+                    HttpMethod.GET,
+                    "/api/v1/repositories",
+                    Enforced.FILTERED,
+                    "The repository list. Called from eight pages of the web UI, three of them an ordinary "
+                            + "user's own — dashboard, browse and upload — and from seven scripted call "
+                            + "sites."),
+            authenticated(
+                    HttpMethod.GET,
+                    "/api/v1/repositories/{name}",
+                    Enforced.READ_SETTINGS,
+                    "One repository's configuration. Read side of the same surface."),
+            authenticated(
+                    HttpMethod.POST,
+                    "/api/v1/repositories",
+                    Enforced.ADD_SETTINGS,
+                    "Creating a repository. Left open deliberately when the operational rules were drawn: "
+                            + "this is the single most heavily documented write in the project, and an "
+                            + "idempotent bootstrap job written from the migration guide does POST-then-PUT. "
+                            + "It is also the entry in this whole file that most deserves a second look — a "
+                            + "caller who may create repositories may create a proxy pointing anywhere."),
+            authenticated(
+                    HttpMethod.PUT,
+                    "/api/v1/repositories/{name}",
+                    Enforced.EDIT_SETTINGS,
+                    "Updating a repository, the other half of that documented bootstrap. Same reservation "
+                            + "as the create above. Includes the routing rule a proxy uses."),
+            authenticated(
+                    HttpMethod.GET,
+                    "/api/v1/repositories/{name}/members",
+                    Enforced.READ_SETTINGS,
+                    "The member list of a group repository. Structure the same account can already infer "
+                            + "from the repository list."),
+            authenticated(
+                    HttpMethod.PUT,
+                    "/api/v1/repositories/{name}/members",
+                    Enforced.EDIT_SETTINGS,
+                    "Rewriting a group repository's member list. Travels with the repository update above "
+                            + "because it is part of the same documented provisioning; carries the same "
+                            + "reservation."),
 
             // ── ADMIN_ONLY ──────────────────────────────────────────────
             //
@@ -382,12 +569,17 @@ final class EndpointAuthorizationInventory {
                             + "ApiCreateUser carries a free-form role list, so while this fell through to the "
                             + "blanket rule any logged-in account could POST itself a second account holding "
                             + "nx-admin. Every other rule in the chain was only as strong as this one "
-                            + "omission. The four self-service paths are carved out above."),
+                            + "omission. The five self-service paths are carved out above."),
             adminSubtree(
                     "/api/v1/security/roles/**",
                     "Role definitions: which privileges a role carries and which roles it nests. Writable "
                             + "means privileges can be added to a role the caller already holds, which is the "
                             + "same escalation as user administration by a different route."),
+            adminSubtree(
+                    "/api/v1/security/repository-permissions/**",
+                    "The switch for permissions per repository. Turning it off lets every account publish "
+                            + "and delete everywhere, and the preview says which account used which "
+                            + "repository."),
             adminSubtree(
                     "/api/v1/security/anonymous/**",
                     "Whether the repositories can be read without an account. Switching it on opens every one "
@@ -401,7 +593,8 @@ final class EndpointAuthorizationInventory {
                     "/api/v1/security/ssl/**",
                     "The TLS truststore. Adding a CA here makes this instance trust the certificates that "
                             + "CA issues, so a writer can make a machine-in-the-middle proxy look legitimate "
-                            + "to every outbound proxy-repository fetch."),
+                            + "to every outbound proxy-repository fetch. Confirming a certificate that is "
+                            + "stored already (PUT /truststore/{id}) has the same effect."),
             adminSubtree(
                     "/api/v1/security/nvd-firewall/**",
                     "The older NVD-based firewall surface: the vulnerability inventory, the whitelist, and "
@@ -419,7 +612,8 @@ final class EndpointAuthorizationInventory {
             adminSubtree(
                     "/api/v1/admin/**",
                     "Bulk repository import and export, the list of artifacts without content (paths from "
-                            + "every repository), and the Nexus migration runner. The import accepts "
+                            + "every repository), what the check of the blob stores has found (names and "
+                            + "sizes of files of all repositories), and the Nexus migration runner. The import accepts "
                             + "a YAML document describing repositories to create; the migration executes "
                             + "against a remote Nexus with credentials the caller supplies."),
             adminSubtree(
@@ -430,6 +624,7 @@ final class EndpointAuthorizationInventory {
             adminOnly(
                     HttpMethod.GET,
                     "/api/v1/firewall/rule-types",
+                    Enforced.UNCHANGED,
                     "The policy editor's rule catalogue. Carries no component data, but it is the "
                             + "supporting call of an administrators-only editor and it enumerates which "
                             + "controls this build actually enforces, which is not a list to hand out. Named "
@@ -439,7 +634,10 @@ final class EndpointAuthorizationInventory {
                     "/api/v1/system/**",
                     "Outbound HTTP proxy settings, which carry stored proxy credentials, and license "
                             + "administration. A writer can route all outbound repository traffic through a "
-                            + "host of their choosing. The license read is carved out above."),
+                            + "host of their choosing. Also /network: the private networks that upstreams may be "
+                            + "in and the reverse proxies whose headers are believed, so a writer could point a "
+                            + "proxy repository at internal services or forge the address in the audit log. "
+                            + "The license read is carved out above."),
             adminSubtree(
                     "/api/v1/tasks/**",
                     "Scheduled tasks: the list, the schedule, and the run and stop triggers. POST /{id}/run "
@@ -462,7 +660,9 @@ final class EndpointAuthorizationInventory {
             adminSubtree(
                     "/api/v1/routing-rules/**",
                     "Whether a request may reach a repository's upstream at all. A writer can block or "
-                            + "divert resolution for chosen coordinate patterns."),
+                            + "divert resolution for chosen coordinate patterns, in every repository that uses "
+                            + "the rule. Which one uses it is part of the settings of that repository: "
+                            + "assigning a rule takes edit on those, see PUT /api/v1/repositories/{name}."),
             adminSubtree(
                     "/api/v1/audit/**",
                     "The audit log and its CSV/JSON export of up to 10,000 rows. Gated for what it contains "
@@ -491,6 +691,7 @@ final class EndpointAuthorizationInventory {
             adminOnly(
                     HttpMethod.DELETE,
                     "/api/v1/repositories/{name}",
+                    Enforced.DELETE_SETTINGS,
                     "Deleting a repository. Verb-precise because create and update on the same path are the "
                             + "most heavily documented writes in the project — admin-guide.md, the migration "
                             + "guide, test-projects/setup.sh, the upgrade and docker test scripts, two k6 "
@@ -499,6 +700,7 @@ final class EndpointAuthorizationInventory {
             adminOnly(
                     HttpMethod.DELETE,
                     "/api/v1/components/{id}",
+                    Enforced.DELETE,
                     "Deleting a component cascades to its assets and removes their blobs from storage. "
                             + "Verb-precise, and the wildcard segment also spans /api/v1/components/upload, "
                             + "which belongs to a second controller and is the documented publish endpoint "
@@ -506,100 +708,39 @@ final class EndpointAuthorizationInventory {
             adminOnly(
                     HttpMethod.DELETE,
                     "/api/v1/assets/{id}",
+                    Enforced.DELETE,
                     "Deleting an asset removes the backing blob from storage as well as the row. Same "
                             + "verb-precise treatment as the component delete above."),
 
             // ── AUTHENTICATED_BY_FALLBACK ───────────────────────────────
             //
-            // Fifteen endpoints reach the end of the chain and are caught by
+            // Four endpoints reach the end of the chain and are caught by
             // .requestMatchers("/api/v1/**").authenticated(). None of them is
             // named by a matcher. Each line below is a claim that the endpoint
             // was looked at afterwards and that every account which can log in
             // may have it — not a claim that nobody has got round to it.
-            //
-            // Two things they have in common are worth stating once. The browse
-            // and search surface is what a read-only account exists for, and it
-            // is what the dashboard, browse and upload pages of the web UI call
-            // for every user. And the repository write surface is reached by the
-            // documented CI identity, which admin-guide.md creates as a plain
-            // user holding nx-anonymous, not as an administrator.
 
             authenticatedByFallback(
                     HttpMethod.GET,
-                    "/api/v1/components",
-                    "Browsing components in a repository. The read surface a plain account is for, and "
-                            + "called by the browse page for every logged-in user."),
-            authenticatedByFallback(
-                    HttpMethod.GET,
-                    "/api/v1/components/{id}",
-                    "One component's detail. Same surface as the list above; the DELETE on this same path "
-                            + "is gated separately."),
-            authenticatedByFallback(
-                    HttpMethod.GET,
-                    "/api/v1/assets",
-                    "Asset listing, the level below components in the same browse surface."),
-            authenticatedByFallback(
-                    HttpMethod.GET,
-                    "/api/v1/assets/{id}",
-                    "One asset's metadata. Same surface; the DELETE on this path is gated separately."),
-            authenticatedByFallback(
-                    HttpMethod.GET,
                     "/api/v1/search",
+                    Enforced.FILTERED,
                     "Artifact search. Returns coordinates the same account can already reach through "
                             + "browse, and it backs the search box every logged-in user sees."),
             authenticatedByFallback(
-                    HttpMethod.POST,
-                    "/api/v1/components/upload",
-                    "The documented publish endpoint. admin-guide.md creates a CI user holding "
-                            + "nx-anonymous and has it call this after mvn package, npm pack or dotnet pack, "
-                            + "and three CI recipes in the docs do the same. Requiring a role here would "
-                            + "break every build job written from the documentation."),
-            authenticatedByFallback(
-                    HttpMethod.GET,
-                    "/api/v1/repositories",
-                    "The repository list. Called from eight pages of the web UI, three of them an ordinary "
-                            + "user's own — dashboard, browse and upload — and from seven scripted call "
-                            + "sites."),
-            authenticatedByFallback(
-                    HttpMethod.GET,
-                    "/api/v1/repositories/{name}",
-                    "One repository's configuration. Read side of the same surface."),
-            authenticatedByFallback(
-                    HttpMethod.POST,
-                    "/api/v1/repositories",
-                    "Creating a repository. Left open deliberately when the operational rules were drawn: "
-                            + "this is the single most heavily documented write in the project, and an "
-                            + "idempotent bootstrap job written from the migration guide does POST-then-PUT. "
-                            + "It is also the entry in this whole file that most deserves a second look — a "
-                            + "caller who may create repositories may create a proxy pointing anywhere."),
-            authenticatedByFallback(
-                    HttpMethod.PUT,
-                    "/api/v1/repositories/{name}",
-                    "Updating a repository, the other half of that documented bootstrap. Same reservation "
-                            + "as the create above."),
-            authenticatedByFallback(
-                    HttpMethod.GET,
-                    "/api/v1/repositories/{name}/members",
-                    "The member list of a group repository. Structure the same account can already infer "
-                            + "from the repository list."),
-            authenticatedByFallback(
-                    HttpMethod.PUT,
-                    "/api/v1/repositories/{name}/members",
-                    "Rewriting a group repository's member list. Travels with the repository update above "
-                            + "because it is part of the same documented provisioning; carries the same "
-                            + "reservation."),
-            authenticatedByFallback(
                     HttpMethod.GET,
                     "/api/v1/metrics",
+                    Enforced.FILTERED,
                     "Instance counters — artifact and repository totals, storage used — as shown on the "
                             + "dashboard every logged-in user opens."),
             authenticatedByFallback(
                     HttpMethod.GET,
                     "/api/v1/metrics/throughput",
+                    Enforced.UNCHANGED,
                     "The throughput graph on that same dashboard."),
             authenticatedByFallback(
                     HttpMethod.GET,
                     "/api/v1/status/check",
+                    Enforced.UNCHANGED,
                     "The deeper status probe, next to the public /api/v1/status. Public only up to the "
                             + "exact path /api/v1/status, so this sibling needs credentials — which is the "
                             + "right way round for the one of the pair that reports on subsystems, though "

@@ -1,5 +1,6 @@
 package de.bsnsoft.megarepo.app.proxy;
 
+import de.bsnsoft.megarepo.app.LocalUpstreams;
 import de.bsnsoft.megarepo.app.MegaRepoApplication;
 import de.bsnsoft.megarepo.app.proxy.FaultyUpstream.Fault;
 import de.bsnsoft.megarepo.database.entity.AssetEntity;
@@ -60,7 +61,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * found.
  */
 @SpringBootTest(
-        classes = MegaRepoApplication.class,
+        classes = {MegaRepoApplication.class, LocalUpstreams.class},
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class GroupResolutionEndToEndTest {
 

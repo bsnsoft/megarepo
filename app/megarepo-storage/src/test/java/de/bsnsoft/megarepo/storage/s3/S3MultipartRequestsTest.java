@@ -78,7 +78,7 @@ class S3MultipartRequestsTest {
                 .requestChecksumCalculation(checksums)
                 .build()) {
             new S3BlobStore("s3-test", client,
-                    new S3BlobStoreConfig("bucket", "eu-central-1", "id", "test", null, "prefix/"), 10)
+                    new S3BlobStoreConfig("bucket", "eu-central-1", "id", "test", null, "prefix/", true), 10)
                     .write(BlobContent.of("fifteen letters".getBytes(StandardCharsets.UTF_8)), "text/plain");
         }
     }

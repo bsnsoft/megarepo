@@ -16,11 +16,15 @@ import de.bsnsoft.megarepo.repository.firewall.FirewallDownloadObserver;
 import de.bsnsoft.megarepo.repository.firewall.FirewallEnforcementService;
 import de.bsnsoft.megarepo.repository.group.GroupHandler;
 import de.bsnsoft.megarepo.repository.nvd.NvdFirewallService;
+import de.bsnsoft.megarepo.repository.routing.RoutingRules;
 import de.bsnsoft.megarepo.rest.controller.DockerV2Controller;
 import de.bsnsoft.megarepo.security.SecurityConfig;
 import de.bsnsoft.megarepo.security.auth.AnonymousAccessFilter;
 import de.bsnsoft.megarepo.security.auth.JwtAuthenticationFilter;
 import de.bsnsoft.megarepo.security.auth.ratelimit.LoginRateLimitFilter;
+import de.bsnsoft.megarepo.security.auth.ratelimit.LoginRateLimiter;
+import de.bsnsoft.megarepo.security.rbac.AccessData;
+import de.bsnsoft.megarepo.security.rbac.RepositoryAuthorization;
 import jakarta.servlet.http.HttpServletRequest;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -94,6 +98,7 @@ class UploadBodyIntegrityTest {
     @Autowired private FormatRegistry formatRegistry;
     @MockitoBean private RepositoryConfigService repositoryConfigService;
     @MockitoBean private GroupHandler groupHandler;
+    @MockitoBean private RoutingRules routingRules;
     @MockitoBean private AuditService auditService;
     @MockitoBean private ActivityBroadcaster activityBroadcaster;
     @MockitoBean private NvdFirewallService nvdFirewallService;
@@ -202,6 +207,12 @@ class UploadBodyIntegrityTest {
             return FirewallBlockProperties.defaults();
         }
 
+        /** Permissions per repository are not enforced here; RepositoryPermissionMatrixTest is about them. */
+        @Bean
+        RepositoryAuthorization repositoryAuthorization() {
+            return new RepositoryAuthorization(mock(AccessData.class), null, null, null, null, null, "docker-hosted");
+        }
+
         @Bean
         JwtAuthenticationFilter jwtAuthenticationFilter() {
             return new JwtAuthenticationFilter(null);
@@ -220,7 +231,7 @@ class UploadBodyIntegrityTest {
 
         @Bean
         LoginRateLimitFilter loginRateLimitFilter() {
-            return new LoginRateLimitFilter(null);
+            return new LoginRateLimitFilter(mock(LoginRateLimiter.class));
         }
 
         /**

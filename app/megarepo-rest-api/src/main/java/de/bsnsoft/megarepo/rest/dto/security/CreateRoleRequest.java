@@ -10,5 +10,5 @@ public record CreateRoleRequest(
         @NotBlank @Size(max = 100) String id,
         @NotBlank @Size(max = 200) String name,
         @Size(max = 500) String description,
-        @NotNull @Size(max = 200) List<String> privileges,
+        @NotNull @Size(max = 1000) List<String> privileges,
         @NotNull @Size(max = 50) List<String> roles) {}

@@ -3,6 +3,7 @@ package de.bsnsoft.megarepo.format.nuget.naming;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
+import java.util.stream.Stream;
 
 /**
  * The one spelling of the paths that name a package.
@@ -21,7 +22,9 @@ public final class NugetPaths {
     private NugetPaths() {}
 
     /** Paths that do not name a package are returned as they are. */
-    public static String canonical(String path) {
+    public static String canonical(String requested) {
+        // Some clients send a slash too many, and the handler does not mind.
+        String path = requested.startsWith("/") ? requested.substring(1) : requested;
         if (path.startsWith(FLAT_CONTAINER)) {
             String[] names = names(path, FLAT_CONTAINER);
             if (names.length == 3) {
@@ -42,7 +45,7 @@ public final class NugetPaths {
                 return PACKAGE + names[0] + "/" + NugetNames.lowerVersion(names[1]);
             }
         }
-        return path;
+        return requested;
     }
 
     /** {@code {id}/{version}/{id}.{version}.nupkg}, or another file of that version. */
@@ -64,7 +67,7 @@ public final class NugetPaths {
 
     private static String[] names(String path, String prefix) {
         String names = path.substring(prefix.length()).toLowerCase(Locale.ROOT);
-        return decoded(names).split("/");
+        return Stream.of(decoded(names).split("/")).filter(name -> !name.isEmpty()).toArray(String[]::new);
     }
 
     /** The router hands over what the client has sent, {@code %2b} for example. */

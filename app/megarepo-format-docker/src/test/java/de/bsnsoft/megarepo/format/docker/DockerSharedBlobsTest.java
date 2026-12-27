@@ -1,6 +1,7 @@
 package de.bsnsoft.megarepo.format.docker;
 
 import de.bsnsoft.megarepo.core.format.FormatResponse.ContentResponse;
+import de.bsnsoft.megarepo.core.repository.RepositoryType;
 import de.bsnsoft.megarepo.database.repository.NegativeCacheJpaRepository;
 import de.bsnsoft.megarepo.repository.AssetParts;
 import de.bsnsoft.megarepo.repository.MissingBlobs;
@@ -8,6 +9,8 @@ import de.bsnsoft.megarepo.repository.MissingBlobs.MissingBlob;
 import de.bsnsoft.megarepo.repository.proxy.CacheService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.ObjectProvider;
 
 import java.io.ByteArrayInputStream;
@@ -17,7 +20,10 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -242,6 +248,42 @@ class DockerSharedBlobsTest extends DockerRegistryTest {
 
         assertThat(clients).allSatisfy(client -> assertThat(client.join()).isEmpty());
         deleter.join();
+        assertConsistent();
+    }
+
+    /** All of them find the tag free when they begin. */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    @DisplayName("of several images pushed to a tag at the same time that must not move, one gets it")
+    void sameTagAtOnce(boolean onceByPolicy) {
+        hosted = onceByPolicy
+                ? repository("docker-once", RepositoryType.HOSTED, Map.of("storage", Map.of("writePolicy", "ALLOW_ONCE")))
+                : hosted.withoutReplacing();
+        int clients = 8;
+        for (int number = 0; number < clients; number++) {
+            pushBlob("app", bytes("config " + number));
+        }
+        pushBlob("app", bytes("layer"));
+        try (var threads = Executors.newFixedThreadPool(clients)) {
+            for (int round = 0; round < 20; round++) {
+                String tag = "1." + round;
+                var ready = new CyclicBarrier(clients);
+                List<CompletableFuture<Integer>> pushes = IntStream.range(0, clients)
+                        .mapToObj(number -> CompletableFuture.supplyAsync(() -> {
+                            var image = image(bytes("config " + number), bytes("layer"));
+                            try {
+                                ready.await();
+                            } catch (Exception e) {
+                                throw new IllegalStateException(e);
+                            }
+                            return status(pushManifest("app", tag, image));
+                        }, threads))
+                        .toList();
+
+                List<Integer> statuses = pushes.stream().map(CompletableFuture::join).toList();
+                assertThat(statuses).containsOnlyOnce(201).containsOnly(201, onceByPolicy ? 400 : 403);
+            }
+        }
         assertConsistent();
     }
 

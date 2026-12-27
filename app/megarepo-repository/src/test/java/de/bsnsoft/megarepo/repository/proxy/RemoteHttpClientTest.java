@@ -2,15 +2,10 @@ package de.bsnsoft.megarepo.repository.proxy;
 
 import org.junit.jupiter.api.Test;
 
-import java.lang.reflect.Field;
 import java.net.http.HttpClient;
 import java.time.Duration;
-import java.util.concurrent.ConcurrentHashMap;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNotSame;
-import static org.junit.jupiter.api.Assertions.assertSame;
 
 class RemoteHttpClientTest {
 
@@ -19,111 +14,8 @@ class RemoteHttpClientTest {
             Duration.ofSeconds(30),
             "MegaRepo/1.0-test",
             1,
-            OutboundProxyProperties.disabled());
-
-    @Test
-    void fetchViaProxy_createsProxiedClient() throws Exception {
-        var config = new RemoteHttpClient.HttpProxyConfig("proxy.example.com", 8080);
-
-        // Access the internal proxy client cache to verify client creation
-        var cacheField = RemoteHttpClient.class.getDeclaredField("proxyClientCache");
-        cacheField.setAccessible(true);
-        @SuppressWarnings("unchecked")
-        var cache = (ConcurrentHashMap<RemoteHttpClient.HttpProxyConfig, HttpClient>) cacheField.get(client);
-
-        // Before: cache should be empty
-        assertEquals(0, cache.size());
-
-        // Trigger proxy client creation by attempting a fetch (will fail due to no real proxy,
-        // but the client should be created in the cache before the actual network call)
-        try {
-            client.fetchViaProxy("http://example.com/test", java.util.Map.of(), config);
-        } catch (Exception e) {
-            // Expected - no real proxy running
-        }
-
-        // After: cache should have one entry
-        assertEquals(1, cache.size());
-        assertNotNull(cache.get(config));
-    }
-
-    @Test
-    void fetchViaProxy_cachedClientsAreReused() throws Exception {
-        var config = new RemoteHttpClient.HttpProxyConfig("proxy.example.com", 3128);
-
-        var cacheField = RemoteHttpClient.class.getDeclaredField("proxyClientCache");
-        cacheField.setAccessible(true);
-        @SuppressWarnings("unchecked")
-        var cache = (ConcurrentHashMap<RemoteHttpClient.HttpProxyConfig, HttpClient>) cacheField.get(client);
-
-        // Make two calls with the same proxy config
-        try {
-            client.fetchViaProxy("http://example.com/a", java.util.Map.of(), config);
-        } catch (Exception e) {
-            // Expected
-        }
-        HttpClient first = cache.get(config);
-
-        try {
-            client.fetchViaProxy("http://example.com/b", java.util.Map.of(), config);
-        } catch (Exception e) {
-            // Expected
-        }
-        HttpClient second = cache.get(config);
-
-        // Same HttpClient instance should be reused
-        assertSame(first, second);
-        assertEquals(1, cache.size());
-    }
-
-    @Test
-    void fetchViaProxy_differentConfigs_createDifferentClients() throws Exception {
-        var config1 = new RemoteHttpClient.HttpProxyConfig("proxy1.example.com", 8080);
-        var config2 = new RemoteHttpClient.HttpProxyConfig("proxy2.example.com", 3128);
-
-        var cacheField = RemoteHttpClient.class.getDeclaredField("proxyClientCache");
-        cacheField.setAccessible(true);
-        @SuppressWarnings("unchecked")
-        var cache = (ConcurrentHashMap<RemoteHttpClient.HttpProxyConfig, HttpClient>) cacheField.get(client);
-
-        try {
-            client.fetchViaProxy("http://example.com/a", java.util.Map.of(), config1);
-        } catch (Exception e) {
-            // Expected
-        }
-        try {
-            client.fetchViaProxy("http://example.com/b", java.util.Map.of(), config2);
-        } catch (Exception e) {
-            // Expected
-        }
-
-        assertEquals(2, cache.size());
-        HttpClient client1 = cache.get(config1);
-        HttpClient client2 = cache.get(config2);
-        assertNotNull(client1);
-        assertNotNull(client2);
-        assertNotSame(client1, client2);
-    }
-
-    @Test
-    void httpProxyConfig_withAuth_isTheCacheKey() throws Exception {
-        var config = new RemoteHttpClient.HttpProxyConfig("proxy.example.com", 8080, "user", "pass");
-
-        var cacheField = RemoteHttpClient.class.getDeclaredField("proxyClientCache");
-        cacheField.setAccessible(true);
-        @SuppressWarnings("unchecked")
-        var cache = (ConcurrentHashMap<RemoteHttpClient.HttpProxyConfig, HttpClient>) cacheField.get(client);
-
-        try {
-            client.fetchViaProxy("http://example.com/test", java.util.Map.of(), config);
-        } catch (Exception e) {
-            // Expected
-        }
-
-        // The settings, password included, are the key
-        assertNotNull(cache.get(config));
-        assertEquals(1, cache.size());
-    }
+            OutboundProxyProperties.disabled(),
+            LocalUpstreams.allowed());
 
     @Test
     void httpProxyConfig_convenienceConstructor_setsNullAuth() {
@@ -134,16 +26,8 @@ class RemoteHttpClientTest {
         assertEquals(null, config.password());
     }
 
-    @Test
-    void defaultClient_isNotNull() throws Exception {
-        var field = RemoteHttpClient.class.getDeclaredField("defaultHttpClient");
-        field.setAccessible(true);
-        assertNotNull(field.get(client));
-    }
-
     /**
-     * Upstream compression: the JDK HTTP client neither advertises nor decodes gzip on its own,
-     * which meant metadata was always transferred raw — an npm packument such as
+     * Upstream compression: without it metadata would always be transferred raw — an npm packument such as
      * {@code @typescript-eslint/parser} is ~15 MB uncompressed versus ~2.9 MB gzipped
      * (GitHub #1). These tests use a real loopback server, because the behaviour under test is
      * the wire negotiation itself.

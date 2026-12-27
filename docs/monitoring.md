@@ -76,12 +76,16 @@ The upstream metrics of a repository appear with the first request to its upstre
 | `hikaricp_connections_idle` | Idle database connections |
 | `http_server_requests_seconds_*` | HTTP request duration (count, sum and maximum; buckets see below) |
 | `process_cpu_usage` | Process CPU usage |
-| `disk_free_bytes` | Free disk space |
+| `disk_free_bytes`, `disk_total_bytes` | Free and total disk space, by `path` |
 
 The panel "HTTP Request Duration (p95)" and the alert `MegaRepoSlowResponses` below need
 `http_server_requests_seconds_bucket`. These histogram buckets are off by default, because
 they add about 70 series per endpoint and status. Switch them on with the environment variable
 `MANAGEMENT_METRICS_DISTRIBUTION_PERCENTILESHISTOGRAM_HTTP_SERVER_REQUESTS=true`.
+
+The disk metrics are about the working directory of the application. In a container that is not
+the volume with the artifacts, so tell MegaRepo to watch that for the alert `MegaRepoStorageHigh`:
+`MANAGEMENT_METRICS_SYSTEM_DISKSPACE_PATHS=/opt/megarepo/data`. Blob stores in S3 are not covered.
 
 ## Grafana Dashboard
 
@@ -228,13 +232,13 @@ groups:
   - name: megarepo
     rules:
       - alert: MegaRepoStorageHigh
-        expr: megarepo_storage_bytes / disk_total_bytes > 0.8
+        expr: disk_free_bytes{job="megarepo"} / disk_total_bytes{job="megarepo"} < 0.2
         for: 10m
         labels:
           severity: warning
         annotations:
-          summary: "MegaRepo storage usage above 80%"
-          description: "Storage usage is {{ $value | humanizePercentage }}. Consider cleanup policies or expanding storage."
+          summary: "Less than 20% of the MegaRepo disk is free"
+          description: "{{ $value | humanizePercentage }} of {{ $labels.path }} is free. Consider cleanup policies or expanding storage."
 
       - alert: MegaRepoHighErrorRate
         expr: |

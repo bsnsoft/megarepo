@@ -117,6 +117,21 @@ class AssetStoreTest extends AssetDatabaseTest {
         assertThat(storedBlobs()).isEmpty();
     }
 
+    @Test
+    @DisplayName("whoever may not edit publishes, but does not replace, unless the file changes by design")
+    void refusedByThePermission() {
+        repo = repo.withoutReplacing();
+        assertThat(store.store(upload("a.txt", "first"))).isInstanceOf(CreatedResponse.class);
+
+        var response = (ErrorResponseWithHeaders) store.store(upload("a.txt", "second"));
+
+        assertThat(response.statusCode()).isEqualTo(403);
+        assertThat(response.message()).contains("'files'", "'edit'", "a.txt already exists");
+        assertThat(contentOf("a.txt")).isEqualTo("first");
+        assertThat(storedBlobs()).hasSize(1);
+        assertThat(store.store(upload("a.txt", "third").replace(ReplaceRule.ALWAYS))).isInstanceOf(CreatedResponse.class);
+    }
+
     /** The check before the transfer has passed; the one in the transaction has to find it. */
     @Test
     @DisplayName("of two uploads that overlap, the one that finishes second is refused and creates nothing")
@@ -166,10 +181,13 @@ class AssetStoreTest extends AssetDatabaseTest {
     // ---- At the same time ----
 
     @ParameterizedTest
-    @ValueSource(strings = {"ALLOW", "ALLOW_ONCE"})
+    @ValueSource(strings = {"ALLOW", "ALLOW_ONCE", "ALLOW without the permission to edit"})
     @DisplayName("50 simultaneous uploads of one file end with one complete state")
-    void sameFileAtOnce(String writePolicy) {
-        repo = repository("contested", RepositoryType.HOSTED, writePolicy);
+    void sameFileAtOnce(String allowed) {
+        repo = repository("contested", RepositoryType.HOSTED, allowed.split(" ")[0]);
+        if (allowed.contains("without")) {
+            repo = repo.withoutReplacing();
+        }
         int uploads = 50;
         var start = new CountDownLatch(uploads);
         List<CompletableFuture<FormatResponse>> responses = new ArrayList<>();
@@ -185,7 +203,7 @@ class AssetStoreTest extends AssetDatabaseTest {
         }
 
         long created = responses.stream().map(CompletableFuture::join).filter(CreatedResponse.class::isInstance).count();
-        assertThat(created).isEqualTo(writePolicy.equals("ALLOW") ? uploads : 1);
+        assertThat(created).isEqualTo(allowed.equals("ALLOW") ? uploads : 1);
         String content = contentOf("a.txt");
         assertThat(content).startsWith("content of upload ");
         assertThat(asset("a.txt").getSize()).isEqualTo(content.length());

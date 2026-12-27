@@ -100,6 +100,15 @@ outboundProxy:
   # Hosts/patterns that bypass the proxy ('*' wildcard supported).
   nonProxyHosts: []
 
+# Networks MegaRepo may fetch from, and reverse proxies it believes. Maps to
+# megarepo.network.*. Both can also be set in the UI under System → HTTP.
+network:
+  # Private networks upstreams may be in, e.g. ["10.1.0.0/16"].
+  allowedPrivateNetworks: []
+  # Proxies whose X-Forwarded-* headers count, e.g. the pod network of the ingress.
+  # Empty: all private addresses. Set it if other pods must not name client addresses.
+  trustedProxies: []
+
 # Web-UI session / JWT settings. Maps to the megarepo.security.jwt.*
 # Spring properties via environment variables.
 auth:

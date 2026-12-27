@@ -3,21 +3,37 @@ package de.bsnsoft.megarepo.rest.controller;
 import de.bsnsoft.megarepo.rest.Jackson2MockMvc;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import de.bsnsoft.megarepo.core.format.FormatRegistry;
+import de.bsnsoft.megarepo.core.network.AddressPolicy;
+import de.bsnsoft.megarepo.core.network.IpNetwork;
+import de.bsnsoft.megarepo.core.network.OutboundNetwork;
+import de.bsnsoft.megarepo.core.network.OutboundProxy;
 import de.bsnsoft.megarepo.database.entity.RepositoryEntity;
 import de.bsnsoft.megarepo.database.repository.BlobStoreJpaRepository;
 import de.bsnsoft.megarepo.database.repository.RepositoryJpaRepository;
+import de.bsnsoft.megarepo.database.repository.RoutingRuleJpaRepository;
+import de.bsnsoft.megarepo.repository.proxy.ProxySettingsValidator;
+import de.bsnsoft.megarepo.repository.proxy.OutboundProxyProperties;
+import de.bsnsoft.megarepo.repository.proxy.RemoteHttpClient;
 import de.bsnsoft.megarepo.repository.proxy.UpstreamAvailability;
+import de.bsnsoft.megarepo.repository.routing.RoutingRules;
 import de.bsnsoft.megarepo.rest.advice.GlobalExceptionHandler;
 import de.bsnsoft.megarepo.rest.dto.repository.CreateRepositoryRequest;
 import de.bsnsoft.megarepo.rest.dto.repository.UpdateRepositoryRequest;
+import de.bsnsoft.megarepo.security.rbac.AccessData;
+import de.bsnsoft.megarepo.security.rbac.RepositoryAccess;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.ResultMatcher;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -25,10 +41,13 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
+import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.nullValue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -41,6 +60,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @ExtendWith(MockitoExtension.class)
 class RepositoryControllerTest {
+
+    private final OutboundNetwork network = new OutboundNetwork();
+    private final RoutingRuleJpaRepository routingRules = mock(RoutingRuleJpaRepository.class);
 
     private MockMvc mockMvc;
 
@@ -69,7 +91,11 @@ class RepositoryControllerTest {
 
     @BeforeEach
     void setUp() {
-        var controller = new RepositoryController(repositoryJpaRepository, blobStoreJpaRepository, groupMemberJpaRepository, componentJpaRepository, assetJpaRepository, formatRegistry, upstreamAvailability);
+        var controller = new RepositoryController(repositoryJpaRepository, blobStoreJpaRepository, groupMemberJpaRepository, componentJpaRepository, assetJpaRepository, formatRegistry,
+                new RepositoryAccess(mock(AccessData.class), null, null, null), upstreamAvailability,
+                new ProxySettingsValidator(new RemoteHttpClient(
+                        Duration.ofSeconds(1), Duration.ofSeconds(1), "MegaRepo/test", 0, OutboundProxyProperties.disabled(), network),
+                        new RoutingRules(routingRules, repositoryJpaRepository)));
         mockMvc = Jackson2MockMvc.standaloneSetup(controller)
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
@@ -91,6 +117,50 @@ class RepositoryControllerTest {
                 .andExpect(jsonPath("$[0].url").value("/repository/maven-releases"))
                 .andExpect(jsonPath("$[1].name").value("npm-hosted"))
                 .andExpect(jsonPath("$[1].format").value("npm"));
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+        "http://127.0.0.1:8080/|127.0.0.1",
+        "http://169.254.169.254/latest/meta-data/|169.254.169.254",
+        "http://10.1.2.3/|10.1.2.3",
+        "ftp://repo.example/|Only http and https",
+        "http:///maven2|valid host",
+        "http://no-such-host.invalid/|Cannot resolve host: no-such-host.invalid"
+    })
+    void createProxy_refusesAnUpstreamItWouldNotContact(String url, String reason) throws Exception {
+        createProxy(url, status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(containsString(reason)));
+    }
+
+    @Test
+    void createProxy_acceptsAPrivateNetworkOnceItIsAllowed() throws Exception {
+        network.useAddresses(AddressPolicy.allowing(List.of(IpNetwork.parse("10.1.0.0/16"))), Set.of());
+        createProxy("http://10.1.2.3/", status().isCreated());
+        createProxy("http://10.2.2.3/", status().isBadRequest());
+    }
+
+    @Test
+    void createProxy_leavesNamesToTheForwardProxy() throws Exception {
+        network.useProxy(new OutboundProxy("proxy.corp.example", 3128, null, null, List.of("*.corp.example")));
+
+        createProxy("https://no-such-host.invalid/", status().isCreated());
+        createProxy("https://nexus.corp.example/", status().isBadRequest());
+        // The proxy would connect to itself, or to the metadata service of its cloud.
+        createProxy("http://localhost/", status().isBadRequest());
+        createProxy("http://metadata.google.internal/", status().isBadRequest());
+        createProxy("http://2852039166/", status().isBadRequest());
+    }
+
+    private ResultActions createProxy(String url, ResultMatcher expected) throws Exception {
+        lenient().when(formatRegistry.getSupportedFormats()).thenReturn(Set.of("raw"));
+        lenient().when(blobStoreJpaRepository.existsById("default")).thenReturn(true);
+        lenient().when(repositoryJpaRepository.save(any())).thenAnswer(call -> call.getArgument(0));
+        var request = new CreateRepositoryRequest(
+                "mirror", "raw", "PROXY", true, "default", Map.of("proxy", Map.of("remoteUrl", url)));
+        return mockMvc.perform(post("/api/v1/repositories")
+                        .contentType(MediaType.APPLICATION_JSON).content(objectMapper.writeValueAsString(request)))
+                .andExpect(expected);
     }
 
     @Test

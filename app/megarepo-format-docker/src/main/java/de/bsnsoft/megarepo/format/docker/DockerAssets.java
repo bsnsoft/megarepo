@@ -78,6 +78,14 @@ public class DockerAssets {
         }
     }
 
+    /** The tag points to another image, and has to stay where it is. */
+    static final class TagExistsException extends RuntimeException {
+
+        TagExistsException(String path) {
+            super("The tag " + path + " exists already", null, false, false);
+        }
+    }
+
     /** Some names in the order of the protocol, and whether there are more behind them. */
     record Names(List<String> names, boolean more) {}
 
@@ -171,8 +179,11 @@ public class DockerAssets {
      * layer it finds in the registry, and it finds those of other images as well; without a
      * row of its own, this image would lose the layer together with the other one.
      *
-     * @param tag {@code null} if the manifest was pushed by its digest
+     * @param tag        {@code null} if the manifest was pushed by its digest
+     * @param mayMoveTag whether a tag may be taken from the image it points to now. That is decided
+     *                   with the row of the tag locked, because another push may have just created it
      * @return the blobs that are missing. If there are any, nothing has been stored
+     * @throws TagExistsException if the tag would have to be moved. Nothing has been stored then
      */
     Set<String> storeManifest(
             RepositoryConfig repo,
@@ -182,6 +193,7 @@ public class DockerAssets {
             String contentType,
             byte[] manifest,
             DockerManifestContent content,
+            boolean mayMoveTag,
             Origin origin) {
         try (StagedBlob received = assetStore.receive(repo, contentType, BlobContent.of(manifest))) {
             assetStore.inTransaction(List.of(received), rows -> {
@@ -205,7 +217,13 @@ public class DockerAssets {
                         .orElseGet(received::blobRef);
                 for (String reference : tag != null ? List.of(digest, tag) : List.of(digest)) {
                     rows.put(row(repo, manifestPath(image, reference), blobRef, contentType,
-                            received.size(), digest, origin), existing -> Optional.empty());
+                                    received.size(), digest, origin),
+                            existing -> mayMoveTag || DockerDigest.hex(digest).equals(Optional.ofNullable(existing.sha256()))
+                                    ? Optional.empty()
+                                    : Optional.of(existing))
+                            .ifPresent(existing -> {
+                                throw new TagExistsException(existing.path());
+                            });
                 }
                 return null;
             });
@@ -321,7 +339,8 @@ public class DockerAssets {
      */
     void cacheManifest(
             RepositoryConfig repo, String image, String tag, String digest, String contentType, byte[] manifest) {
-        storeManifest(repo, image, tag, digest, contentType, manifest, DockerManifestContent.EMPTY, Origin.PROXY);
+        storeManifest(
+                repo, image, tag, digest, contentType, manifest, DockerManifestContent.EMPTY, true, Origin.PROXY);
     }
 
     /** The upstream has confirmed that the tag still points to the same manifest. */

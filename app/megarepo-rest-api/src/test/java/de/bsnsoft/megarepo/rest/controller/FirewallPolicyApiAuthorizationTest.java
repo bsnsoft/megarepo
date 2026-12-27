@@ -16,6 +16,9 @@ import de.bsnsoft.megarepo.security.SecurityConfig;
 import de.bsnsoft.megarepo.security.auth.AnonymousAccessFilter;
 import de.bsnsoft.megarepo.security.auth.JwtAuthenticationFilter;
 import de.bsnsoft.megarepo.security.auth.ratelimit.LoginRateLimitFilter;
+import de.bsnsoft.megarepo.security.auth.ratelimit.LoginRateLimiter;
+import de.bsnsoft.megarepo.security.rbac.AccessData;
+import de.bsnsoft.megarepo.security.rbac.RepositoryAuthorization;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -269,6 +272,12 @@ class FirewallPolicyApiAuthorizationTest {
 
         /** Same reasoning as {@code FirewallAdminAuthorizationTest}: each filter
          * short-circuits before touching its dependencies for these requests. */
+        /** Permissions per repository are not enforced here; RepositoryPermissionMatrixTest is about them. */
+        @Bean
+        RepositoryAuthorization repositoryAuthorization() {
+            return new RepositoryAuthorization(mock(AccessData.class), null, null, null, null, null, "docker-hosted");
+        }
+
         @Bean
         JwtAuthenticationFilter jwtAuthenticationFilter() {
             return new JwtAuthenticationFilter(null);
@@ -281,7 +290,7 @@ class FirewallPolicyApiAuthorizationTest {
 
         @Bean
         LoginRateLimitFilter loginRateLimitFilter() {
-            return new LoginRateLimitFilter(null);
+            return new LoginRateLimitFilter(mock(LoginRateLimiter.class));
         }
 
         @Bean

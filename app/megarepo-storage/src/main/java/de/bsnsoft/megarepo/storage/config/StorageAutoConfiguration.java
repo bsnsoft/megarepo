@@ -1,5 +1,6 @@
 package de.bsnsoft.megarepo.storage.config;
 
+import de.bsnsoft.megarepo.core.network.OutboundNetwork;
 import de.bsnsoft.megarepo.storage.BlobStoreManager;
 import de.bsnsoft.megarepo.storage.file.BlobStoreDirectories;
 import org.springframework.beans.factory.annotation.Value;
@@ -15,7 +16,8 @@ public class StorageAutoConfiguration {
     }
 
     @Bean
-    public BlobStoreManager blobStoreManager(BlobStoreDirectories blobStoreDirectories) {
-        return new BlobStoreManager(blobStoreDirectories);
+    public BlobStoreManager blobStoreManager(
+            BlobStoreDirectories blobStoreDirectories, OutboundNetwork outboundNetwork) {
+        return new BlobStoreManager(blobStoreDirectories, outboundNetwork);
     }
 }

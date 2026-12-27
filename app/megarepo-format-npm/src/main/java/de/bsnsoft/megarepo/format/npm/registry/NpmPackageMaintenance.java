@@ -71,7 +71,7 @@ public class NpmPackageMaintenance {
     /** {@code PUT -/package/{name}/dist-tags/{tag}} with the version as a JSON string. */
     public FormatResponse setDistTag(
             RepositoryConfig repo, String packageName, String tag, HttpServletRequest request) {
-        Optional<FormatResponse> refusal = WritePolicyGuard.refuseWrite(repo);
+        Optional<FormatResponse> refusal = WritePolicyGuard.refuseChange(repo, "dist-tag " + tag);
         if (refusal.isPresent()) {
             return refusal.get();
         }
@@ -146,7 +146,7 @@ public class NpmPackageMaintenance {
             JsonNode node = sent.get(version.number());
             String message = node == null ? null : NpmManifest.storable(node.path("deprecated").asText(""));
             if (message != null && !message.equals(Objects.requireNonNullElse(version.deprecated(), ""))) {
-                Optional<FormatResponse> refusal = WritePolicyGuard.refuseWrite(repo);
+                Optional<FormatResponse> refusal = WritePolicyGuard.refuseChange(repo, "deprecation of " + version.number());
                 if (refusal.isPresent()) {
                     return refusal.get();
                 }

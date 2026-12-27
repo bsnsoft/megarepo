@@ -3,20 +3,20 @@ package de.bsnsoft.megarepo.security.auth.ratelimit;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
-/**
- * Periodically evicts expired rate-limit entries to prevent unbounded memory growth.
- */
+import java.util.concurrent.TimeUnit;
+
+/** Forgets addresses nobody has logged in from for a long time. */
 @Component
 public class LoginRateLimitCleanupTask {
 
-    private final LoginRateLimiter rateLimiter;
+    private final KnownLogins knownLogins;
 
-    public LoginRateLimitCleanupTask(LoginRateLimiter rateLimiter) {
-        this.rateLimiter = rateLimiter;
+    public LoginRateLimitCleanupTask(KnownLogins knownLogins) {
+        this.knownLogins = knownLogins;
     }
 
-    @Scheduled(fixedRate = 5 * 60 * 1000) // every 5 minutes
+    @Scheduled(initialDelay = 1, fixedRate = 24, timeUnit = TimeUnit.HOURS)
     public void cleanup() {
-        rateLimiter.evictExpired();
+        knownLogins.deleteOld();
     }
 }

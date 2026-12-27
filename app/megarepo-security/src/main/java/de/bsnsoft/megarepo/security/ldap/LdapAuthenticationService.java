@@ -1,5 +1,6 @@
 package de.bsnsoft.megarepo.security.ldap;
 
+import de.bsnsoft.megarepo.core.network.OutboundNetwork;
 import de.bsnsoft.megarepo.database.entity.LdapServerEntity;
 import de.bsnsoft.megarepo.database.repository.LdapServerJpaRepository;
 import org.slf4j.Logger;
@@ -28,8 +29,9 @@ public class LdapAuthenticationService {
 
     private final LdapServerJpaRepository ldapServerRepository;
 
-    public LdapAuthenticationService(LdapServerJpaRepository ldapServerRepository) {
+    public LdapAuthenticationService(LdapServerJpaRepository ldapServerRepository, OutboundNetwork network) {
         this.ldapServerRepository = ldapServerRepository;
+        LdapTlsSocketFactory.use(network);
     }
 
     /**
@@ -126,6 +128,7 @@ public class LdapAuthenticationService {
 
         if ("ldaps".equals(server.getProtocol())) {
             env.put(Context.SECURITY_PROTOCOL, "ssl");
+            env.put("java.naming.ldap.factory.socket", LdapTlsSocketFactory.class.getName());
         }
 
         return env;
@@ -171,6 +174,7 @@ public class LdapAuthenticationService {
 
         if ("ldaps".equals(server.getProtocol())) {
             env.put(Context.SECURITY_PROTOCOL, "ssl");
+            env.put("java.naming.ldap.factory.socket", LdapTlsSocketFactory.class.getName());
         }
 
         try {
@@ -194,10 +198,9 @@ public class LdapAuthenticationService {
         String displayName = getAttributeValue(attrs, server.getUserNameAttribute(), username);
         String email = getAttributeValue(attrs, server.getUserEmailAttribute(), "");
 
-        Set<String> groups = new HashSet<>();
-        if (server.isLdapGroupsAsRoles()) {
-            groups = extractGroups(ctx, server, username, userDn, attrs);
-        }
+        Set<String> groups = server.isLdapGroupsAsRoles()
+                ? extractGroups(ctx, server, username, userDn, attrs)
+                : null;
 
         return new LdapUserInfo(username, displayName, email, groups);
     }
@@ -224,6 +227,8 @@ public class LdapAuthenticationService {
             }
         } else if ("static".equals(server.getGroupType())) {
             groups.addAll(searchStaticGroups(ctx, server, username, userDn));
+        } else {
+            return null; // Nobody has looked, so nothing is known.
         }
 
         return groups;

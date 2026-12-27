@@ -19,6 +19,7 @@ import UploadPage from './pages/upload/UploadPage';
 import BlobStoresPage from './pages/blobstores/BlobStoresPage';
 import UsersPage from './pages/security/UsersPage';
 import RolesPage from './pages/security/RolesPage';
+import RepositoryPermissionsPage from './pages/security/permissions/RepositoryPermissionsPage';
 import LdapPage from './pages/security/LdapPage';
 import SslCertificatesPage from './pages/security/SslCertificatesPage';
 import AnonymousAccessPage from './pages/security/AnonymousAccessPage';
@@ -65,9 +66,10 @@ export default function App() {
 
                 Reading, creating and updating a repository are deliberately
                 not administrator-only on the server: the documented
-                provisioning recipes do all three with a plain account. Only
-                DELETE is closed, so only the delete controls are hidden —
-                inside the pages, not by taking the pages away.
+                provisioning recipes do all three with an account that is none.
+                What an account may do with a repository comes with it from the
+                server, so controls are hidden inside the pages, not by taking
+                the pages away.
               */}
               <Route path="/admin/repositories" element={<RepositoryListPage />} />
               <Route path="/admin/repositories/create" element={<RepositoryCreatePage />} />
@@ -89,6 +91,7 @@ export default function App() {
                 {/* Security */}
                 <Route path="/admin/users" element={<UsersPage />} />
                 <Route path="/admin/roles" element={<RolesPage />} />
+                <Route path="/admin/repository-permissions" element={<RepositoryPermissionsPage />} />
                 <Route path="/admin/ldap" element={<LdapPage />} />
                 <Route path="/admin/ssl" element={<SslCertificatesPage />} />
                 <Route path="/admin/anonymous" element={<AnonymousAccessPage />} />

@@ -148,7 +148,7 @@ def fill(url, initial_password):
 def add_users(admin):
     admin.must("POST", "/api/v1/security/roles", {
         "id": "team-deployer", "name": "Team deployer", "description": "May publish",
-        "privileges": ["nx-repository-view-*-*-read", "nx-repository-view-*-*-browse"],
+        "privileges": [f"nx-repository-view-*-*-{action}" for action in ("browse", "read", "add", "edit")],
         "roles": ["nx-anonymous"]})
     for user, password in USERS.items():
         account = {"userId": user, "firstName": "Upgrade", "lastName": "Test", "emailAddress": f"{user}@example.com",

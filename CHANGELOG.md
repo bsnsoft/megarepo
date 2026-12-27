@@ -6,6 +6,37 @@ Before upgrading, read [Files Are Deleted Later](docs/upgrade-guide.md#files-are
 in the upgrade guide.
 
 ### Added
+- **Permissions per repository** — roles decide who may read, publish, replace and delete
+  what in which repository, with the privileges of Nexus
+  (`nx-repository-view-<format>-<repository>-<action>`, `nx-repository-admin-…`, wildcards,
+  nested roles). They could be managed before, but were never checked. They cover all
+  formats, `/v2`, the upload form, the management API and anonymous access; lists, search
+  and dashboard leave out what an account may not see. A refusal names the missing
+  permission, and Maven, npm, Docker and Helm print it. New roles: `nx-publisher` for CI
+  and `nx-repository-manager`. The role editor has a table to tick instead of text fields.
+  **Existing installations do not change** until an administrator turns this on under
+  *Security → Repository Permissions*, which shows who would lose access first. New
+  installations start with it.
+- **Certificates of your own authority** — certificates added under *Security → SSL
+  Certificates* were stored and never used. They count now for upstreams of all formats,
+  Docker, LDAP over TLS, S3 and the vulnerability feeds, at once and on top of the public
+  authorities. The page, which showed nothing, can add, confirm and delete them. **Those
+  you have already must be confirmed first**, see the
+  [upgrade guide](docs/upgrade-guide.md#certificates-added-in-the-ui-have-to-be-confirmed).
+- **Everything goes through the outbound proxy** — with its login and exceptions, also the
+  NVD feed, the import from Nexus, certificate lookups and new S3 blob stores.
+- **Upstreams in private networks** — could not be added at all. They can, once an
+  administrator has allowed the network under *System → HTTP*.
+- **Docker groups are complete** — lists of tags and images cover all members, a push
+  through a group continues at the group, brings along layers another member has, and errors
+  come in the format of the protocol. With `megarepo.docker.default-repository` set to a
+  group, one address serves for pushing and pulling, see the
+  [admin guide](docs/admin-guide.md#one-address-for-all-images).
+- **Routing rules work** — they could be stored but were never applied. A rule now decides
+  which paths a proxy may ask its upstream for, before the request goes out and also through
+  groups, where the next member is asked instead. **Existing rules do not change anything until
+  they are assigned** to a proxy repository, see the
+  [upgrade guide](docs/upgrade-guide.md#routing-rules-take-effect-where-they-are-assigned).
 - **Replaced and deleted artifacts give their disk space back** — the file of an artifact that
   was replaced stayed on the disk for ever, and so did all files of a deleted repository. They
   are deleted now by the task **Compact blob store**, which ran every night and did nothing. It
@@ -18,13 +49,49 @@ in the upgrade guide.
   `megarepo.storage.remove-orphaned-files`, and never touches a file that is not from MegaRepo.
   See [Disk Space and Orphaned Files](docs/admin-guide.md#disk-space-and-orphaned-files).
 
+### Security
+- **Tokens end with their account** — a token stayed valid after its account had been
+  locked, deleted or stripped of a role, and could be renewed for ever. Roles are now read
+  from the account, a new password ends all tokens, and renewing ends 30 days after the
+  login (`megarepo.security.jwt.max-session`). See
+  [docs/upgrade-guide.md](docs/upgrade-guide.md#tokens-end-with-their-account).
+- **A disabled LDAP account stays disabled** — its next login made it active again.
+- **Upstreams cannot lead MegaRepo to internal services** — the address of an upstream was
+  checked when its repository was saved. A redirect, or another DNS answer later on, could
+  reach services on the same machine and the metadata service of the cloud. Every connection
+  is checked now. Upstreams in private networks keep working, **those on the same machine do
+  not**, see the [upgrade guide](docs/upgrade-guide.md#connections-to-other-servers).
+- **Forged addresses** — anybody could set `X-Forwarded-*` headers, and with them the address in
+  the audit log and the links in npm and NuGet documents; a NuGet proxy even cached such
+  links for everybody. They count from trusted reverse proxies only. Those of the documented
+  setups are, others are taken over by the upgrade, see the
+  [upgrade guide](docs/upgrade-guide.md#reverse-proxies-have-to-be-trusted).
+- **Guessing passwords is limited everywhere** — the limit covered the login page only, and a
+  header was enough to avoid it. It now includes Basic authentication and `docker login`,
+  per account and address, and cannot be used to lock somebody out. Parallel builds with the
+  right password are never refused; before, more than ten logins at once were.
+- **Leaving an LDAP group takes its role away** — an account that had left all mapped groups
+  kept its old roles, `nx-admin` included. Roles assigned by hand are now told apart and
+  stay; a login used to delete them. Roles from before the upgrade are kept if in doubt,
+  and the log names them, see the
+  [upgrade guide](docs/upgrade-guide.md#ldap-groups-also-take-roles-away).
+- **The NVD API key is no longer readable** — the API returned it to administrators.
+
 ### Fixed
+- **The components of a group are complete** — the list left out what comes from a group
+  inside the group, and showed components of members that are offline, which the group does
+  not deliver. It now consists of the same repositories as the downloads.
+- **Proxy repositories behind a company proxy** — could not be saved if the server itself does
+  not know the names of the internet.
+- **LDAP groups without a role no longer prevent the login** — if one group of an account
+  had no role of the same name in MegaRepo, its login was answered with an error.
+- An upload beyond the size limit is answered with 413 instead of 500.
 - **An artifact can no longer be listed without its content** — deleting from a raw, Maven, PyPI
   or NuGet repository removed the file first and the database entry afterwards. If MegaRepo was
   killed or lost the database in between, the artifact stayed in the list and answered 404.
 - **A version is published once, also if several clients try at the same time** — with the write
-  policy `ALLOW_ONCE`, simultaneous `npm publish` or `dotnet nuget push` of one version could
-  all be accepted, each replacing the one before.
+  policy `ALLOW_ONCE`, simultaneous `npm publish` or `dotnet nuget push` of one version, or
+  `docker push` of one tag, could all be accepted, each replacing the one before.
 - **npm packages over about 15 MB can be published** — they were answered with 400.
 - **Large packages no longer need memory** — `npm publish`, `dotnet nuget push` and the upload of
   npm and NuGet packages through the web UI or the REST API held the whole package in memory. A
@@ -40,8 +107,9 @@ in the upgrade guide.
   with `dotnet nuget delete`, and `1.0` or `1.0.0+build.7` found nothing where `1.0.0` was
   stored. Ids and versions are compared the way NuGet does it now: case does not count, `1.0`
   is `1.0.0`, and neither does anything after a `+`. This applies to publishing, downloading,
-  deleting and the metadata, to hosted, proxy and group repositories, and **to both firewalls**:
-  they did not recognize a package whose URL was not in lower case, and let it through.
+  deleting and the metadata, to hosted, proxy and group repositories, to routing rules, and
+  **to both firewalls**: they did not recognize a package whose URL was not in lower case, and
+  let it through.
 - **Artifacts of more than 5 GB can be stored on S3** — they were answered with 500, because S3
   takes no more in one request. Objects of more than 100 MB are uploaded in parts now. The parts
   of an upload that failed are removed; for this, the account needs

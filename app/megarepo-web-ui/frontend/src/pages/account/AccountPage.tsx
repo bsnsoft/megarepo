@@ -45,7 +45,7 @@ function statusVariant(status: string): 'success' | 'warning' | 'danger' | 'defa
 }
 
 export default function AccountPage() {
-  const { user } = useAuth();
+  const { user, login } = useAuth();
   const { showToast } = useToast();
 
   const [profile, setProfile] = useState<ApiUser | null>(null);
@@ -155,6 +155,10 @@ export default function AccountPage() {
         currentPassword,
         password: newPassword,
       });
+      // The change has ended every session of the account, this one included. If the new one
+      // cannot be started, the next request leads to the login page.
+      await login(user?.username ?? '', newPassword).catch(() => undefined);
+      setApiKey(api.getToken());
       setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');

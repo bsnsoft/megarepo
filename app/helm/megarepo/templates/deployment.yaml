@@ -99,6 +99,14 @@ spec:
               value: {{ join "," .Values.outboundProxy.nonProxyHosts | quote }}
             {{- end }}
             {{- end }}
+            {{- with (.Values.network).allowedPrivateNetworks }}
+            - name: MEGAREPO_NETWORK_ALLOWED_PRIVATE_NETWORKS
+              value: {{ join "," . | quote }}
+            {{- end }}
+            {{- with (.Values.network).trustedProxies }}
+            - name: MEGAREPO_NETWORK_TRUSTED_PROXIES
+              value: {{ join "," . | quote }}
+            {{- end }}
             {{- if (.Values.auth).accessTokenExpiry }}
             - name: MEGAREPO_SECURITY_JWT_ACCESS_TOKEN_EXPIRY
               value: {{ .Values.auth.accessTokenExpiry | quote }}

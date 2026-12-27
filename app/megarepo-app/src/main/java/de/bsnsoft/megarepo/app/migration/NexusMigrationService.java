@@ -10,14 +10,14 @@ import de.bsnsoft.megarepo.database.repository.BlobStoreJpaRepository;
 import de.bsnsoft.megarepo.database.repository.GroupMemberJpaRepository;
 import de.bsnsoft.megarepo.database.repository.RepositoryJpaRepository;
 import de.bsnsoft.megarepo.database.entity.GroupMemberEntity;
+import de.bsnsoft.megarepo.repository.proxy.RemoteHttpClient;
+import de.bsnsoft.megarepo.repository.proxy.UpstreamRequest;
+import de.bsnsoft.megarepo.repository.proxy.UpstreamResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -41,18 +41,21 @@ public class NexusMigrationService {
     private final RepositoryJpaRepository repositoryJpaRepository;
     private final BlobStoreJpaRepository blobStoreJpaRepository;
     private final GroupMemberJpaRepository groupMemberJpaRepository;
+    private final RemoteHttpClient remoteHttpClient;
 
     public NexusMigrationService(
             ObjectMapper objectMapper,
             FormatRegistry formatRegistry,
             RepositoryJpaRepository repositoryJpaRepository,
             BlobStoreJpaRepository blobStoreJpaRepository,
-            GroupMemberJpaRepository groupMemberJpaRepository) {
+            GroupMemberJpaRepository groupMemberJpaRepository,
+            RemoteHttpClient remoteHttpClient) {
         this.objectMapper = objectMapper;
         this.formatRegistry = formatRegistry;
         this.repositoryJpaRepository = repositoryJpaRepository;
         this.blobStoreJpaRepository = blobStoreJpaRepository;
         this.groupMemberJpaRepository = groupMemberJpaRepository;
+        this.remoteHttpClient = remoteHttpClient;
     }
 
     /**
@@ -80,30 +83,22 @@ public class NexusMigrationService {
                 .encodeToString((request.username() + ":" + request.password()).getBytes());
 
         try {
-            HttpClient client = HttpClient.newBuilder()
-                    .connectTimeout(HTTP_TIMEOUT)
-                    .build();
+            UpstreamResponse response = remoteHttpClient.upstreamHttpClient().send(UpstreamRequest.get(
+                    URI.create(apiUrl),
+                    Map.of("Authorization", "Basic " + credentials, "Accept", "application/json"),
+                    HTTP_TIMEOUT));
+            String body = response.text();
 
-            HttpRequest httpRequest = HttpRequest.newBuilder()
-                    .uri(URI.create(apiUrl))
-                    .header("Authorization", "Basic " + credentials)
-                    .header("Accept", "application/json")
-                    .timeout(HTTP_TIMEOUT)
-                    .GET()
-                    .build();
-
-            HttpResponse<String> response = client.send(httpRequest, HttpResponse.BodyHandlers.ofString());
-
-            if (response.statusCode() == 401 || response.statusCode() == 403) {
+            if (response.status() == 401 || response.status() == 403) {
                 throw new NexusMigrationException("Authentication failed. Please check your Nexus credentials.");
             }
 
-            if (response.statusCode() != 200) {
+            if (response.status() != 200) {
                 throw new NexusMigrationException(
-                        "Nexus API returned HTTP " + response.statusCode() + ". Is the URL correct?");
+                        "Nexus API returned HTTP " + response.status() + ". Is the URL correct?");
             }
 
-            JsonNode root = objectMapper.readTree(response.body());
+            JsonNode root = objectMapper.readTree(body);
             if (!root.isArray()) {
                 throw new NexusMigrationException("Unexpected response format from Nexus API");
             }

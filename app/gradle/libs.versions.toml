@@ -53,11 +53,13 @@ testcontainers-junit-jupiter = { module = "org.testcontainers:testcontainers-jun
 guava = { module = "com.google.guava:guava", version.ref = "guava" }
 maven-artifact = { module = "org.apache.maven:maven-artifact", version.ref = "maven-artifact" }
 packageurl-java = { module = "com.github.package-url:packageurl-java", version.ref = "packageurl" }
+httpclient5 = { module = "org.apache.httpcomponents.client5:httpclient5" } # the version of the spring-boot BOM; the AWS SDK uses it as well
 commons-codec = { module = "commons-codec:commons-codec", version = "1.23.0" } # newer than the spring-boot 4.2.0 BOM (1.22.1)
 jackson-dataformat-xml = { module = "com.fasterxml.jackson.dataformat:jackson-dataformat-xml" }
 
 aws-sdk-bom = { module = "software.amazon.awssdk:bom", version.ref = "aws-sdk" }
 aws-sdk-s3 = { module = "software.amazon.awssdk:s3" }
+aws-sdk-apache5-client = { module = "software.amazon.awssdk:apache5-client" }
 
 [plugins]
 spring-boot = { id = "org.springframework.boot", version.ref = "spring-boot" }

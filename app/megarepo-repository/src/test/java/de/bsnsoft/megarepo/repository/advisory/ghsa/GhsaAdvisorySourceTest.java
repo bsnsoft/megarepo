@@ -224,7 +224,7 @@ class GhsaAdvisorySourceTest {
     }
 
     private GhsaAdvisorySource source(GhsaProperties properties) {
-        GhsaApiClient apiClient = new GhsaApiClient(() -> http, properties, "MegaRepo/test");
+        GhsaApiClient apiClient = new GhsaApiClient(http, properties, "MegaRepo/test");
         return new GhsaAdvisorySource(apiClient, properties, new ObjectMapper());
     }
 

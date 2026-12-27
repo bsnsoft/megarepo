@@ -17,11 +17,17 @@ import de.bsnsoft.megarepo.database.repository.RepositoryJpaRepository;
 import de.bsnsoft.megarepo.repository.ActivityBroadcaster;
 import de.bsnsoft.megarepo.repository.AuditService;
 import de.bsnsoft.megarepo.repository.assets.AssetStore;
+import de.bsnsoft.megarepo.repository.group.GroupMemberResolver;
+import de.bsnsoft.megarepo.repository.proxy.ProxySettingsValidator;
 import de.bsnsoft.megarepo.repository.proxy.UpstreamAvailability;
 import de.bsnsoft.megarepo.security.SecurityConfig;
 import de.bsnsoft.megarepo.security.auth.AnonymousAccessFilter;
 import de.bsnsoft.megarepo.security.auth.JwtAuthenticationFilter;
 import de.bsnsoft.megarepo.security.auth.ratelimit.LoginRateLimitFilter;
+import de.bsnsoft.megarepo.security.auth.ratelimit.LoginRateLimiter;
+import de.bsnsoft.megarepo.security.rbac.AccessData;
+import de.bsnsoft.megarepo.security.rbac.RepositoryAccess;
+import de.bsnsoft.megarepo.security.rbac.RepositoryAuthorization;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -385,7 +391,8 @@ class ArtifactDeletionAuthorizationTest {
                 FormatRegistry formatRegistry) {
             return new RepositoryController(
                     repositoryRepo, blobStoreRepo, groupMemberRepo, componentRepo, assetRepo, formatRegistry,
-                    mock(UpstreamAvailability.class));
+                    new RepositoryAccess(mock(AccessData.class), null, null, null),
+                    mock(UpstreamAvailability.class), mock(ProxySettingsValidator.class));
         }
 
         @Bean
@@ -393,16 +400,20 @@ class ArtifactDeletionAuthorizationTest {
                 ComponentJpaRepository componentRepo,
                 AssetJpaRepository assetRepo,
                 RepositoryJpaRepository repositoryRepo,
-                GroupMemberJpaRepository groupMemberRepo,
+                RepositoryConfigService configService,
                 AssetStore assetStore) {
             return new ComponentController(
-                    componentRepo, assetRepo, repositoryRepo, groupMemberRepo, assetStore);
+                    componentRepo, assetRepo, repositoryRepo, configService, new GroupMemberResolver(configService),
+                    assetStore,
+                    new RepositoryAccess(mock(AccessData.class), null, null, null));
         }
 
         @Bean
         AssetController assetController(
                 AssetJpaRepository assetRepo, RepositoryJpaRepository repositoryRepo, AssetStore assetStore) {
-            return new AssetController(assetRepo, repositoryRepo, assetStore);
+            return new AssetController(
+                    assetRepo, repositoryRepo, assetStore,
+                    new RepositoryAccess(mock(AccessData.class), null, null, null));
         }
 
         @Bean
@@ -419,7 +430,9 @@ class ArtifactDeletionAuthorizationTest {
                 ComponentJpaRepository componentRepo,
                 AssetJpaRepository assetRepo,
                 RepositoryJpaRepository repositoryRepo) {
-            return new SearchController(componentRepo, assetRepo, repositoryRepo);
+            return new SearchController(
+                    componentRepo, assetRepo, repositoryRepo,
+                    new RepositoryAccess(mock(AccessData.class), null, null, null));
         }
 
         @Bean
@@ -472,6 +485,12 @@ class ArtifactDeletionAuthorizationTest {
             return mock(ActivityBroadcaster.class);
         }
 
+        /** Permissions per repository are not enforced here; RepositoryPermissionMatrixTest is about them. */
+        @Bean
+        RepositoryAuthorization repositoryAuthorization() {
+            return new RepositoryAuthorization(mock(AccessData.class), null, null, null, null, null, "docker-hosted");
+        }
+
         @Bean
         JwtAuthenticationFilter jwtAuthenticationFilter() {
             return new JwtAuthenticationFilter(null);
@@ -484,7 +503,7 @@ class ArtifactDeletionAuthorizationTest {
 
         @Bean
         LoginRateLimitFilter loginRateLimitFilter() {
-            return new LoginRateLimitFilter(null);
+            return new LoginRateLimitFilter(mock(LoginRateLimiter.class));
         }
 
         /** See {@link OperationalAdminAuthorizationTest.TestConfig}. */

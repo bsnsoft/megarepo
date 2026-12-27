@@ -264,6 +264,11 @@ export default function UsersPage() {
             {row.roles.slice(0, 3).map((role) => (
               <span key={role} className="inline-flex items-center px-2 py-0.5 text-xs font-medium rounded-sm bg-gray-100 text-gray-700">
                 {role}
+                {row.externalRoles?.includes(role) && (
+                  <span className="ml-1 text-gray-500" title="From an LDAP group. Goes when the user leaves the group.">
+                    (LDAP)
+                  </span>
+                )}
               </span>
             ))}
             {row.roles.length > 3 && (
@@ -566,6 +571,9 @@ export default function UsersPage() {
                           className="rounded border-gray-300 text-blue-600 focus:ring-blue-600"
                         />
                         <span className="text-sm text-gray-700">{role.name}</span>
+                        {editTarget?.externalRoles?.includes(role.id) && (
+                          <span className="text-xs text-gray-500">from LDAP, set again at the next login</span>
+                        )}
                         {role.description && (
                           <span className="text-xs text-gray-400 ml-auto truncate max-w-[200px]">
                             {role.description}

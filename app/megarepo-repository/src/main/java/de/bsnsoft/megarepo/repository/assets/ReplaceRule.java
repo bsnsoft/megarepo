@@ -9,7 +9,7 @@ import java.util.Optional;
 @FunctionalInterface
 public interface ReplaceRule {
 
-    /** What the write policy of the repository says. */
+    /** What the write policy of the repository says, and whether the caller has the permission to edit. */
     ReplaceRule WRITE_POLICY = WritePolicyGuard::refuseReplacing;
 
     /** For files that change with every upload by design, such as Maven snapshots. */

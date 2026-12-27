@@ -5,11 +5,15 @@ import com.sun.net.httpserver.HttpServer;
 import de.bsnsoft.megarepo.core.format.FormatResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.ContentResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.ErrorResponseWithHeaders;
+import de.bsnsoft.megarepo.core.network.AddressPolicy;
+import de.bsnsoft.megarepo.core.network.OutboundNetwork;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.core.repository.RepositoryType;
 import de.bsnsoft.megarepo.core.storage.BlobRef;
 import de.bsnsoft.megarepo.repository.proxy.OutboundProxyProperties;
 import de.bsnsoft.megarepo.repository.proxy.RemoteHttpClient;
+import de.bsnsoft.megarepo.repository.proxy.UpstreamAvailability;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -28,6 +32,7 @@ import java.util.Base64;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
@@ -95,9 +100,15 @@ class DockerProxyTest extends DockerRegistryTest {
         }));
         forwardProxy.createContext("/", this::handle);
         forwardProxy.start();
+        var network = new OutboundNetwork();
+        network.useAddresses(
+                AddressPolicy.publicOnly(), Set.of("127.0.0.1:" + forwardProxy.getAddress().getPort()));
         remoteHttpClient = new RemoteHttpClient(
-                Duration.ofSeconds(5), Duration.ofSeconds(2), "MegaRepo", 0, outbound("corp", "proxy password"));
-        return new DockerProxyClient(remoteHttpClient, Duration.ofSeconds(2), "MegaRepo", new DockerProperties(
+                Duration.ofSeconds(5), Duration.ofSeconds(2), "MegaRepo", 0, outbound("corp", "proxy password"),
+                network);
+        // Without a pause: what an upstream does next is up to the test.
+        var availability = new UpstreamAvailability(Duration.ZERO, new SimpleMeterRegistry());
+        return new DockerProxyClient(remoteHttpClient, availability, Duration.ofSeconds(2), "MegaRepo", new DockerProperties(
                 new DockerProperties.Gc(GRACE_PERIOD),
                 new DockerProperties.Proxy(List.of("trusting.example=tokens.example"))));
     }

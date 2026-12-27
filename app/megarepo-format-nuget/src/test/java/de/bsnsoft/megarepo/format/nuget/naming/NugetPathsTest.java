@@ -18,6 +18,7 @@ class NugetPathsTest {
             "v3-flatcontainer/my.pkg/1.0.0-beta+7/my.pkg.1.0.0-beta+7.nupkg",
             "v3-flatcontainer/my.pkg/1.0.0-beta%2B7/my.pkg.1.0.0-beta%2b7.nupkg",
             "v3-flatcontainer/%4Dy%2Epkg/1.0.0-beta/my.pkg.1.0.0-beta.nupkg",
+            "/v3-flatcontainer/my.pkg//1.0.0-beta/my.pkg.1.0.0-beta.nupkg",
     })
     void everySpellingOfAPackageIsTheSamePath(String path) {
         assertEquals("v3-flatcontainer/my.pkg/1.0.0-beta/my.pkg.1.0.0-beta.nupkg", NugetPaths.canonical(path));

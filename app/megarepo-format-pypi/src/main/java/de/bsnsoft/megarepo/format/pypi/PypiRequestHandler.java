@@ -7,6 +7,7 @@ import de.bsnsoft.megarepo.core.format.FormatResponse.NotFoundResponse;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.database.entity.AssetEntity;
 import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
+import de.bsnsoft.megarepo.format.pypi.naming.PythonNameNormalizer;
 import de.bsnsoft.megarepo.format.pypi.simple.PypiProxyUrlRewriter;
 import de.bsnsoft.megarepo.format.pypi.simple.SimpleIndexGenerator;
 import de.bsnsoft.megarepo.format.pypi.simple.SimplePackagePageGenerator;
@@ -22,9 +23,11 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
+import org.springframework.web.util.UriUtils;
 
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -33,6 +36,7 @@ import java.util.Optional;
 @Component
 public class PypiRequestHandler implements FormatRequestHandler {
 
+    private static final PythonNameNormalizer NAMES = new PythonNameNormalizer();
     private static final Logger log = LoggerFactory.getLogger(PypiRequestHandler.class);
     private static final String ATTR_UPSTREAM_URL = "upstreamUrl";
 
@@ -85,6 +89,20 @@ public class PypiRequestHandler implements FormatRequestHandler {
             return new NotFoundResponse("Asset not found: " + path);
         }
         return new ContentResponse(InputStream.nullInputStream(), "application/json", 0, Map.of(), Map.of());
+    }
+
+    /** {@code simple/foo-bar/}, however the client writes the name and whether it adds the slash. */
+    @Override
+    public String routingPath(String path) {
+        String decoded = UriUtils.decode(path, StandardCharsets.UTF_8);
+        String[] segments = Arrays.stream(decoded.split("/")).filter(part -> !part.isEmpty()).toArray(String[]::new);
+        if (segments.length == 0 || !segments[0].equals("simple")) {
+            return path;
+        }
+        if (segments.length > 1) {
+            segments[1] = NAMES.normalize(segments[1]);
+        }
+        return String.join("/", segments) + "/";
     }
 
     @Override

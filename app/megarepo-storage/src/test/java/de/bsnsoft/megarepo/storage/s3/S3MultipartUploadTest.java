@@ -68,7 +68,7 @@ class S3MultipartUploadTest {
 
     private final S3Client s3Client = mock(S3Client.class);
     private final S3BlobStore store = new S3BlobStore("s3-test", s3Client,
-            new S3BlobStoreConfig("test-bucket", "eu-central-1", "AKID", "SECRET", null, "prefix/"), 10);
+            new S3BlobStoreConfig("test-bucket", "eu-central-1", "AKID", "SECRET", null, "prefix/", true), 10);
 
     private final List<byte[]> received = new ArrayList<>();
 
