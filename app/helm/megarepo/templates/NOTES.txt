@@ -29,9 +29,25 @@ Then open http://localhost:8080 in your browser.
 
 {{- end }}
 
-Default credentials:
-  Username: admin
-  Password: Check application logs for the generated password on first startup.
+Log in as "admin".
+
+{{- if .Values.env.MEGAREPO_SECURITY_DEFAULT_ADMIN_PASSWORD }}
+
+On a new installation the password is the one you set in
+env.MEGAREPO_SECURITY_DEFAULT_ADMIN_PASSWORD. It never replaces a password that
+somebody has chosen since.
+
+{{- else }}
+
+On a new installation the first start generates a random password. Read it with:
+  kubectl exec --namespace {{ .Release.Namespace }} deploy/{{ include "megarepo.fullname" . }} -- cat {{ .Values.env.MEGAREPO_DATA_DIRECTORY | default "/opt/megarepo/data" }}/admin.password
+
+Do this now and choose your own password in the web UI; the file is deleted then.
+With several replicas only the pod that generated the password has the file.
+If the file is gone before that, for instance because the pod was replaced, set
+env.MEGAREPO_SECURITY_DEFAULT_ADMIN_PASSWORD and run "helm upgrade".
+
+{{- end }}
 
 {{- if .Values.postgresql.enabled }}
 

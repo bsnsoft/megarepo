@@ -28,6 +28,10 @@ This guide covers migrating from Sonatype Nexus Repository Manager (OSS or Pro) 
 
 ---
 
+In the commands below, `<nexus-password>` is the administrator password of your old
+Nexus and `<megarepo-password>` the one of MegaRepo (see
+[Initial Admin Password](admin-guide.md#initial-admin-password)).
+
 ## 2. Repository Migration
 
 ### 2.1 Inventory Your Nexus Repositories
@@ -35,7 +39,7 @@ This guide covers migrating from Sonatype Nexus Repository Manager (OSS or Pro) 
 List all repositories in Nexus:
 
 ```bash
-curl -u admin:admin123 https://nexus.example.com/service/rest/v1/repositories | jq '.[].name'
+curl -u 'admin:<nexus-password>' https://nexus.example.com/service/rest/v1/repositories | jq '.[].name'
 ```
 
 Note each repository's format, type (hosted/proxy/group), remote URL (for proxies), and group members.
@@ -48,7 +52,7 @@ MegaRepo creates 15 default repositories on first run (see the Admin Guide, Sect
 # Authenticate
 TOKEN=$(curl -s -X POST http://megarepo:8080/api/v1/security/auth/login \
   -H 'Content-Type: application/json' \
-  -d '{"username":"admin","password":"admin123"}' | jq -r '.token')
+  -d '{"username":"admin","password":"<megarepo-password>"}' | jq -r '.token')
 
 # Create a hosted repository
 curl -X POST http://megarepo:8080/api/v1/repositories \
@@ -116,7 +120,7 @@ REPO=maven-releases
 # Page through all components
 CONTINUATION=""
 while true; do
-  RESPONSE=$(curl -s -u admin:admin123 \
+  RESPONSE=$(curl -s -u 'admin:<nexus-password>' \
     "$NEXUS/service/rest/v1/components?repository=$REPO&continuationToken=$CONTINUATION")
 
   echo "$RESPONSE" | jq -r '.items[].assets[].downloadUrl' >> urls.txt
@@ -129,7 +133,7 @@ done
 while read -r url; do
   path="${url#$NEXUS/repository/$REPO/}"
   mkdir -p "export/$REPO/$(dirname "$path")"
-  curl -s -u admin:admin123 -o "export/$REPO/$path" "$url"
+  curl -s -u 'admin:<nexus-password>' -o "export/$REPO/$path" "$url"
 done < urls.txt
 ```
 
@@ -168,7 +172,7 @@ curl -u deployer:password -X PUT \
 MEGAREPO=http://megarepo:8080
 REPO=maven-releases
 USER=admin
-PASS=admin123
+PASS='<megarepo-password>'
 
 find export/maven-releases -type f | while read -r file; do
   path="${file#export/maven-releases/}"
@@ -196,7 +200,7 @@ twine upload --repository-url http://megarepo:8080/repository/pypi-hosted/ dist/
 **Raw artifacts:**
 
 ```bash
-curl -u admin:admin123 -X PUT \
+curl -u 'admin:<megarepo-password>' -X PUT \
   "http://megarepo:8080/repository/raw-hosted/path/to/file.zip" \
   --upload-file file.zip
 ```
@@ -208,7 +212,7 @@ curl -u admin:admin123 -X PUT \
 ### 4.1 Export Nexus Users
 
 ```bash
-curl -s -u admin:admin123 \
+curl -s -u 'admin:<nexus-password>' \
   https://nexus.example.com/service/rest/v1/security/users | jq '.[] | {userId, firstName, lastName, emailAddress, roles, status}'
 ```
 
@@ -217,7 +221,7 @@ curl -s -u admin:admin123 \
 ```bash
 TOKEN=$(curl -s -X POST http://megarepo:8080/api/v1/security/auth/login \
   -H 'Content-Type: application/json' \
-  -d '{"username":"admin","password":"admin123"}' | jq -r '.token')
+  -d '{"username":"admin","password":"<megarepo-password>"}' | jq -r '.token')
 
 curl -X POST http://megarepo:8080/api/v1/security/users \
   -H "Authorization: Bearer $TOKEN" \

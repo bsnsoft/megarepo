@@ -3,13 +3,17 @@ import { check, fail } from "k6";
 
 const BASE_URL = __ENV.BASE_URL || "http://localhost:8080";
 const USERNAME = __ENV.USERNAME || "admin";
-const PASSWORD = __ENV.PASSWORD || "admin123";
+const PASSWORD = __ENV.PASSWORD;
 
 /**
  * Authenticate against MegaRepo and return a JWT token.
  * Fails the test iteration if login does not succeed.
  */
 export function login(username, password) {
+  if (!password && !PASSWORD) {
+    fail("Set PASSWORD to the password of the MegaRepo user");
+  }
+
   const res = http.post(
     `${BASE_URL}/api/v1/security/auth/login`,
     JSON.stringify({

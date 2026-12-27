@@ -21,7 +21,9 @@ Tests MegaRepo as an npm registry (proxy + hosted).
 # 1. Start MegaRepo
 docker compose up  # from project root
 
-# 2. Create repositories
+# 2. Create repositories (.npmrc reads MEGAREPO_NPM_AUTH, see "Authentication")
+export MEGAREPO_PASS='<password>'
+export MEGAREPO_NPM_AUTH=$(printf '%s' "admin:$MEGAREPO_PASS" | base64)
 cd test-projects && bash setup.sh
 
 # 3. Install packages through proxy
@@ -35,22 +37,21 @@ npm test
 npm publish --registry http://localhost:8080/repository/npm-hosted/
 
 # 6. Verify published package
-curl -u admin:admin123 http://localhost:8080/repository/npm-hosted/@megarepo-test/npm-test
+curl -u "admin:$MEGAREPO_PASS" http://localhost:8080/repository/npm-hosted/@megarepo-test/npm-test
 ```
 
 ## Authentication
 
-The `.npmrc` file uses base64-encoded `admin:admin123` for `_auth`.
-To regenerate:
+The `.npmrc` file takes `_auth` from the environment variable `MEGAREPO_NPM_AUTH`,
+the Base64 encoding of `user:password`:
 
 ```bash
-echo -n 'admin:admin123' | base64
-# Output: YWRtaW46YWRtaW4xMjM=
+export MEGAREPO_NPM_AUTH=$(printf '%s' "admin:$MEGAREPO_PASS" | base64)
 ```
 
 ## Troubleshooting
 
 - If `npm install` fails with ECONNREFUSED, ensure MegaRepo is running.
-- If `npm publish` fails with 401, check the `_auth` value in `.npmrc`.
+- If `npm publish` fails with 401, check `MEGAREPO_NPM_AUTH`.
 - If packages are not found through the proxy, ensure `npm-proxy` was created
   with the correct remote URL (https://registry.npmjs.org/).

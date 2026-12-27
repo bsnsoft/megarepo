@@ -22,7 +22,8 @@ Tests MegaRepo as a Maven repository manager (proxy + hosted).
 # 1. Start MegaRepo
 docker compose up  # from project root
 
-# 2. Create repositories
+# 2. Create repositories (settings.xml reads the password from here, too)
+export MEGAREPO_PASS='<password>'
 cd test-projects && bash setup.sh
 
 # 3. Build (fetches dependencies through proxy)
@@ -33,13 +34,13 @@ mvn clean package -s settings.xml -B
 mvn deploy -s settings.xml -B
 
 # 5. Verify the deployed artifact is accessible
-curl -u admin:admin123 http://localhost:8080/repository/maven-releases/com/example/megarepo-test/1.0.0/megarepo-test-1.0.0.jar -o /dev/null -w "%{http_code}"
+curl -u "admin:$MEGAREPO_PASS" http://localhost:8080/repository/maven-releases/com/example/megarepo-test/1.0.0/megarepo-test-1.0.0.jar -o /dev/null -w "%{http_code}"
 ```
 
 ## Troubleshooting
 
 - If `mvn clean package` fails with connection errors, ensure MegaRepo is running
   and `maven-central-proxy` was created successfully.
-- If `mvn deploy` returns 401, check credentials in `settings.xml`.
+- If `mvn deploy` returns 401, check `MEGAREPO_PASS`; `settings.xml` reads the password from it.
 - If `mvn deploy` returns 400 for RELEASE policy, the artifact may already exist
   (ALLOW_ONCE policy). Bump the version or delete the existing artifact first.

@@ -4,7 +4,12 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$SCRIPT_DIR"
 
-MEGAREPO_URL="${MEGAREPO_URL:-http://localhost:8080}"
+# Exported for setup.sh, maven/settings.xml and npm/.npmrc, which read them as well.
+export MEGAREPO_URL="${MEGAREPO_URL:-http://localhost:8080}"
+export MEGAREPO_USER="${MEGAREPO_USER:-admin}"
+export MEGAREPO_PASS="${MEGAREPO_PASS:?Set MEGAREPO_PASS to the password of the MegaRepo user (new installation: <data-directory>/admin.password)}"
+MEGAREPO_NPM_AUTH="$(printf '%s' "$MEGAREPO_USER:$MEGAREPO_PASS" | base64 | tr -d '\n')"
+export MEGAREPO_NPM_AUTH
 
 PASS=0
 FAIL=0
@@ -64,7 +69,7 @@ if command -v mvn &> /dev/null; then
         mvn -f maven/pom.xml deploy -s maven/settings.xml -B -q
 
     run_test "Maven: Verify deployed artifact" \
-        curl -sf -u admin:admin123 \
+        curl -sf -u "$MEGAREPO_USER:$MEGAREPO_PASS" \
             "$MEGAREPO_URL/repository/maven-releases/com/example/megarepo-test/1.0.0/megarepo-test-1.0.0.jar" \
             -o /dev/null
 else
@@ -94,7 +99,7 @@ if command -v pip3 &> /dev/null || command -v pip &> /dev/null; then
             run_test "Python: Upload to hosted (twine)" \
                 twine upload \
                     --repository-url "$MEGAREPO_URL/repository/pypi-hosted/" \
-                    -u admin -p admin123 \
+                    -u "$MEGAREPO_USER" -p "$MEGAREPO_PASS" \
                     --non-interactive \
                     python/dist/*
         else
@@ -130,7 +135,7 @@ echo "=== Phase 4: Raw Format Tests ==="
 echo ""
 
 run_test "Raw: Upload file" \
-    curl -sf -u admin:admin123 \
+    curl -sf -u "$MEGAREPO_USER:$MEGAREPO_PASS" \
         -X PUT \
         -H "Content-Type: text/plain" \
         -d "Hello from MegaRepo raw test!" \
@@ -143,7 +148,7 @@ run_test "Raw: Download file" \
 
 run_test "Raw: Upload binary file" \
     bash -c "dd if=/dev/urandom bs=1024 count=10 2>/dev/null | \
-             curl -sf -u admin:admin123 \
+             curl -sf -u \"\$MEGAREPO_USER:\$MEGAREPO_PASS\" \
                  -X PUT \
                  -H 'Content-Type: application/octet-stream' \
                  --data-binary @- \
@@ -166,7 +171,7 @@ run_test "API: Status endpoint" \
 run_test "API: List repositories (authenticated)" \
     bash -c "TOKEN=\$(curl -sf -X POST '$MEGAREPO_URL/api/v1/security/auth/login' \
                  -H 'Content-Type: application/json' \
-                 -d '{\"username\":\"admin\",\"password\":\"admin123\"}' | \
+                 -d \"{\\\"username\\\":\\\"\$MEGAREPO_USER\\\",\\\"password\\\":\\\"\$MEGAREPO_PASS\\\"}\" | \
                  python3 -c \"import sys,json; print(json.load(sys.stdin)['token'])\") && \
              curl -sf '$MEGAREPO_URL/api/v1/repositories' \
                  -H \"Authorization: Bearer \$TOKEN\" -o /dev/null"

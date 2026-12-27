@@ -206,7 +206,7 @@ class ApiWorkflowIntegrationTest extends BaseIntegrationTest {
     }
 
     private String loginAsAdmin() {
-        return login("admin", "admin123");
+        return login("admin", ADMIN_PASSWORD);
     }
 
     @SuppressWarnings("unchecked")

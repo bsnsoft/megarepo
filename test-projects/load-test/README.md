@@ -27,6 +27,8 @@ MegaRepo must be running and accessible. Default: `http://localhost:8080`.
 ## Quick Start
 
 ```bash
+export PASSWORD='<password>'
+
 # Run the full load test against local MegaRepo
 ./run.sh
 
@@ -54,7 +56,7 @@ All scripts accept environment variables:
 |----------|---------|-------------|
 | `BASE_URL` | `http://localhost:8080` | MegaRepo base URL |
 | `USERNAME` | `admin` | Login username |
-| `PASSWORD` | `admin123` | Login password |
+| `PASSWORD` | none, required | Login password |
 
 Pass via k6:
 
@@ -74,6 +76,7 @@ The tests include built-in pass/fail thresholds:
 ## Running Individual Scripts
 
 ```bash
+export PASSWORD='<password>'
 k6 run --env BASE_URL=http://localhost:8080 scripts/api-smoke.js
 k6 run --env BASE_URL=http://localhost:8080 scripts/upload-download.js
 k6 run --env BASE_URL=http://localhost:8080 scripts/browse-heavy.js
@@ -93,6 +96,7 @@ The `load-test.sh` bash script provides a simpler curl-based load test that does
 ### Usage (legacy)
 
 ```bash
+export MEGAREPO_PASS='<password>'
 ./load-test.sh
 
 MEGAREPO_URL=http://megarepo:8080 CONCURRENCY=20 REQUESTS=200 ./load-test.sh

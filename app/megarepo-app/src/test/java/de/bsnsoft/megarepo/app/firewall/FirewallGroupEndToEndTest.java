@@ -151,7 +151,7 @@ class FirewallGroupEndToEndTest {
     private static final String DB_PASSWORD = "megarepo";
 
     private static final String ADMIN = "admin";
-    private static final String ADMIN_PASSWORD = "admin123";
+    private static final String ADMIN_PASSWORD = "end-to-end-admin-password";
 
     /** The repository that actually holds the artifacts and carries the mode. */
     private static final String MEMBER = "maven-group-e2e-member";
@@ -210,6 +210,7 @@ class FirewallGroupEndToEndTest {
         registry.add("spring.jpa.hibernate.ddl-auto", () -> "validate");
         registry.add("spring.jpa.open-in-view", () -> "false");
         registry.add("megarepo.security.jwt.secret", () -> "firewall-group-end-to-end-test-secret");
+        registry.add("megarepo.security.default-admin-password", () -> ADMIN_PASSWORD);
         registry.add("megarepo.data-directory", () -> directory(WORK_DIR.resolve("data")));
         registry.add("megarepo.blob-stores.default-path", () -> directory(WORK_DIR.resolve("blobs")));
         // Far longer than this class can run: a passing assertion must mean the

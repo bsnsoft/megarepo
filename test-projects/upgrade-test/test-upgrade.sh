@@ -18,7 +18,7 @@
 #   3. Stops the old version
 #   4. Starts the NEW version against the same database
 #   5. Verifies Flyway migrations ran successfully
-#   6. Verifies seeded data survived the upgrade
+#   6. Verifies seeded data and the administrator login survived the upgrade
 #   7. Cleans up
 # =============================================================================
 
@@ -133,10 +133,20 @@ info "Old version has $OLD_MIGRATION_COUNT successful migrations"
 info "Step 3: Seeding test data"
 # -----------------------------------------------------------------------------
 
+# Since 0.11.0 the first start writes a random password to this file. Images from
+# before that have no such file and always start with the old default.
+ADMIN_PASSWORD=$(docker exec "$APP_CONTAINER" cat /opt/megarepo/data/admin.password 2>/dev/null) \
+    || ADMIN_PASSWORD="admin123"
+
+login() {
+    curl -sf "http://localhost:${APP_PORT}/api/v1/security/auth/login" \
+        -H "Content-Type: application/json" \
+        -d "{\"username\":\"admin\",\"password\":\"$ADMIN_PASSWORD\"}" \
+        | grep -o '"token":"[^"]*"' | cut -d'"' -f4
+}
+
 # Get auth token
-TOKEN=$(curl -sf "http://localhost:${APP_PORT}/api/v1/security/auth/login" \
-    -H "Content-Type: application/json" \
-    -d '{"username":"admin","password":"admin123"}' | grep -o '"token":"[^"]*"' | cut -d'"' -f4) || true
+TOKEN=$(login) || true
 
 if [ -n "$TOKEN" ]; then
     pass "Authenticated as admin"
@@ -239,6 +249,15 @@ if [ "$USER_COUNT_AFTER" -ge "$USER_COUNT_BEFORE" ]; then
     pass "User count preserved ($USER_COUNT_BEFORE -> $USER_COUNT_AFTER)"
 else
     fail "User count decreased ($USER_COUNT_BEFORE -> $USER_COUNT_AFTER)"
+fi
+
+# An upgrade must not lock the administrator out
+if [ -z "$TOKEN" ]; then
+    info "Skipping the login check -- the login did not work before the upgrade either"
+elif [ -n "$(login)" ]; then
+    pass "Administrator can still log in with the same password"
+else
+    fail "Administrator can no longer log in"
 fi
 
 # Verify the app is actually serving requests
