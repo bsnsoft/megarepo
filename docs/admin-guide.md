@@ -414,20 +414,20 @@ On first run (empty database), MegaRepo automatically creates:
 | `maven-releases` | maven | hosted | -- |
 | `maven-snapshots` | maven | hosted | -- |
 | `maven-central` | maven | proxy | https://repo1.maven.org/maven2/ |
-| `maven-public` | maven | group | maven-central, maven-releases, maven-snapshots |
+| `maven-public` | maven | group | maven-releases, maven-snapshots, maven-central |
 | `npm-hosted` | npm | hosted | -- |
 | `npm-proxy` | npm | proxy | https://registry.npmjs.org/ |
-| `npm-public` | npm | group | npm-proxy, npm-hosted |
+| `npm-public` | npm | group | npm-hosted, npm-proxy |
 | `pypi-hosted` | pypi | hosted | -- |
 | `pypi-proxy` | pypi | proxy | https://pypi.org/simple/ |
-| `pypi-public` | pypi | group | pypi-proxy, pypi-hosted |
+| `pypi-public` | pypi | group | pypi-hosted, pypi-proxy |
 | `nuget-hosted` | nuget | hosted | -- |
 | `nuget-proxy` | nuget | proxy | https://api.nuget.org/v3/index.json |
-| `nuget-public` | nuget | group | nuget-proxy, nuget-hosted |
+| `nuget-public` | nuget | group | nuget-hosted, nuget-proxy |
 | `raw-hosted` | raw | hosted | -- |
 | `docker-hosted` | docker | hosted | -- |
 | `docker-hub-proxy` | docker | proxy | https://registry-1.docker.io/ |
-| `docker-public` | docker | group | docker-hub-proxy, docker-hosted |
+| `docker-public` | docker | group | docker-hosted, docker-hub-proxy |
 
 **Users:**
 
@@ -546,9 +546,14 @@ If no member has the artifact, the answer is **404** when every member could be 
 **502** when one could not. Build tools remember a 404, some of them for a day, so a group
 only sends it when it is certain.
 
-- **Order hosted repositories before proxies.** Internal artifacts are then found without
-  asking the upstream, which is faster, works while the upstream is down, and keeps the
-  names of internal packages from being sent to a public registry.
+- **Order hosted repositories before proxies.** Otherwise a package that somebody publishes
+  to a public registry under the name of an internal one is delivered instead of it
+  (dependency confusion). It also means that internal artifacts are found without asking
+  the upstream: faster, also while the upstream is down, and without telling a public
+  registry the names of internal packages. The groups of a new installation are set up
+  this way. For others, MegaRepo logs a warning at every start, and the web UI points it
+  out while you edit the members. See the
+  [upgrade guide](upgrade-guide.md#hosted-repositories-first-in-groups) for how to switch.
 - **Metadata.** `maven-metadata.xml` and NuGet version lists are merged from all members. npm
   packuments, PyPI index pages, NuGet registrations and NuGet search come from the first
   member that has them. If a proxy could not be asked, the document is still served, with

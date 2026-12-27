@@ -82,7 +82,7 @@ curl -X POST http://megarepo:8080/api/v1/repositories \
     }
   }'
 
-# Create a group repository
+# Create a group repository. The members are asked in this order: hosted ones first.
 curl -X POST http://megarepo:8080/api/v1/repositories \
   -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' \
@@ -93,7 +93,7 @@ curl -X POST http://megarepo:8080/api/v1/repositories \
     "online": true,
     "blobStoreName": "default",
     "attributes": {
-      "group": { "memberNames": ["maven-central", "my-maven-releases"] }
+      "group": { "memberNames": ["my-maven-releases", "maven-central"] }
     }
   }'
 ```

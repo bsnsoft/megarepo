@@ -5,6 +5,7 @@ import { useToast } from '../../components/Toast';
 import { useAuth } from '../../auth/AuthContext';
 import FormatBadge from '../../components/FormatBadge';
 import TypeBadge from '../../components/TypeBadge';
+import GroupOrderHint from '../../components/GroupOrderHint';
 import type { CreateRepositoryRequest, Repository, RepositoryFormat, RepositoryType, BlobStore } from '../../types/api';
 import { useEffect } from 'react';
 
@@ -432,6 +433,11 @@ export default function RepositoryCreatePage() {
                     </div>
                   </div>
                 )}
+                <GroupOrderHint
+                  members={selectedMembers}
+                  repositories={availableRepos}
+                  onReorder={setSelectedMembers}
+                />
               </div>
             )}
 

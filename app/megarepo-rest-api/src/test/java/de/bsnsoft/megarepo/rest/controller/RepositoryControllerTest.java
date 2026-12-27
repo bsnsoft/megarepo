@@ -27,6 +27,7 @@ import java.util.UUID;
 
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.nullValue;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -103,6 +104,26 @@ class RepositoryControllerTest {
                 .andExpect(jsonPath("$.upstreamOutage").value("the connection failed"));
         mockMvc.perform(get("/api/v1/repositories/maven-central"))
                 .andExpect(jsonPath("$.upstreamOutage").value(nullValue()));
+    }
+
+    /** Without its writable member, nobody could publish through the group any more. */
+    @Test
+    void updateMembers_keepsTheOtherSettingsOfTheGroup() throws Exception {
+        var group = createRepositoryEntity("npm-public", "npm", "GROUP");
+        group.setAttributes(Map.of("group", Map.of(
+                "memberNames", List.of("npm-proxy", "npm-hosted"), "writableMember", "npm-hosted")));
+        when(repositoryJpaRepository.findByName("npm-public")).thenReturn(Optional.of(group));
+
+        mockMvc.perform(put("/api/v1/repositories/npm-public/members")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("[\"npm-hosted\", \"npm-proxy\"]"))
+                .andExpect(status().isOk());
+
+        assertEquals(Map.of("group", Map.of(
+                        "memberNames", List.of("npm-hosted", "npm-proxy"), "writableMember", "npm-hosted")),
+                group.getAttributes());
+        mockMvc.perform(get("/api/v1/repositories/npm-public"))
+                .andExpect(jsonPath("$.attributes.group.writableMember").value("npm-hosted"));
     }
 
     @Test

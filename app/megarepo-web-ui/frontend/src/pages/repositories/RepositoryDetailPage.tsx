@@ -5,6 +5,7 @@ import LoadingSpinner from '../../components/LoadingSpinner';
 import FormatBadge from '../../components/FormatBadge';
 import TypeBadge from '../../components/TypeBadge';
 import StatusDot from '../../components/StatusDot';
+import GroupOrderHint from '../../components/GroupOrderHint';
 import ConfirmDialog from '../../components/ConfirmDialog';
 import { useToast } from '../../components/Toast';
 import { useAuth } from '../../auth/AuthContext';
@@ -127,6 +128,11 @@ function GroupMembersSection({ repo }: { repo: Repository }) {
               </div>
             </div>
           </div>
+          <GroupOrderHint
+            members={editMembers}
+            repositories={availableRepos}
+            onReorder={setEditMembers}
+          />
         </div>
       </div>
     );

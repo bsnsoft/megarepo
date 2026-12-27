@@ -1,5 +1,7 @@
 # MegaRepo Default Repository Setup
 # Standard configuration for most teams
+# Groups list their hosted repositories first, so that nobody can replace an internal
+# package by publishing one with the same name to a public registry.
 repositories:
   # Maven
   - name: maven-central
@@ -15,7 +17,7 @@ repositories:
   - name: maven-public
     format: maven2
     type: GROUP
-    members: [maven-central, maven-releases, maven-snapshots]
+    members: [maven-releases, maven-snapshots, maven-central]
 
   # npm
   - name: npm-proxy
@@ -28,7 +30,7 @@ repositories:
   - name: npm-public
     format: npm
     type: GROUP
-    members: [npm-proxy, npm-hosted]
+    members: [npm-hosted, npm-proxy]
 
   # PyPI
   - name: pypi-proxy
@@ -41,7 +43,7 @@ repositories:
   - name: pypi-public
     format: pypi
     type: GROUP
-    members: [pypi-proxy, pypi-hosted]
+    members: [pypi-hosted, pypi-proxy]
 
   # NuGet
   - name: nuget-proxy
@@ -54,7 +56,7 @@ repositories:
   - name: nuget-public
     format: nuget
     type: GROUP
-    members: [nuget-proxy, nuget-hosted]
+    members: [nuget-hosted, nuget-proxy]
 
   # Raw
   - name: raw-hosted
@@ -72,4 +74,4 @@ repositories:
   - name: docker-public
     format: docker
     type: GROUP
-    members: [docker-hub-proxy, docker-hosted]
+    members: [docker-hosted, docker-hub-proxy]

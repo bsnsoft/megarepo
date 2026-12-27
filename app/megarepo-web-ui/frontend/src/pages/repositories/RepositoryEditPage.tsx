@@ -5,6 +5,7 @@ import { useToast } from '../../components/Toast';
 import LoadingSpinner from '../../components/LoadingSpinner';
 import FormatBadge from '../../components/FormatBadge';
 import TypeBadge from '../../components/TypeBadge';
+import GroupOrderHint from '../../components/GroupOrderHint';
 import type { Repository } from '../../types/api';
 
 /** Scheme, host and port; the backend accepts a stored password only for the server it was entered for. */
@@ -139,7 +140,10 @@ export default function RepositoryEditPage() {
     }
 
     if (repo.type.toLowerCase() === 'group') {
-      updatedAttributes['group'] = { memberNames: selectedMembers };
+      updatedAttributes['group'] = {
+        ...((updatedAttributes['group'] as Record<string, unknown>) || {}),
+        memberNames: selectedMembers,
+      };
     }
 
     try {
@@ -439,6 +443,11 @@ export default function RepositoryEditPage() {
                     </div>
                   </div>
                 )}
+                <GroupOrderHint
+                  members={selectedMembers}
+                  repositories={availableRepos}
+                  onReorder={setSelectedMembers}
+                />
               </div>
             )}
 

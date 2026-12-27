@@ -79,6 +79,10 @@ public class FirstRunSetup implements ApplicationRunner {
 
         log.info("No repositories found — creating default repositories");
 
+        // In every group the hosted repositories come first: whoever publishes a package
+        // under the name of an internal one to a public registry must not get it served
+        // from here. See GroupMemberOrderCheck.
+
         // Maven — note: the registered format key is "maven2" (Sonatype-Nexus
         // convention), NOT "maven". Must match MavenFormatPlugin.getFormat() and
         // repo-presets/default.yml; otherwise FormatRegistry.getPlugin() throws
@@ -86,22 +90,22 @@ public class FirstRunSetup implements ApplicationRunner {
         createHostedRepo("maven-releases", "maven2");
         createHostedRepo("maven-snapshots", "maven2");
         createProxyRepo("maven-central", "maven2", "https://repo1.maven.org/maven2/");
-        createGroupRepo("maven-public", "maven2", List.of("maven-central", "maven-releases", "maven-snapshots"));
+        createGroupRepo("maven-public", "maven2", List.of("maven-releases", "maven-snapshots", "maven-central"));
 
         // npm
         createHostedRepo("npm-hosted", "npm");
         createProxyRepo("npm-proxy", "npm", "https://registry.npmjs.org/");
-        createGroupRepo("npm-public", "npm", List.of("npm-proxy", "npm-hosted"));
+        createGroupRepo("npm-public", "npm", List.of("npm-hosted", "npm-proxy"));
 
         // PyPI
         createHostedRepo("pypi-hosted", "pypi");
         createProxyRepo("pypi-proxy", "pypi", "https://pypi.org/simple/");
-        createGroupRepo("pypi-public", "pypi", List.of("pypi-proxy", "pypi-hosted"));
+        createGroupRepo("pypi-public", "pypi", List.of("pypi-hosted", "pypi-proxy"));
 
         // NuGet — the proxy remoteUrl is the upstream V3 service index itself
         createHostedRepo("nuget-hosted", "nuget");
         createProxyRepo("nuget-proxy", "nuget", "https://api.nuget.org/v3/index.json");
-        createGroupRepo("nuget-public", "nuget", List.of("nuget-proxy", "nuget-hosted"));
+        createGroupRepo("nuget-public", "nuget", List.of("nuget-hosted", "nuget-proxy"));
 
         // Raw
         createHostedRepo("raw-hosted", "raw");
@@ -109,7 +113,7 @@ public class FirstRunSetup implements ApplicationRunner {
         // Docker
         createHostedRepo("docker-hosted", "docker");
         createProxyRepo("docker-hub-proxy", "docker", "https://registry-1.docker.io/");
-        createGroupRepo("docker-public", "docker", List.of("docker-hub-proxy", "docker-hosted"));
+        createGroupRepo("docker-public", "docker", List.of("docker-hosted", "docker-hub-proxy"));
 
         log.info("Default repository setup complete");
     }

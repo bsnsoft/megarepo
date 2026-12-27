@@ -160,9 +160,7 @@ public class RepositoryController {
         }
 
         // Update attributes
-        var attrs = new java.util.HashMap<>(entity.getAttributes());
-        attrs.put("group", Map.of("memberNames", memberNames));
-        entity.setAttributes(attrs);
+        entity.setAttributes(withMemberNames(entity.getAttributes(), memberNames));
         entity.setUpdatedAt(Instant.now());
         repositoryJpaRepository.save(entity);
 
@@ -289,6 +287,18 @@ public class RepositoryController {
         }
     }
 
+    /** Replaces the member list and keeps the other settings of the group, such as {@code writableMember}. */
+    private static Map<String, Object> withMemberNames(Map<String, Object> attributes, List<String> memberNames) {
+        var group = new java.util.HashMap<String, Object>();
+        if (attributes.get("group") instanceof Map<?, ?> existing) {
+            existing.forEach((key, value) -> group.put(String.valueOf(key), value));
+        }
+        group.put("memberNames", memberNames);
+        var result = new java.util.HashMap<>(attributes);
+        result.put("group", group);
+        return result;
+    }
+
     private RepositoryXO toXO(RepositoryEntity entity) {
         String url = "/repository/" + entity.getName();
 
@@ -300,8 +310,7 @@ public class RepositoryController {
                     .map(m -> repositoryJpaRepository.findById(m.getMemberRepoId())
                             .map(RepositoryEntity::getName).orElse("unknown"))
                     .toList();
-            attrs = new java.util.HashMap<>(attrs);
-            attrs.put("group", Map.of("memberNames", memberNames));
+            attrs = withMemberNames(attrs, memberNames);
         }
 
         long componentCount = componentJpaRepository.countByRepositoryId(entity.getId());

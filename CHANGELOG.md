@@ -21,6 +21,9 @@
   the artifact, the answer is 404 only when every member could be asked and 502
   otherwise, so that build tools do not remember a "not found" that nobody verified. A
   403 from the repository firewall or a proxy blacklist still ends the search.
+- **Changing the members of a group keeps its writable member** — saving a new member
+  list, in the web UI or with `PUT /api/v1/repositories/{name}/members`, removed
+  `writableMember`, after which uploads through the group were refused.
 - **Metadata from a group says when it is incomplete** — if a proxy could not be asked,
   `maven-metadata.xml` and the npm, PyPI and NuGet documents carry
   `X-MegaRepo-Incomplete` and `Cache-Control: no-store`, and a warning is logged. npm,
@@ -86,6 +89,14 @@
   look for it.
 
 ### Security
+- **New installations ask hosted repositories before proxies** — in the default groups the
+  proxy came first, so a package published to a public registry under the name of an
+  internal one was delivered instead of it (dependency confusion). The groups of a new
+  installation and the presets have the hosted repositories first now. **Existing groups
+  are not changed**: every start logs a warning for each group with a proxy before a hosted
+  repository, the web UI points it out while you edit the members and can reorder them, and
+  the [upgrade guide](docs/upgrade-guide.md#hosted-repositories-first-in-groups) explains
+  how to switch and what changes for packages that exist on both sides.
 - **An uploaded page cannot take over a session** — artifacts are served from the same
   origin as the web UI. A script in an uploaded HTML file could therefore read the
   session token of whoever opened the file, including an administrator. Everything
