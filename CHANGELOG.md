@@ -13,6 +13,17 @@
   and the admin guide had no effect, and the JVM ran with its default heap of a
   quarter of the container memory. The entrypoint now passes `JAVA_OPTS` on; the
   JVM stays PID 1 and still shuts down gracefully on `docker stop`.
+- **Helm: artifacts are stored on the volume** — the chart mounted its volume at
+  `/data`, but MegaRepo writes to `/opt/megarepo/data`, so every restart of the pod
+  deleted all artifacts. `persistence.mountPath` now defaults to the right path, the
+  volume is writable for the user of the image (`podSecurityContext.fsGroup`), and
+  upgrades stop the old pod before starting the new one (`strategy: Recreate`).
+  **Save the artifacts from the running pod before you upgrade**, and do not upgrade
+  with `--reuse-values`, which keeps the old path:
+  [upgrade guide](docs/upgrade-guide.md#helm-artifacts-were-not-stored-on-the-volume).
+  The compose file in `docs/nginx-docker-proxy.md` had the same mistake.
+- **Helm: `springConfig` takes effect** — it was mounted where Spring Boot does not
+  look for it.
 
 ### Security
 - **No more default credentials** — new installations no longer start with

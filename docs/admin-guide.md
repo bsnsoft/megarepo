@@ -92,7 +92,8 @@ Key values in `values.yaml`:
 | `image.pullPolicy` | `Always` | Keep `Always` when using the mutable `latest` tag |
 | `persistence.enabled` | `true` | Enable PVC for blob storage |
 | `persistence.size` | `20Gi` | Blob store PVC size |
-| `persistence.mountPath` | `/data` | Mount path inside container |
+| `persistence.mountPath` | `/opt/megarepo/data` | Mount path inside the container. With any other path the artifacts are not on the volume |
+| `podSecurityContext.fsGroup` | `101` | Group that gets write access to the volume; `null` where the platform assigns it (OpenShift) |
 | `postgresql.enabled` | `true` | Deploy bundled PostgreSQL |
 | `postgresql.auth.password` | `megarepo` | DB password (change this!) |
 | `externalDatabase.host` | `""` | External DB when subchart disabled |
@@ -120,6 +121,10 @@ ingress:
 ```
 
 Health probes are pre-configured against `/actuator/health`.
+
+`springConfig` takes any property from the configuration reference below and mounts it as a Spring profile; an environment variable under `env` wins over it.
+
+An upgrade stops the old pod before it starts the new one (`strategy: Recreate`), because the volume can be attached to one node only and two running instances would both execute the scheduled tasks. Expect a downtime of about a minute.
 
 ### Bare Metal
 
@@ -889,8 +894,12 @@ Recommended — pin the new release tag explicitly (tags are listed on
 [Docker Hub](https://hub.docker.com/r/bsnsoft/megarepo/tags)):
 
 ```bash
-helm upgrade megarepo ./helm/megarepo --set image.tag=<new-version> --reuse-values
+helm upgrade megarepo ./helm/megarepo --set image.tag=<new-version> --reset-then-reuse-values
 ```
+
+`--reset-then-reuse-values` (Helm 3.14 or newer) keeps the values you have set and takes everything else from the new chart. Do not use `--reuse-values`: it keeps the defaults of the old chart too, and corrections to them never reach your installation. With an older Helm, pass your values with `-f values.yaml`.
+
+**Upgrading to 0.11.0:** earlier versions of the chart did not store the artifacts on the volume, and the upgrade deletes them with the old pod. Save them first, see [upgrade-guide.md](upgrade-guide.md#helm-artifacts-were-not-stored-on-the-volume).
 
 When staying on the default `latest` tag, simply run `helm upgrade` again with
 your existing values: the chart stamps a per-release rollout annotation into

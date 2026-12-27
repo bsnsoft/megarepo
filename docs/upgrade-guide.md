@@ -204,6 +204,115 @@ WHERE action IN ('UPLOAD', 'DELETE') AND user_id IN ('anonymous', 'anonymousUser
 ORDER BY timestamp;
 ```
 
+### Helm: Artifacts Were Not Stored on the Volume
+
+*Since 0.11.0.* The chart mounted its volume at `/data`, but MegaRepo writes to
+`/opt/megarepo/data`, which is inside the container. The artifacts were deleted with
+every restart of the pod, while the database, which lists them, stayed. The chart now
+mounts the volume at `/opt/megarepo/data`.
+
+**The upgrade replaces the pod, and with it whatever is stored there now. Save it
+first, and until you have, avoid everything else that restarts the pod.**
+
+The commands assume a release named `megarepo`; for any other name the deployment is
+called `<release>-megarepo`.
+
+**1. Find out what applies to you.** Where is the volume mounted, and where are the blob
+stores?
+
+```bash
+kubectl get deploy megarepo \
+  -o jsonpath='{range .spec.template.spec.containers[0].volumeMounts[*]}{.name}: {.mountPath}{"\n"}{end}'
+
+curl -s http://localhost:8080/api/v1/blobstores -H "Authorization: Bearer $TOKEN" \
+  | jq -r '.[] | "\(.name): \(.config.path)"'
+```
+
+A blob store path without a leading `/` is relative to `/opt/megarepo`. The stores
+MegaRepo creates itself are all below `data/blobs/`, whatever
+`MEGAREPO_DATA_DIRECTORY` and `MEGAREPO_BLOB_STORES_DEFAULT_PATH` say.
+
+| Volume mounted at | Blob stores | What to do |
+|---|---|---|
+| `/data`, the old default | below `data/` | Steps 2 to 4 |
+| another path you have set | below `data/` | Steps 2 to 4, with `--set persistence.mountPath=/opt/megarepo/data` in step 3. Remove the two variables above if you have set them; the health check looks at the path they name |
+| `/opt/megarepo/data`, set by you | below `data/` | Nothing, they are on the volume |
+| `/data` or another path | some below that path, created by you | Those are on the volume. Follow steps 2 to 4 for the others, then see "Blob stores of your own" |
+
+**2. Save the artifacts.** Stop publishing first; what arrives after this copy is lost.
+The two numbers must be the same.
+
+```bash
+kubectl exec deploy/megarepo -- tar cf - -C /opt/megarepo/data blobs > megarepo-blobs.tar
+
+tar tf megarepo-blobs.tar | grep -vc '/$'
+kubectl exec deploy/megarepo -- find /opt/megarepo/data/blobs -type f | wc -l
+```
+
+**3. Upgrade.** Not with `--reuse-values`, which would keep the old mount path.
+
+```bash
+helm upgrade megarepo ./helm/megarepo --reset-then-reuse-values   # Helm 3.14 or newer
+kubectl rollout status deploy/megarepo
+```
+
+With an older Helm, pass your values with `-f values.yaml` instead. Then repeat the
+first command of step 1: it must say `data: /opt/megarepo/data`.
+
+**4. Copy the artifacts back** and restart, so that MegaRepo reads the counters of its
+blob stores again:
+
+```bash
+kubectl exec -i deploy/megarepo -- tar xf - -C /opt/megarepo/data < megarepo-blobs.tar
+kubectl rollout restart deploy/megarepo
+```
+
+Download an artifact you have published yourself, and keep the tar file until you have
+checked.
+
+**What an earlier restart has deleted** is not in the pod any more. It is still listed
+but answers 404. Publish your own artifacts again. For a proxy repository, empty the
+cache, and the artifacts are fetched again on the next request:
+
+```bash
+curl -X POST http://localhost:8080/api/v1/repositories/maven-central/cache/invalidate \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+**Blob stores of your own** on the volume, say `/data/releases`, are at
+`/opt/megarepo/data/releases` once the mount path has changed. Tell the database, then
+restart the pod:
+
+```sql
+UPDATE blob_stores SET config = jsonb_set(config, '{path}', '"data/releases"') WHERE name = 'releases';
+```
+
+If all your repositories use such stores, you can also keep `persistence.mountPath` as
+it is. The chart prints a warning then, which you can ignore.
+
+Two more changes to the chart:
+
+- **`springConfig` takes effect.** It was mounted where MegaRepo does not look, so check
+  that what you have written there is still what you want.
+- **Upgrades stop the old pod first** (`strategy: Recreate`) and therefore interrupt the
+  service for about a minute.
+
+### Compose File From nginx-docker-proxy.md
+
+*Since 0.11.0.* The example in [nginx-docker-proxy.md](nginx-docker-proxy.md) had the
+same mistake: it mounted the volume at `/app/data`. If your file does, copy the artifacts
+out of the running container, correct the path, and copy them back:
+
+```bash
+export COMPOSE_FILE=docker-compose.prod.yml
+docker compose cp megarepo:/opt/megarepo/data/blobs ./megarepo-blobs
+# now change the volume in the file to megarepo-data:/opt/megarepo/data
+docker compose up -d megarepo
+docker compose cp ./megarepo-blobs/. megarepo:/opt/megarepo/data/blobs
+docker compose exec -u root megarepo chown -R megarepo:megarepo /opt/megarepo/data
+docker compose restart megarepo
+```
+
 ## Tips
 
 - **Always test upgrades in staging first.** Deploy the new image against a copy

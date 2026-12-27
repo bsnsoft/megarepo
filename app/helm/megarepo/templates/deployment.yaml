@@ -6,6 +6,13 @@ metadata:
     {{- include "megarepo.labels" . | nindent 4 }}
 spec:
   replicas: {{ .Values.replicaCount }}
+  # Stop the old pod before starting the new one: the volume is ReadWriteOnce, and two
+  # running instances would both execute the scheduled tasks.
+  strategy:
+    type: Recreate
+    # Spelled out because Deployments created by earlier versions of this chart carry
+    # the default rollingUpdate settings, which the API server rejects next to Recreate.
+    rollingUpdate: null
   selector:
     matchLabels:
       {{- include "megarepo.selectorLabels" . | nindent 6 }}
@@ -24,6 +31,11 @@ spec:
     spec:
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- /* "helm upgrade --reuse-values" does not see new defaults, and without fsGroup the volume is not writable. */}}
+      {{- with (hasKey .Values "podSecurityContext" | ternary .Values.podSecurityContext (dict "fsGroup" 101)) }}
+      securityContext:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       containers:
@@ -115,8 +127,9 @@ spec:
               mountPath: {{ .Values.persistence.mountPath }}
             {{- end }}
             {{- if .Values.springConfig }}
+            # Spring Boot reads ./config/ below the working directory of the image.
             - name: spring-config
-              mountPath: /app/config
+              mountPath: /opt/megarepo/config
               readOnly: true
             {{- end }}
       volumes:
