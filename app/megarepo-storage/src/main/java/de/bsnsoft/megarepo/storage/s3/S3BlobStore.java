@@ -67,6 +67,7 @@ public class S3BlobStore implements BlobStore {
 
     private S3BlobStoreConfig config;
     private S3Client s3Client;
+    private MultipartUploads multipartUploads;
 
     public S3BlobStore(String name) {
         this.name = name;
@@ -77,10 +78,11 @@ public class S3BlobStore implements BlobStore {
     }
 
     // Visible for testing
-    S3BlobStore(String name, S3Client s3Client, S3BlobStoreConfig config) {
+    S3BlobStore(String name, S3Client s3Client, S3BlobStoreConfig config, long partSize) {
         this(name);
         this.s3Client = s3Client;
         this.config = config;
+        this.multipartUploads = new MultipartUploads(s3Client, config.bucket(), partSize);
     }
 
     @Override
@@ -107,6 +109,7 @@ public class S3BlobStore implements BlobStore {
         }
 
         this.s3Client = builder.build();
+        this.multipartUploads = new MultipartUploads(s3Client, this.config.bucket(), MultipartUploads.PART_SIZE);
     }
 
     @Override
@@ -130,7 +133,11 @@ public class S3BlobStore implements BlobStore {
             // there is complete.
             uploading = true;
             s3Client.putObject(putRequest(propsKey, "application/json"), RequestBody.fromBytes(propsBytes));
-            s3Client.putObject(putRequest(bytesKey, contentType), RequestBody.fromFile(spoolFile));
+            if (multipartUploads.isWorthIt(properties.size())) {
+                multipartUploads.upload(bytesKey, contentType, spoolFile, properties.size());
+            } else {
+                s3Client.putObject(putRequest(bytesKey, contentType), RequestBody.fromFile(spoolFile));
+            }
             stored = true;
 
             return new StoredBlob(new BlobRef(name, uuid), properties);
@@ -266,9 +273,18 @@ public class S3BlobStore implements BlobStore {
     public void visit(BlobStoreVisitor visitor) {
         try {
             forEachObject("", new Listing(visitor));
+            multipartUploads.forEachUnfinished(config.resolveKey("", ""), (key, size, lastWritten) ->
+                    // Those of anybody else are none of our business, and not even worth a mention.
+                    BLOB_NAME.matcher(objectName(key)).matches()
+                            && visitor.remains(objectName(key), size, lastWritten));
         } catch (SdkException e) {
             throw new MegaRepoException("S3 error while listing blobs: " + e.getMessage(), e);
         }
+    }
+
+    /** The key without the prefix of this store. */
+    private String objectName(String key) {
+        return key.substring(config.resolveKey("", "").length());
     }
 
     /** Sorts the objects by what they are. S3 lists them by name, so a blob comes before its properties. */
@@ -283,7 +299,7 @@ public class S3BlobStore implements BlobStore {
 
         @Override
         public void accept(S3Object object) {
-            String objectName = object.key().substring(config.resolveKey("", "").length());
+            String objectName = objectName(object.key());
             Matcher blobName = BLOB_NAME.matcher(objectName);
             if (!blobName.matches()) {
                 if (!objectName.startsWith(INSTALLATIONS)) {

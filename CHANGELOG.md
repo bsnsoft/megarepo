@@ -42,6 +42,10 @@ in the upgrade guide.
   is `1.0.0`, and neither does anything after a `+`. This applies to publishing, downloading,
   deleting and the metadata, to hosted, proxy and group repositories, and **to both firewalls**:
   they did not recognize a package whose URL was not in lower case, and let it through.
+- **Artifacts of more than 5 GB can be stored on S3** — they were answered with 500, because S3
+  takes no more in one request. Objects of more than 100 MB are uploaded in parts now. The parts
+  of an upload that failed are removed; for this, the account needs
+  [three more permissions](docs/admin-guide.md#large-objects-on-s3).
 - **A full disk is not the client's fault** — `npm publish` answered every storage failure with
   400 "Invalid publish payload". It is 500 now, as in the other formats.
 

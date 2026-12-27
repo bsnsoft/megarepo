@@ -1055,6 +1055,24 @@ size of an object before the upload, so the content passes through a temporary f
 enough space for the largest artifacts in the JVM's temporary directory
 (`-Djava.io.tmpdir`, `/tmp` by default).
 
+#### Large Objects on S3
+
+S3 takes at most 5 GB in one request, so objects of more than 100 MB are uploaded in parts. The
+object appears in the bucket when all parts are there, and not before. If an upload fails, its
+parts are removed at once. If MegaRepo is killed during one, they stay behind: S3 lists them
+nowhere among the objects, and still charges for them. The task **Check blob stores** removes
+them, once they are older than the grace period.
+
+The account needs these permissions for it, in addition to those for reading, writing and
+deleting objects and listing the bucket: `s3:AbortMultipartUpload`, `s3:ListMultipartUploadParts`
+and `s3:ListBucketMultipartUploads`. Without them uploads still work, but parts that are left
+behind stay, and the log has a warning. A lifecycle rule of the bucket
+(`AbortIncompleteMultipartUpload`) does the same job.
+
+A server that speaks S3 but does not know its checksums needs
+`AWS_REQUEST_CHECKSUM_CALCULATION=when_required` in the environment of MegaRepo, for small and
+for large objects alike.
+
 #### When an Upstream Cannot Be Reached
 
 After a failed connection or a timeout, MegaRepo skips that upstream for
