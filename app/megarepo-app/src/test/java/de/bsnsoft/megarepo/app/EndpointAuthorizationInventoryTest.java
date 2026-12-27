@@ -3,13 +3,25 @@ package de.bsnsoft.megarepo.app;
 import de.bsnsoft.megarepo.app.EndpointAuthorizationInventory.Decision;
 import de.bsnsoft.megarepo.app.EndpointAuthorizationInventory.Entry;
 import de.bsnsoft.megarepo.database.entity.AnonymousAccessSettingsEntity;
+import de.bsnsoft.megarepo.database.entity.RepositoryPermissionSettingsEntity;
 import de.bsnsoft.megarepo.database.repository.AnonymousAccessJpaRepository;
+import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
+import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
+import de.bsnsoft.megarepo.database.repository.GroupMemberJpaRepository;
+import de.bsnsoft.megarepo.database.repository.PrivilegeJpaRepository;
+import de.bsnsoft.megarepo.database.repository.RepositoryJpaRepository;
+import de.bsnsoft.megarepo.database.repository.RepositoryPermissionSettingsJpaRepository;
+import de.bsnsoft.megarepo.database.repository.RoleJpaRepository;
 import de.bsnsoft.megarepo.database.repository.UserJpaRepository;
 import de.bsnsoft.megarepo.security.SecurityConfig;
 import de.bsnsoft.megarepo.security.auth.AnonymousAccessFilter;
 import de.bsnsoft.megarepo.security.auth.JwtAuthenticationFilter;
 import de.bsnsoft.megarepo.security.auth.ratelimit.LoginRateLimitFilter;
 import de.bsnsoft.megarepo.security.auth.ratelimit.LoginRateLimiter;
+import de.bsnsoft.megarepo.security.rbac.AccessData;
+import de.bsnsoft.megarepo.security.rbac.PrivilegeEvaluatorImpl;
+import de.bsnsoft.megarepo.security.rbac.RepositoryAccess;
+import de.bsnsoft.megarepo.security.rbac.RepositoryAuthorization;
 import jakarta.servlet.http.HttpServletRequest;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -66,6 +78,9 @@ import static org.springframework.security.test.web.servlet.setup.SecurityMockMv
 
 /**
  * No endpoint without a deliberate authorization decision.
+ *
+ * <p>This test looks at the application as it is while permissions per repository are not
+ * enforced; {@link RepositoryPermissionMatrixTest} does the same for the other case.
  *
  * <p>The three authorization findings on this codebase were one omission
  * repeated: a controller was written, no matcher in
@@ -127,7 +142,7 @@ class EndpointAuthorizationInventoryTest {
     private static final String BASE_PACKAGE = "de.bsnsoft.megarepo";
 
     /** Filled into path variables and trailing wildcards to get a concrete request path. */
-    private static final String PATH_SAMPLE = "probe";
+    static final String PATH_SAMPLE = "probe";
 
     /**
      * A {@code /api/v1} path that no controller maps, used to find out which
@@ -400,19 +415,25 @@ class EndpointAuthorizationInventoryTest {
                   broader one never takes effect — put the narrow path first. Follow the constants at
                   the top of that class: each pattern is a named constant with the reasoning next to it.
 
-               3. Add one line to EndpointAuthorizationInventory#ENTRIES, in the section for the
-                  decision you made, with a sentence saying why. The reason is a mandatory field. It is
-                  the part of this exercise that has value: it is what lets the next person disagree
-                  with you instead of assuming you knew something they do not.
+               3. If it is about a repository or what is in one, decide which permission it needs once
+                  permissions per repository are enforced, and use one of the rules in
+                  RepositoryAuthorization for the matcher. If it returns things from several
+                  repositories, the controller has to leave out what RepositoryAccess#visibility does
+                  not show.
+
+               4. Add one line to EndpointAuthorizationInventory#ENTRIES, in the section for the
+                  decision you made, with both answers (Decision and Enforced) and a sentence saying
+                  why. The reason is a mandatory field. It is the part of this exercise that has value:
+                  it is what lets the next person disagree with you instead of assuming you knew
+                  something they do not.
 
                   ADMIN_ONLY                 the nx-admin role is required.
                   AUTHENTICATED              any logged-in account, and a matcher in the chain says so.
                   AUTHENTICATED_BY_FALLBACK  any logged-in account, and only the blanket /api/v1/**
-                                             rule says so. Legitimate — much of the browse, search and
-                                             publish surface is here on purpose — but write it only
-                                             after you have looked, and say in the rationale what you
-                                             saw. This is the category every one of the three findings
-                                             was sitting in.
+                                             rule says so. Legitimate — the search is here on purpose
+                                             — but write it only after you have looked, and say in the
+                                             rationale what you saw. This is the category every one of
+                                             the three findings was sitting in.
                   ACCOUNT_OR_GUEST           any logged-in account, and nobody in particular while
                                              anonymous access is on. Downloads only.
                   PUBLIC                     reachable with no credentials at all.
@@ -488,7 +509,7 @@ class EndpointAuthorizationInventoryTest {
      * The one entry that speaks for an endpoint: an exact entry if there is one,
      * otherwise the most specific subtree entry, otherwise nothing.
      */
-    private static Entry entryFor(Endpoint endpoint) {
+    static Entry entryFor(Endpoint endpoint) {
         List<Entry> exact = matchingEntries(endpoint, false);
         if (!exact.isEmpty()) {
             return exact.get(0);
@@ -519,7 +540,7 @@ class EndpointAuthorizationInventoryTest {
      * makes it possible to see all 30-odd controllers from every module at once
      * without standing up their dependencies.
      */
-    private static List<Endpoint> enumerateEndpoints() {
+    static List<Endpoint> enumerateEndpoints() {
         ClassPathScanningCandidateComponentProvider scanner = new ClassPathScanningCandidateComponentProvider(false);
         // @RestController is meta-annotated with @Controller, and AnnotationTypeFilter
         // follows meta-annotations. The second filter catches a handler that carries
@@ -737,7 +758,7 @@ class EndpointAuthorizationInventoryTest {
     // ── Types ───────────────────────────────────────────────────────────
 
     /** One mapped verb on one path pattern, and where it comes from. */
-    private record Endpoint(String pattern, HttpMethod method, String controller, String handler) {
+    record Endpoint(String pattern, HttpMethod method, String controller, String handler) {
 
         /**
          * A concrete path to send, with path variables and the trailing wildcard
@@ -796,9 +817,76 @@ class EndpointAuthorizationInventoryTest {
             return mock(AnonymousAccessJpaRepository.class);
         }
 
+        /** The accounts that anonymous access borrows its roles from. */
         @Bean
-        AnonymousAccessFilter anonymousAccessFilter(AnonymousAccessJpaRepository settings) {
-            return new AnonymousAccessFilter(settings, mock(UserJpaRepository.class));
+        UserJpaRepository guestAccounts() {
+            return mock(UserJpaRepository.class);
+        }
+
+        @Bean
+        AnonymousAccessFilter anonymousAccessFilter(
+                AnonymousAccessJpaRepository settings, UserJpaRepository guestAccounts) {
+            return new AnonymousAccessFilter(settings, guestAccounts);
+        }
+
+        /** Says "not enforced" unless a test wants something else. */
+        @Bean
+        RepositoryPermissionSettingsJpaRepository repositoryPermissionSettings() {
+            var repository = mock(RepositoryPermissionSettingsJpaRepository.class);
+            when(repository.findById(1)).thenReturn(Optional.of(new RepositoryPermissionSettingsEntity()));
+            return repository;
+        }
+
+        @Bean
+        RoleJpaRepository roleJpaRepository() {
+            return mock(RoleJpaRepository.class);
+        }
+
+        @Bean
+        RepositoryJpaRepository repositoryJpaRepository() {
+            return mock(RepositoryJpaRepository.class);
+        }
+
+        @Bean
+        GroupMemberJpaRepository groupMemberJpaRepository() {
+            return mock(GroupMemberJpaRepository.class);
+        }
+
+        @Bean
+        ComponentJpaRepository componentJpaRepository() {
+            return mock(ComponentJpaRepository.class);
+        }
+
+        @Bean
+        AssetJpaRepository assetJpaRepository() {
+            return mock(AssetJpaRepository.class);
+        }
+
+        @Bean
+        AccessData accessData(
+                RepositoryPermissionSettingsJpaRepository settings,
+                RoleJpaRepository roles,
+                RepositoryJpaRepository repositories) {
+            return new AccessData(
+                    settings, roles, mock(PrivilegeJpaRepository.class), mock(UserJpaRepository.class), repositories);
+        }
+
+        @Bean
+        RepositoryAuthorization repositoryAuthorization(
+                AccessData accessData,
+                RepositoryJpaRepository repositories,
+                GroupMemberJpaRepository groupMembers,
+                ComponentJpaRepository components,
+                AssetJpaRepository assets) {
+            var privileges = new PrivilegeEvaluatorImpl(accessData);
+            return new RepositoryAuthorization(
+                    accessData,
+                    privileges,
+                    new RepositoryAccess(accessData, privileges, repositories, groupMembers),
+                    components,
+                    assets,
+                    repositories,
+                    PATH_SAMPLE);
         }
 
         @Bean

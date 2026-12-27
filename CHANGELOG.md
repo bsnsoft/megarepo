@@ -3,6 +3,17 @@
 ## Unreleased
 
 ### Added
+- **Permissions per repository** — roles decide who may read, publish, replace and delete
+  what in which repository, with the privileges of Nexus
+  (`nx-repository-view-<format>-<repository>-<action>`, `nx-repository-admin-…`, wildcards,
+  nested roles). They could be managed before, but were never checked. They cover all
+  formats, `/v2`, the upload form, the management API and anonymous access; lists, search
+  and dashboard leave out what an account may not see. A refusal names the missing
+  permission, and Maven, npm, Docker and Helm print it. New roles: `nx-publisher` for CI
+  and `nx-repository-manager`. The role editor has a table to tick instead of text fields.
+  **Existing installations do not change** until an administrator turns this on under
+  *Security → Repository Permissions*, which shows who would lose access first. New
+  installations start with it.
 - **Certificates of your own authority** — certificates added under *Security → SSL
   Certificates* were stored and never used. They count now for upstreams of all formats,
   Docker, LDAP over TLS, S3 and the vulnerability feeds, at once and on top of the public
@@ -25,6 +36,12 @@
   [upgrade guide](docs/upgrade-guide.md#routing-rules-take-effect-where-they-are-assigned).
 
 ### Security
+- **Tokens end with their account** — a token stayed valid after its account had been
+  locked, deleted or stripped of a role, and could be renewed for ever. Roles are now read
+  from the account, a new password ends all tokens, and renewing ends 30 days after the
+  login (`megarepo.security.jwt.max-session`). See
+  [docs/upgrade-guide.md](docs/upgrade-guide.md#tokens-end-with-their-account).
+- **A disabled LDAP account stays disabled** — its next login made it active again.
 - **Upstreams cannot lead MegaRepo to internal services** — the address of an upstream was
   checked when its repository was saved. A redirect, or another DNS answer later on, could
   reach services on the same machine and the metadata service of the cloud. Every connection
@@ -47,6 +64,9 @@
 - **The NVD API key is no longer readable** — the API returned it to administrators.
 
 ### Fixed
+- **The components of a group are complete** — the list left out what comes from a group
+  inside the group, and showed components of members that are offline, which the group does
+  not deliver. It now consists of the same repositories as the downloads.
 - **Proxy repositories behind a company proxy** — could not be saved if the server itself does
   not know the names of the internet.
 - **LDAP groups without a role no longer prevent the login** — if one group of an account

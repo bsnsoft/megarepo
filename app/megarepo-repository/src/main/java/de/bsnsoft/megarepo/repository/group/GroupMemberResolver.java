@@ -1,5 +1,6 @@
 package de.bsnsoft.megarepo.repository.group;
 
+import de.bsnsoft.megarepo.core.repository.GroupExpansion;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfigService;
 import de.bsnsoft.megarepo.core.repository.RepositoryType;
@@ -8,7 +9,6 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -28,37 +28,39 @@ public class GroupMemberResolver {
 
     /**
      * The repositories a group answers from, in the order they are asked: hosted
-     * and proxy repositories only, without offline members.
+     * and proxy repositories only, see {@link GroupExpansion#expand}.
      *
-     * <p>A member that is itself a group is replaced by its own members, at its
-     * position in the list. A repository that is reachable twice is asked once, at
-     * its first position. A group that contains itself, directly or through others,
-     * contributes nothing at the inner occurrence, so the search always ends.
-     *
-     * <p>Expanding here rather than asking the inner group for an answer keeps the
-     * member that delivered an artifact visible, and that is the one whose firewall
-     * configuration governs it.
+     * <p>Expanding nested groups here rather than asking the inner group for an answer
+     * keeps the member that delivered an artifact visible, and that is the one whose
+     * firewall configuration governs it.
      */
     public List<RepositoryConfig> resolveMembers(RepositoryConfig groupRepo) {
-        Map<UUID, RepositoryConfig> members = new LinkedHashMap<>();
-        expand(groupRepo, new HashSet<>(), members);
-        return List.copyOf(members.values());
-    }
-
-    private void expand(RepositoryConfig group, Set<UUID> expandedGroups, Map<UUID, RepositoryConfig> members) {
-        if (!expandedGroups.add(group.id())) {
-            log.debug("Group '{}' was already expanded, skipping the repeated occurrence", group.name());
-            return;
-        }
-        for (RepositoryConfig member : repositoryConfigService.getGroupMembers(group.id())) {
-            if (!member.online()) {
-                log.debug("Skipping offline member '{}' in group '{}'", member.name(), group.name());
-            } else if (member.type() == RepositoryType.GROUP) {
-                expand(member, expandedGroups, members);
-            } else {
-                members.putIfAbsent(member.id(), member);
+        return GroupExpansion.expand(groupRepo, new GroupExpansion.Repositories<>() {
+            @Override
+            public UUID id(RepositoryConfig repository) {
+                return repository.id();
             }
-        }
+
+            @Override
+            public boolean isOnline(RepositoryConfig repository) {
+                return repository.online();
+            }
+
+            @Override
+            public boolean isGroup(RepositoryConfig repository) {
+                return repository.type() == RepositoryType.GROUP;
+            }
+
+            @Override
+            public List<RepositoryConfig> members(RepositoryConfig group) {
+                List<RepositoryConfig> members = repositoryConfigService.getGroupMembers(group.id());
+                members.stream()
+                        .filter(member -> !member.online())
+                        .forEach(member -> log.debug(
+                                "Skipping offline member '{}' in group '{}'", member.name(), group.name()));
+                return members;
+            }
+        });
     }
 
     /**

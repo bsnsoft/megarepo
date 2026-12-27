@@ -74,6 +74,18 @@ class LdapAwareAuthenticationProviderTest {
         assertThat(admin.getStatus()).isEqualTo(status);
     }
 
+    /** A login used to set the status back to ACTIVE, so disabling such an account did nothing. */
+    @ParameterizedTest
+    @ValueSource(strings = {"LOCKED", "DISABLED"})
+    void aDirectoryAccountStaysLockedOut(String status) {
+        UserEntity alice = account("alice", "ldap", status, "nx-viewer");
+        directoryKnows("alice", Set.of());
+
+        assertThatThrownBy(() -> authenticate("alice", DIRECTORY_PASSWORD))
+                .isInstanceOf(BadCredentialsException.class);
+        assertThat(alice.getStatus()).isEqualTo(status);
+    }
+
     @Test
     void aLocalAccountSignsInWithItsLocalPassword() {
         account("admin", "default", "ACTIVE", "nx-admin");

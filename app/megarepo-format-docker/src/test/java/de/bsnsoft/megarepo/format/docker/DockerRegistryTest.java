@@ -180,7 +180,7 @@ abstract class DockerRegistryTest {
         var components = new DockerComponents(componentRepository, new DockerCoordinateExtractor());
         proxies = new DockerProxy(proxyClient(), assets, components, assetRepository, new ProxyCacheChecker());
         registry = new DockerRequestHandler(
-                assetRepository, components, assets, uploads, proxies, blobStores, null, null, downloads,
+                assetRepository, components, assets, uploads, proxies, blobStores, null, null, null, downloads,
                 new DockerGroup(new GroupMemberResolver(repositories), repositories, assetRepository, blobStores,
                         assets, proxies, routingRules));
         garbageCollector = new DockerGarbageCollector(

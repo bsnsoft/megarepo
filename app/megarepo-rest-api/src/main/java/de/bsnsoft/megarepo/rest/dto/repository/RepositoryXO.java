@@ -16,4 +16,5 @@ public record RepositoryXO(
         long componentCount,
         long assetCount,
         long totalSize,
-        String upstreamOutage) {}
+        String upstreamOutage,
+        RepositoryPermissionsXO permissions) {}

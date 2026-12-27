@@ -5,14 +5,12 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.Cookie;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
-import java.util.Set;
 
 @Component
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
@@ -29,10 +27,10 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
      */
     private static final String NUGET_API_KEY_HEADER = "X-NuGet-ApiKey";
 
-    private final JwtTokenProvider jwtTokenProvider;
+    private final AccessTokens accessTokens;
 
-    public JwtAuthenticationFilter(JwtTokenProvider jwtTokenProvider) {
-        this.jwtTokenProvider = jwtTokenProvider;
+    public JwtAuthenticationFilter(AccessTokens accessTokens) {
+        this.accessTokens = accessTokens;
     }
 
     @Override
@@ -44,16 +42,12 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         // A guest token identifies nobody. Whether its bearer may read is up to
         // AnonymousAccessFilter, so switching anonymous access off also ends the
         // tokens that are already out there.
-        if (token != null && jwtTokenProvider.validateToken(token) && !jwtTokenProvider.isGuestToken(token)) {
-            String userId = jwtTokenProvider.getUserIdFromToken(token);
-            Set<String> roles = jwtTokenProvider.getRolesFromToken(token);
-
-            var authorities = roles.stream()
-                    .map(role -> new SimpleGrantedAuthority("ROLE_" + role))
-                    .toList();
-
-            var authentication = new UsernamePasswordAuthenticationToken(userId, null, authorities);
-            SecurityContextHolder.getContext().setAuthentication(authentication);
+        if (token != null) {
+            accessTokens.authenticate(token).ifPresent(caller -> {
+                SecurityContext context = SecurityContextHolder.createEmptyContext();
+                context.setAuthentication(caller);
+                SecurityContextHolder.setContext(context);
+            });
         }
 
         filterChain.doFilter(request, response);

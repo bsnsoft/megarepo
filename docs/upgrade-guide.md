@@ -123,7 +123,8 @@ and work with tables whose rules they do not know. Stop them and restore the bac
 | V22 | Unique component coordinates also without a namespace; merges duplicate components created by concurrent downloads (assets are kept) | 0.11.0 |
 | V23 | npm dist-tags; write policy of existing hosted repositories set to what they do today | 0.11.0 |
 | V24 | Lock for background tasks; task that deletes old audit log entries; index on `assets.blob_ref`; repair of user accounts with a status the login does not understand | 0.11.0 |
-| V28 | Company networks: see [below](#connections-to-other-servers). roles from LDAP groups; addresses accounts have logged in from. **Changes data:** certificates added in the UI have to be confirmed, existing S3 blob stores keep connecting without the outbound proxy | 0.12.0 |
+| V25 | Switch for repository permissions, off on existing installations; roles `nx-publisher` and `nx-repository-manager`; column `users.token_stamp` | 0.12.0 |
+| V28 | Company networks: allowed private networks and trusted reverse proxies, see [below](#connections-to-other-servers); roles from LDAP groups; addresses accounts have logged in from. **Changes data:** certificates added in the UI have to be confirmed, existing S3 blob stores keep connecting without the outbound proxy | 0.12.0 |
 
 Most migrations add tables, columns or default data. V3, V9, V18, V21 and V28 change data that
 is already there. None of the above drops a table or a column. "Introduced" is the first
@@ -150,6 +151,42 @@ the data of an installation of the previous release.
 ## Breaking Changes
 
 Breaking changes are listed here and flagged in the release notes.
+
+### Repository Permissions Can Be Enforced
+
+*Since 0.12.0.* Roles and their privileges could always be managed, but nothing checked them:
+every account could read, publish and delete in every repository. Now they can be enforced.
+**An upgraded installation stays as it is until an administrator turns that on.** New
+installations start with it.
+
+Until then, every start logs `Repository permissions are not enforced`, and the web UI tells
+administrators the same. **Security → Repository Permissions** shows which accounts would lose
+something they have used in the last 30 days, and has the button. The
+[admin guide](admin-guide.md#turning-repository-permissions-on) describes the way.
+
+The upgrade adds two roles for it, `nx-publisher` and `nx-repository-manager`. If you have
+roles with these names, they are not touched.
+
+The answers of `/api/v1/repositories` have a new field `permissions`.
+
+### Tokens End With Their Account
+
+*Since 0.12.0*, whether or not repository permissions are enforced. Tokens, that is sessions of
+the web UI and API keys for NuGet, npm and Maven, used to be valid until they expired, whatever
+happened to the account, and could be renewed for ever. Now:
+
+- **Changing the password of an account ends all of its tokens.** If a CI job uses a token of an
+  account whose password you change, give it a new one. The web UI logs in again by itself.
+- Locking, disabling or deleting an account ends its tokens, and a role that is taken away is
+  gone for running sessions, both within half a minute.
+- Thirty days after the login a token can no longer be renewed (`POST
+  /api/v1/security/auth/refresh` answers `401`), and the password is needed again. A script that
+  only ever renews its token has to log in from time to time, or you raise
+  `megarepo.security.jwt.max-session`.
+- An LDAP account with the status `DISABLED` stays locked out. Its next login used to make it
+  active again.
+
+Tokens issued before the upgrade keep working until they expire.
 
 ### Audit Log Entries Are Deleted After 180 Days
 

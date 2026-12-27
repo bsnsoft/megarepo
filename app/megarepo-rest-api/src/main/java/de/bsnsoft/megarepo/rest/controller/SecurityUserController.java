@@ -4,6 +4,9 @@ import de.bsnsoft.megarepo.database.entity.UserEntity;
 import de.bsnsoft.megarepo.rest.dto.security.ApiCreateUser;
 import de.bsnsoft.megarepo.rest.dto.security.ApiUpdateProfile;
 import de.bsnsoft.megarepo.rest.dto.security.ApiUser;
+import de.bsnsoft.megarepo.rest.dto.security.OwnPermissionsXO;
+import de.bsnsoft.megarepo.security.rbac.AccessData;
+import de.bsnsoft.megarepo.security.rbac.RepositoryAccess;
 import de.bsnsoft.megarepo.security.service.UserService;
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
@@ -27,9 +30,14 @@ import java.util.Map;
 public class SecurityUserController {
 
     private final UserService userService;
+    private final AccessData accessData;
+    private final RepositoryAccess repositoryAccess;
 
-    public SecurityUserController(UserService userService) {
+    public SecurityUserController(
+            UserService userService, AccessData accessData, RepositoryAccess repositoryAccess) {
         this.userService = userService;
+        this.accessData = accessData;
+        this.repositoryAccess = repositoryAccess;
     }
 
     @GetMapping
@@ -93,6 +101,13 @@ public class SecurityUserController {
                 .findById(principal.getName())
                 .orElseThrow(() -> new IllegalArgumentException("User not found"));
         return ResponseEntity.ok(toXO(entity));
+    }
+
+    /** What the web UI needs to know to offer only what the caller may do. */
+    @GetMapping("/me/permissions")
+    public ResponseEntity<OwnPermissionsXO> myPermissions() {
+        return ResponseEntity.ok(new OwnPermissionsXO(
+                accessData.permissionsEnforced(), repositoryAccess.mayCreateRepositories()));
     }
 
     @PutMapping("/me")

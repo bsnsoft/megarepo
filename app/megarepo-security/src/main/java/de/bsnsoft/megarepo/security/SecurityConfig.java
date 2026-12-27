@@ -1,5 +1,6 @@
 package de.bsnsoft.megarepo.security;
 
+import de.bsnsoft.megarepo.core.security.RepositoryAction;
 import de.bsnsoft.megarepo.security.auth.AnonymousAccessFilter;
 import de.bsnsoft.megarepo.security.auth.DockerTokenChallenge;
 import de.bsnsoft.megarepo.security.auth.GuestAuthenticationToken;
@@ -7,6 +8,8 @@ import de.bsnsoft.megarepo.security.auth.JwtAuthenticationFilter;
 import de.bsnsoft.megarepo.security.auth.UiAuthenticationEntryPoint;
 import de.bsnsoft.megarepo.security.auth.ratelimit.LoginRateLimitFilter;
 import de.bsnsoft.megarepo.security.auth.ratelimit.TooManyLoginAttemptsEntryPoint;
+import de.bsnsoft.megarepo.security.rbac.RepositoryAccessDeniedHandler;
+import de.bsnsoft.megarepo.security.rbac.RepositoryAuthorization;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.authentication.AuthenticationProvider;
@@ -177,6 +180,20 @@ public class SecurityConfig {
     public static final String ROLE_ADMIN_PATH_PATTERN = "/api/v1/security/roles/**";
 
     /**
+     * The switch for permissions per repository, and the preview of whom it would affect. The
+     * preview says who used which repository, and turning the switch off lets every account
+     * publish and delete everywhere.
+     */
+    public static final String REPOSITORY_PERMISSIONS_ADMIN_PATH_PATTERN =
+            "/api/v1/security/repository-permissions/**";
+
+    /**
+     * What the caller's own roles allow, for the web UI: it hides what would only answer 403.
+     * Carved out of {@link #USER_ADMIN_PATH_PATTERN} like the rest of the own profile.
+     */
+    public static final String OWN_PERMISSIONS_PATH = "/api/v1/security/users/me/permissions";
+
+    /**
      * Anonymous-access settings: whether the repositories can be read without an
      * account. Switching it on opens every one of them to whoever can reach the
      * instance.
@@ -202,7 +219,9 @@ public class SecurityConfig {
     /**
      * Outbound HTTP proxy settings, which carry stored proxy credentials, and
      * license administration. A writer can route all outbound repository traffic
-     * through a host of their choosing.
+     * through a host of their choosing. The networks upstreams may be in and the reverse
+     * proxies whose headers count are here as well: a writer could open internal services
+     * to proxy repositories, or choose the address the login brake sees.
      *
      * <p>{@code GET /api/v1/system/license} is deliberately <b>not</b> covered;
      * see the chain for why.
@@ -249,6 +268,10 @@ public class SecurityConfig {
     //     Nothing scripted reaches the paths closed here with a lesser account.
     //
     // What is NOT listed here is as deliberate as what is; see the chain.
+    //
+    // Both facts describe an installation that does not enforce permissions per
+    // repository. Where they are enforced, the rules for repositories, components and
+    // assets follow the roles of the caller instead; see RepositoryAuthorization.
 
     /**
      * Scheduled tasks: the list, the schedule, and the run/stop triggers.
@@ -338,34 +361,49 @@ public class SecurityConfig {
      */
     public static final String REPOSITORY_BLACKLIST_PATH_PATTERN = "/api/v1/repositories/*/blacklist/**";
 
+    /** The repositories: the list, and creating one with {@code POST}. */
+    public static final String REPOSITORIES_PATH = "/api/v1/repositories";
+
     /**
-     * A single repository, matched with one wildcard segment so that it covers
+     * A single repository, matched with one segment so that it covers
      * {@code /api/v1/repositories/{name}} without reaching the nested cache and
      * blacklist paths above.
-     *
-     * <p>Only {@code DELETE} is gated on it. The chain explains why the other
-     * verbs on this controller stay as they are.
      */
-    public static final String REPOSITORY_ITEM_PATH_PATTERN = "/api/v1/repositories/*";
+    public static final String REPOSITORY_ITEM_PATH_PATTERN =
+            REPOSITORIES_PATH + "/{" + RepositoryAuthorization.REPOSITORY + "}";
+
+    /** The members of a group, part of its settings. */
+    public static final String REPOSITORY_MEMBERS_PATH_PATTERN = REPOSITORY_ITEM_PATH_PATTERN + "/members";
+
+    /** The components of the repository that the parameter {@code repository} names. */
+    public static final String COMPONENTS_PATH = "/api/v1/components";
 
     /**
-     * A single component. Only {@code DELETE} is gated: deletion cascades to
-     * the component's assets and removes their blobs from storage.
-     *
-     * <p>The one wildcard segment also spans {@code /api/v1/components/upload},
-     * which is why the rule has to be tied to {@code DELETE}. That path is the
-     * documented publish endpoint (admin-guide.md §5, three CI recipes) and
-     * belongs to {@code UploadController}, a second controller sharing this
-     * prefix; a subtree rule here would have locked out every build job that
-     * publishes an artifact.
+     * The documented publish endpoint (admin-guide.md §5, three CI recipes). It belongs to
+     * {@code UploadController}, a second controller sharing this prefix, and has to be named
+     * ahead of {@link #COMPONENT_ITEM_PATH_PATTERN}, whose one segment also spans it.
      */
-    public static final String COMPONENT_ITEM_PATH_PATTERN = "/api/v1/components/*";
+    public static final String COMPONENT_UPLOAD_PATH = COMPONENTS_PATH + "/upload";
 
     /**
-     * A single asset. Only {@code DELETE} is gated: it removes the backing blob
-     * from storage as well as the row.
+     * A single component. Its {@code DELETE} cascades to the component's assets and removes
+     * their blobs from storage.
      */
-    public static final String ASSET_ITEM_PATH_PATTERN = "/api/v1/assets/*";
+    public static final String COMPONENT_ITEM_PATH_PATTERN =
+            COMPONENTS_PATH + "/{" + RepositoryAuthorization.ID + "}";
+
+    /** The assets of the repository that the parameter {@code repository} names. */
+    public static final String ASSETS_PATH = "/api/v1/assets";
+
+    /**
+     * A single asset. Its {@code DELETE} removes the backing blob from storage as well as the
+     * row.
+     */
+    public static final String ASSET_ITEM_PATH_PATTERN = ASSETS_PATH + "/{" + RepositoryAuthorization.ID + "}";
+
+    /** Everything a build tool does with a repository, whatever its format. */
+    private static final String REPOSITORY_CONTENT_PATH_PATTERN =
+            "/repository/{" + RepositoryAuthorization.REPOSITORY + "}/**";
 
     /**
      * Issues a new token for the caller. Carved out of the public
@@ -398,13 +436,19 @@ public class SecurityConfig {
      * Reading from a repository: any account, or the guest. There is a guest only
      * while anonymous access is switched on, see {@link AnonymousAccessFilter}.
      *
-     * <p>Everything else on the repository paths is {@code authenticated()}, which the
-     * guest never satisfies.
+     * <p>Everything else on the repository paths needs {@link #ACCOUNT}, which the guest
+     * never is. This is all that counts while permissions per repository are not enforced.
      */
     private static final AuthorizationManager<RequestAuthorizationContext> ACCOUNT_OR_GUEST =
             AuthorizationManagers.anyOf(
                     AuthenticatedAuthorizationManager.authenticated(),
                     AuthorityAuthorizationManager.hasAuthority(GuestAuthenticationToken.READ_AUTHORITY));
+
+    private static final AuthorizationManager<RequestAuthorizationContext> ACCOUNT =
+            AuthenticatedAuthorizationManager.authenticated();
+
+    private static final AuthorizationManager<RequestAuthorizationContext> ADMIN =
+            AuthorityAuthorizationManager.hasRole(ADMIN_ROLE);
 
     @Bean
     public SecurityFilterChain filterChain(
@@ -412,7 +456,8 @@ public class SecurityConfig {
             JwtAuthenticationFilter jwtFilter,
             AnonymousAccessFilter anonFilter,
             LoginRateLimitFilter rateLimitFilter,
-            AuthenticationProvider ldapAwareAuthenticationProvider)
+            AuthenticationProvider ldapAwareAuthenticationProvider,
+            RepositoryAuthorization repositories)
             throws Exception {
         AuthenticationEntryPoint entryPoint = authenticationEntryPoint();
         http.csrf(csrf -> csrf.ignoringRequestMatchers("/repository/**", "/api/**", "/v2/**"))
@@ -500,9 +545,13 @@ public class SecurityConfig {
                         .authenticated()
                         .requestMatchers(HttpMethod.PUT, OWN_PROFILE_CHANGE_PASSWORD_PATH)
                         .authenticated()
+                        .requestMatchers(HttpMethod.GET, OWN_PERMISSIONS_PATH)
+                        .authenticated()
                         .requestMatchers(USER_ADMIN_PATH_PATTERN)
                         .hasRole(ADMIN_ROLE)
                         .requestMatchers(ROLE_ADMIN_PATH_PATTERN)
+                        .hasRole(ADMIN_ROLE)
+                        .requestMatchers(REPOSITORY_PERMISSIONS_ADMIN_PATH_PATTERN)
                         .hasRole(ADMIN_ROLE)
                         .requestMatchers(ANONYMOUS_ADMIN_PATH_PATTERN)
                         .hasRole(ADMIN_ROLE)
@@ -578,57 +627,66 @@ public class SecurityConfig {
                         .hasRole(ADMIN_ROLE)
                         .requestMatchers(REPOSITORY_BLACKLIST_PATH_PATTERN)
                         .hasRole(ADMIN_ROLE)
-                        // From here on the rules are verb-precise, because the
-                        // controllers underneath serve administrators and
-                        // ordinary users from one prefix and a subtree rule
-                        // would take both.
+                        // From here on the rules depend on the repository. Each one
+                        // names what applies while permissions per repository are
+                        // not enforced; what applies when they are is described in
+                        // RepositoryAuthorization.
                         //
-                        // Repositories: DELETE only. Creating and updating a
-                        // repository is the single most heavily documented
-                        // write in the project — admin-guide.md §5 "Creating a
-                        // Repository via API", the three curl blocks in
-                        // migration-from-nexus.md §2.2, test-projects/setup.sh
-                        // provisioning nine repositories in a loop, the upgrade
-                        // and docker test scripts, and two k6 scenarios. A
-                        // customer who followed the migration guide has that in
-                        // a bootstrap job, and an idempotent bootstrap does
-                        // POST-then-PUT, so both stay where they were. Deleting
-                        // a repository appears in no recipe anywhere; the
-                        // Playwright suite that does delete one drives the UI
-                        // as admin rather than calling the API.
+                        // Not enforced, deleting is for administrators and the rest
+                        // is open to every account. Creating and updating a
+                        // repository is the single most heavily documented write in
+                        // the project — admin-guide.md §5, migration-from-nexus.md
+                        // §2.2, test-projects/setup.sh, two k6 scenarios — and an
+                        // idempotent bootstrap job does POST-then-PUT with whatever
+                        // account it was given. An installation that enforces
+                        // permissions gives that account the role for it.
                         //
-                        // The reads stay open for a plainer reason: GET
-                        // /api/v1/repositories is called from eight pages of
-                        // the web UI, three of them the ordinary user's own
-                        // (dashboard, browse, upload), and from seven scripted
-                        // call sites.
+                        // A rule without a method is not an oversight: Spring MVC
+                        // answers HEAD wherever it answers GET, and a rule for GET
+                        // alone would let HEAD through to the blanket rule below.
+                        .requestMatchers(HttpMethod.POST, REPOSITORIES_PATH)
+                        .access(repositories.creation(ACCOUNT))
+                        // The list contains what the caller may see, which is up to
+                        // the controller; the same goes for the search and metrics.
+                        .requestMatchers(REPOSITORIES_PATH)
+                        .authenticated()
                         .requestMatchers(HttpMethod.DELETE, REPOSITORY_ITEM_PATH_PATTERN)
-                        .hasRole(ADMIN_ROLE)
-                        // Components and assets: DELETE only, for the same
-                        // reason in reverse. Both deletes destroy artifacts and
-                        // their blobs and appear in no recipe. Everything else
-                        // these two prefixes carry is what a read-only account
-                        // is for — browsing components, and the documented
-                        // POST /api/v1/components/upload that a build job runs
-                        // after mvn package, npm pack or dotnet pack.
-                        //
-                        // The delete buttons that reach these two endpoints sit
-                        // on the component detail page under /browse, which
-                        // every logged-in user can open, and the frontend on
-                        // this branch has no role gating at all. A non-admin
-                        // will therefore see the buttons and get a 403 toast;
-                        // hiding them is a frontend change and is tracked
-                        // separately.
+                        .access(repositories.settings(RepositoryAction.DELETE, ADMIN))
+                        .requestMatchers(HttpMethod.PUT, REPOSITORY_ITEM_PATH_PATTERN)
+                        .access(repositories.settings(RepositoryAction.EDIT, ACCOUNT))
+                        .requestMatchers(REPOSITORY_ITEM_PATH_PATTERN)
+                        .access(repositories.settings(RepositoryAction.READ, ACCOUNT))
+                        .requestMatchers(HttpMethod.PUT, REPOSITORY_MEMBERS_PATH_PATTERN)
+                        .access(repositories.settings(RepositoryAction.EDIT, ACCOUNT))
+                        .requestMatchers(REPOSITORY_MEMBERS_PATH_PATTERN)
+                        .access(repositories.settings(RepositoryAction.READ, ACCOUNT))
+                        .requestMatchers(COMPONENTS_PATH)
+                        .access(repositories.listing(ACCOUNT))
+                        .requestMatchers(HttpMethod.POST, COMPONENT_UPLOAD_PATH)
+                        .access(repositories.upload(ACCOUNT))
                         .requestMatchers(HttpMethod.DELETE, COMPONENT_ITEM_PATH_PATTERN)
-                        .hasRole(ADMIN_ROLE)
+                        .access(repositories.component(RepositoryAction.DELETE, ADMIN))
+                        .requestMatchers(COMPONENT_ITEM_PATH_PATTERN)
+                        .access(repositories.component(RepositoryAction.BROWSE, ACCOUNT))
+                        .requestMatchers(ASSETS_PATH)
+                        .access(repositories.listing(ACCOUNT))
                         .requestMatchers(HttpMethod.DELETE, ASSET_ITEM_PATH_PATTERN)
-                        .hasRole(ADMIN_ROLE)
+                        .access(repositories.asset(RepositoryAction.DELETE, ADMIN))
+                        .requestMatchers(ASSET_ITEM_PATH_PATTERN)
+                        .access(repositories.asset(RepositoryAction.BROWSE, ACCOUNT))
                         .requestMatchers("/actuator/health", "/actuator/info")
                         .permitAll()
                         .requestMatchers("/actuator/**")
                         .authenticated()
                         // Repositories: reading is open to the guest, everything
                         // else needs an account, whatever the format.
+                        .requestMatchers(HttpMethod.GET, REPOSITORY_CONTENT_PATH_PATTERN)
+                        .access(repositories.content(ACCOUNT_OR_GUEST))
+                        .requestMatchers(HttpMethod.HEAD, REPOSITORY_CONTENT_PATH_PATTERN)
+                        .access(repositories.content(ACCOUNT_OR_GUEST))
+                        .requestMatchers(REPOSITORY_CONTENT_PATH_PATTERN)
+                        .access(repositories.content(ACCOUNT))
+                        // Without the name of a repository, which nothing answers.
                         .requestMatchers(HttpMethod.GET, "/repository/**")
                         .access(ACCOUNT_OR_GUEST)
                         .requestMatchers(HttpMethod.HEAD, "/repository/**")
@@ -646,11 +704,11 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/v2/token")
                         .permitAll()
                         .requestMatchers(HttpMethod.GET, "/v2/**")
-                        .access(ACCOUNT_OR_GUEST)
+                        .access(repositories.dockerContent(ACCOUNT_OR_GUEST))
                         .requestMatchers(HttpMethod.HEAD, "/v2/**")
-                        .access(ACCOUNT_OR_GUEST)
+                        .access(repositories.dockerContent(ACCOUNT_OR_GUEST))
                         .requestMatchers("/v2/**")
-                        .authenticated()
+                        .access(repositories.dockerContent(ACCOUNT))
                         .requestMatchers("/api/v1/**")
                         .authenticated()
                         .anyRequest()
@@ -662,7 +720,9 @@ public class SecurityConfig {
                 .addFilterAfter(anonFilter, BasicAuthenticationFilter.class)
                 .sessionManagement(sm -> sm.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .httpBasic(basic -> basic.authenticationEntryPoint(entryPoint))
-                .exceptionHandling(ex -> ex.authenticationEntryPoint(entryPoint));
+                .exceptionHandling(ex -> ex
+                        .authenticationEntryPoint(entryPoint)
+                        .accessDeniedHandler(new RepositoryAccessDeniedHandler()));
         return http.build();
     }
 

@@ -6,6 +6,7 @@ import EmptyState from '../../components/EmptyState';
 import FormatBadge from '../../components/FormatBadge';
 import TypeBadge from '../../components/TypeBadge';
 import { useToast } from '../../components/Toast';
+import { useOwnPermissions } from '../../auth/useOwnPermissions';
 import type { Repository } from '../../types/api';
 
 export default function BrowsePage() {
@@ -14,6 +15,7 @@ export default function BrowsePage() {
   const [repos, setRepos] = useState<Repository[]>([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState('');
+  const { createRepositories } = useOwnPermissions();
 
   useEffect(() => {
     api
@@ -74,9 +76,15 @@ export default function BrowsePage() {
         <div className="bg-white rounded-lg border border-gray-200 overflow-hidden">
           <EmptyState
             title="No repositories found"
-            description={filter ? 'Try a different filter' : 'Create a repository to start browsing artifacts.'}
+            description={
+              filter
+                ? 'Try a different filter'
+                : createRepositories
+                  ? 'Create a repository to start browsing artifacts.'
+                  : 'There is none that your roles allow you to see. Ask an administrator for access.'
+            }
             action={
-              !filter ? (
+              !filter && createRepositories ? (
                 <button
                   className="inline-flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium rounded-md transition-colors"
                   onClick={() => navigate('/admin/repositories/create')}

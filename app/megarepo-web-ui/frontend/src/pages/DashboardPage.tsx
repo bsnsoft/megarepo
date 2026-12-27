@@ -1,7 +1,9 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../api/client';
+import { useOwnPermissions } from '../auth/useOwnPermissions';
 import LoadingSpinner from '../components/LoadingSpinner';
+import RepositoryPermissionsNotice from './security/permissions/RepositoryPermissionsNotice';
 import type { SystemMetrics, Repository, StatusCheck, LicenseStatus } from '../types/api';
 
 function formatBytes(bytes: number): string {
@@ -141,6 +143,7 @@ function QuickAction({ icon, title, description, onClick }: QuickActionProps) {
 
 export default function DashboardPage() {
   const navigate = useNavigate();
+  const { createRepositories } = useOwnPermissions();
   const [metrics, setMetrics] = useState<SystemMetrics | null>(null);
   const [repos, setRepos] = useState<Repository[]>([]);
   const [status, setStatus] = useState<StatusCheck | null>(null);
@@ -181,6 +184,8 @@ export default function DashboardPage() {
           <p className="text-sm text-gray-500 mt-1">Overview of your MegaRepo instance</p>
         </div>
       </div>
+
+      <RepositoryPermissionsNotice />
 
       {license?.licensed && (
         <div className="bg-emerald-50 text-emerald-800 border border-emerald-200 rounded-lg px-5 py-3 text-sm font-medium mb-6">
@@ -239,12 +244,14 @@ export default function DashboardPage() {
           description="Find components across all repositories"
           onClick={() => navigate('/search')}
         />
-        <QuickAction
-          icon={<PlusIcon className="w-5 h-5" />}
-          title="Create Repository"
-          description="Set up a new hosted, proxy, or group repository"
-          onClick={() => navigate('/admin/repositories/create')}
-        />
+        {createRepositories && (
+          <QuickAction
+            icon={<PlusIcon className="w-5 h-5" />}
+            title="Create Repository"
+            description="Set up a new hosted, proxy, or group repository"
+            onClick={() => navigate('/admin/repositories/create')}
+          />
+        )}
       </div>
 
       {repos.length > 0 && (

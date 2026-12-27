@@ -15,7 +15,7 @@ This guide covers migrating from Sonatype Nexus Repository Manager (OSS or Pro) 
 | Blob store (S3) | Blob store (S3) | Create it via the admin UI or `/api/v1/blobstores/s3` |
 | Realms | JWT + RBAC | MegaRepo uses JWT tokens, not session-based auth |
 | Roles | Roles | Privilege-based roles, nestable |
-| Privileges | Privileges | Format/repository/action scoped, same model |
+| Privileges | Privileges | The repository privileges, with the same names and meaning. See [4.3](#43-migrate-roles) |
 | Content selectors | Not yet supported | Use repository-level privileges instead |
 | Routing rules | Routing rules | Same modes and patterns. Not imported: create them and assign them to the proxies, see [admin-guide.md](admin-guide.md#routing-rules) |
 | Cleanup policies | Cleanup policies | Available via `/api/v1/cleanup-policies` |
@@ -23,7 +23,7 @@ This guide covers migrating from Sonatype Nexus Repository Manager (OSS or Pro) 
 | Docker Bearer Token | Docker V2 API | MegaRepo serves `/v2/` directly |
 | Nexus REST API (`/service/rest/`) | MegaRepo API (`/api/v1/`) | Similar structure, different base path |
 | Repository endpoint `/repository/{name}/` | `/repository/{name}/` | Same URL pattern |
-| Anonymous access | Anonymous access | Enabled by default with browse/read privileges |
+| Anonymous access | Anonymous access | Enabled by default with browse/read privileges for all repositories |
 | LDAP integration | LDAP integration | Available via `/api/v1/security/ldap` |
 
 ---
@@ -279,33 +279,52 @@ curl -X POST http://megarepo:8080/api/v1/security/users \
     "emailAddress": "jdoe@example.com",
     "password": "tempPassword123",
     "status": "CHANGE_PASSWORD",
-    "roles": ["nx-anonymous"]
+    "roles": ["nx-viewer"]
   }'
 ```
+
+`nx-viewer` downloads from every repository. Give CI accounts `nx-publisher`, or a role from
+your Nexus (4.3).
 
 Set `status` to `CHANGE_PASSWORD` so users are forced to set a new password on first login.
 
 ### 4.3 Migrate Roles
 
-MegaRepo ships with `nx-admin` and `nx-anonymous`. For custom Nexus roles:
+Create the roles before the users that have them. MegaRepo comes with `nx-admin`,
+`nx-anonymous`, `nx-viewer` (read everything), `nx-publisher` (read, publish and replace
+everywhere) and `nx-repository-manager`. Copy your own roles with their privileges:
 
 ```bash
-curl -X POST http://megarepo:8080/api/v1/security/roles \
-  -H "Authorization: Bearer $TOKEN" \
-  -H 'Content-Type: application/json' \
-  -d '{
-    "id": "maven-deployer",
-    "name": "Maven Deployer",
-    "description": "Deploy to Maven hosted repositories",
-    "privileges": [
-      "nx-repository-view-*-*-read",
-      "nx-repository-view-*-*-browse"
-    ],
-    "roles": []
-  }'
+curl -s -u 'admin:<nexus-password>' \
+  https://nexus.example.com/service/rest/v1/security/roles |
+jq -c '.[] | select(.source == "default" and (.id | startswith("nx-") | not))
+       | {id, name, description: (.description // ""), privileges, roles}' |
+while read -r role; do
+  curl -X POST http://megarepo:8080/api/v1/security/roles \
+    -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d "$role"
+done
 ```
 
-The privilege naming convention matches Nexus: `nx-repository-view-{format}-{repo}-{action}`.
+A role that contains another one has to come after it; if one is refused, run the command
+again.
+
+The privileges `nx-repository-view-{format}-{repo}-{action}` and
+`nx-repository-admin-{format}-{repo}-{action}` have the same names and the same meaning as in
+Nexus, `*` included, so a role allows the same as before if the repositories have kept their
+names. What is different:
+
+- **Publishing.** `add` publishes and `edit` replaces. Nexus asks for `edit` whenever a client
+  uses `PUT`, as Maven and npm do, even for something new. A role with both works in both; one
+  with `add` only can publish new versions with every client in MegaRepo.
+- **Repositories that do not exist** are answered like those without permission, `403` or `401`.
+  Nexus answers `404`.
+- **Other privileges** (`nx-search-read`, `nx-component-upload`, `nx-users-all` and the like)
+  are kept but have no effect. Searching and uploading need the permission for the repository
+  only, and the administration needs the role `nx-admin`.
+- **Content selectors** are not supported. A privilege based on one allows nothing.
+
+A new MegaRepo enforces all this from the start. See
+[Roles and Permissions](admin-guide.md#roles-and-permissions) in the admin guide.
 
 ### 4.4 LDAP
 

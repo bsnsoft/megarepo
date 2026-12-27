@@ -4,23 +4,29 @@ import de.bsnsoft.megarepo.rest.Jackson2MockMvc;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import de.bsnsoft.megarepo.rest.advice.GlobalExceptionHandler;
 import de.bsnsoft.megarepo.rest.dto.security.TokenResponse;
+import de.bsnsoft.megarepo.security.auth.AccessTokens;
 import de.bsnsoft.megarepo.security.auth.JwtTokenProvider;
+import de.bsnsoft.megarepo.security.rbac.AccessData;
+import de.bsnsoft.megarepo.security.rbac.Account;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.security.authentication.AuthenticationProvider;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -31,17 +37,23 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  */
 class AuthControllerRegenerateTokenTest {
 
+    private final AccessData accessData = mock(AccessData.class);
+
     private MockMvc mockMvc;
-    private JwtTokenProvider jwtTokenProvider;
+    private AccessTokens accessTokens;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     @BeforeEach
     void setUp() {
-        jwtTokenProvider = new JwtTokenProvider(
-                "test-secret-that-is-long-enough-to-sign-hs256",
-                Duration.ofHours(12));
+        var account = new Account("alice", Set.of("nx-admin", "nx-deploy"), "stamp");
+        when(accessData.currentAccount("alice")).thenReturn(Optional.of(account));
+        when(accessData.account("alice")).thenReturn(Optional.of(account));
+        accessTokens = new AccessTokens(
+                new JwtTokenProvider("test-secret-that-is-long-enough-to-sign-hs256", Duration.ofHours(12)),
+                accessData,
+                Duration.ofDays(30));
         var controller = new AuthController(
-                mock(AuthenticationProvider.class), jwtTokenProvider);
+                mock(AuthenticationProvider.class), accessTokens);
         mockMvc = Jackson2MockMvc.standaloneSetup(controller)
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
@@ -69,10 +81,10 @@ class AuthControllerRegenerateTokenTest {
                 result.getResponse().getContentAsString(), TokenResponse.class);
 
         // The issued token must be a valid MegaRepo JWT carrying the caller's identity + roles.
-        assertTrue(jwtTokenProvider.validateToken(response.token()));
-        assertEquals("alice", jwtTokenProvider.getUserIdFromToken(response.token()));
-        assertEquals(Set.of("nx-admin", "nx-deploy"),
-                jwtTokenProvider.getRolesFromToken(response.token()));
+        var caller = accessTokens.authenticate(response.token()).orElseThrow();
+        assertEquals("alice", caller.getName());
+        assertEquals(Set.of("ROLE_nx-admin", "ROLE_nx-deploy"),
+                caller.getAuthorities().stream().map(GrantedAuthority::getAuthority).collect(Collectors.toSet()));
     }
 
     @Test

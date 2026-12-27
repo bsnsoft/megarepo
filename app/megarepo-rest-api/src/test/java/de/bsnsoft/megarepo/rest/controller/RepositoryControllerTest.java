@@ -19,6 +19,8 @@ import de.bsnsoft.megarepo.repository.routing.RoutingRules;
 import de.bsnsoft.megarepo.rest.advice.GlobalExceptionHandler;
 import de.bsnsoft.megarepo.rest.dto.repository.CreateRepositoryRequest;
 import de.bsnsoft.megarepo.rest.dto.repository.UpdateRepositoryRequest;
+import de.bsnsoft.megarepo.security.rbac.AccessData;
+import de.bsnsoft.megarepo.security.rbac.RepositoryAccess;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -89,7 +91,8 @@ class RepositoryControllerTest {
 
     @BeforeEach
     void setUp() {
-        var controller = new RepositoryController(repositoryJpaRepository, blobStoreJpaRepository, groupMemberJpaRepository, componentJpaRepository, assetJpaRepository, formatRegistry, upstreamAvailability,
+        var controller = new RepositoryController(repositoryJpaRepository, blobStoreJpaRepository, groupMemberJpaRepository, componentJpaRepository, assetJpaRepository, formatRegistry,
+                new RepositoryAccess(mock(AccessData.class), null, null, null), upstreamAvailability,
                 new ProxySettingsValidator(new RemoteHttpClient(
                         Duration.ofSeconds(1), Duration.ofSeconds(1), "MegaRepo/test", 0, OutboundProxyProperties.disabled(), network),
                         new RoutingRules(routingRules, repositoryJpaRepository)));

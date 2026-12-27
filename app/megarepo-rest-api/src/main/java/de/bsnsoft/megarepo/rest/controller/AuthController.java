@@ -2,8 +2,8 @@ package de.bsnsoft.megarepo.rest.controller;
 
 import de.bsnsoft.megarepo.rest.dto.security.LoginRequest;
 import de.bsnsoft.megarepo.rest.dto.security.TokenResponse;
+import de.bsnsoft.megarepo.security.auth.AccessTokens;
 import de.bsnsoft.megarepo.security.auth.GuestAuthenticationToken;
-import de.bsnsoft.megarepo.security.auth.JwtTokenProvider;
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.authentication.AuthenticationProvider;
@@ -17,21 +17,16 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.util.Set;
-import java.util.stream.Collectors;
-
 @RestController
 @RequestMapping("/api/v1/security/auth")
 public class AuthController {
 
     private final AuthenticationProvider authenticationProvider;
-    private final JwtTokenProvider jwtTokenProvider;
+    private final AccessTokens accessTokens;
 
-    public AuthController(
-            AuthenticationProvider authenticationProvider,
-            JwtTokenProvider jwtTokenProvider) {
+    public AuthController(AuthenticationProvider authenticationProvider, AccessTokens accessTokens) {
         this.authenticationProvider = authenticationProvider;
-        this.jwtTokenProvider = jwtTokenProvider;
+        this.accessTokens = accessTokens;
     }
 
     @PostMapping("/login")
@@ -44,12 +39,7 @@ public class AuthController {
             throw new BadCredentialsException("The account of anonymous access cannot log in");
         }
 
-        Set<String> roles = authentication.getAuthorities().stream()
-                .map(auth -> auth.getAuthority().replace("ROLE_", ""))
-                .collect(Collectors.toSet());
-
-        String token = jwtTokenProvider.generateAccessToken(authentication.getName(), roles);
-        return ResponseEntity.ok(new TokenResponse(token));
+        return tokenFor(authentication);
     }
 
     @PostMapping("/refresh")
@@ -58,20 +48,17 @@ public class AuthController {
             throw new BadCredentialsException("Missing or invalid Authorization header");
         }
 
-        String token = authHeader.substring("Bearer ".length());
-        if (!jwtTokenProvider.validateToken(token)) {
-            throw new BadCredentialsException("Invalid or expired token");
-        }
-        // Renewing it as an access token would make an account out of the guest.
-        if (jwtTokenProvider.isGuestToken(token)) {
-            throw new BadCredentialsException("A guest token cannot be renewed");
-        }
+        // Renewing a guest token would make an account out of the guest, so it is not accepted.
+        Authentication caller = accessTokens
+                .authenticate(authHeader.substring("Bearer ".length()))
+                .orElseThrow(() -> new BadCredentialsException("Invalid or expired token"));
+        return tokenFor(caller);
+    }
 
-        String userId = jwtTokenProvider.getUserIdFromToken(token);
-        Set<String> roles = jwtTokenProvider.getRolesFromToken(token);
-
-        String newToken = jwtTokenProvider.generateAccessToken(userId, roles);
-        return ResponseEntity.ok(new TokenResponse(newToken));
+    private ResponseEntity<TokenResponse> tokenFor(Authentication caller) {
+        return ResponseEntity.ok(new TokenResponse(accessTokens
+                .issueFor(caller)
+                .orElseThrow(() -> new BadCredentialsException("The session has ended, log in again"))));
     }
 
     /**
@@ -87,10 +74,10 @@ public class AuthController {
      * here: {@code isAuthenticated()} below is also true for Spring Security's
      * placeholder for a request without credentials.
      *
-     * <p>Note: tokens are stateless JWTs, so the previous token remains valid until
-     * its natural expiry — there is no server-side revocation list. See the admin
-     * guide for the security implications and the planned persistent
-     * personal-access-token model.
+     * <p>Note: the previous token remains valid until its natural expiry, there is no list
+     * of revoked tokens. All tokens of an account end when it is locked or deleted or gets a
+     * new password, see {@link AccessTokens}. See the admin guide for the planned
+     * persistent personal-access-token model.
      */
     @PostMapping("/regenerate-token")
     public ResponseEntity<TokenResponse> regenerateToken() {
@@ -99,12 +86,6 @@ public class AuthController {
             throw new BadCredentialsException("Not authenticated");
         }
 
-        String userId = authentication.getName();
-        Set<String> roles = authentication.getAuthorities().stream()
-                .map(auth -> auth.getAuthority().replace("ROLE_", ""))
-                .collect(Collectors.toSet());
-
-        String newToken = jwtTokenProvider.generateAccessToken(userId, roles);
-        return ResponseEntity.ok(new TokenResponse(newToken));
+        return tokenFor(authentication);
     }
 }

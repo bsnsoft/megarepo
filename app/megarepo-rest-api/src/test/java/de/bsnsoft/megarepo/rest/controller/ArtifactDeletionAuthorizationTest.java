@@ -18,6 +18,7 @@ import de.bsnsoft.megarepo.repository.ActivityBroadcaster;
 import de.bsnsoft.megarepo.repository.AssetService;
 import de.bsnsoft.megarepo.repository.AuditService;
 import de.bsnsoft.megarepo.repository.ComponentService;
+import de.bsnsoft.megarepo.repository.group.GroupMemberResolver;
 import de.bsnsoft.megarepo.repository.proxy.ProxySettingsValidator;
 import de.bsnsoft.megarepo.repository.proxy.UpstreamAvailability;
 import de.bsnsoft.megarepo.security.SecurityConfig;
@@ -25,6 +26,9 @@ import de.bsnsoft.megarepo.security.auth.AnonymousAccessFilter;
 import de.bsnsoft.megarepo.security.auth.JwtAuthenticationFilter;
 import de.bsnsoft.megarepo.security.auth.ratelimit.LoginRateLimitFilter;
 import de.bsnsoft.megarepo.security.auth.ratelimit.LoginRateLimiter;
+import de.bsnsoft.megarepo.security.rbac.AccessData;
+import de.bsnsoft.megarepo.security.rbac.RepositoryAccess;
+import de.bsnsoft.megarepo.security.rbac.RepositoryAuthorization;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -390,6 +394,7 @@ class ArtifactDeletionAuthorizationTest {
                 FormatRegistry formatRegistry) {
             return new RepositoryController(
                     repositoryRepo, blobStoreRepo, groupMemberRepo, componentRepo, assetRepo, formatRegistry,
+                    new RepositoryAccess(mock(AccessData.class), null, null, null),
                     mock(UpstreamAvailability.class), mock(ProxySettingsValidator.class));
         }
 
@@ -398,16 +403,20 @@ class ArtifactDeletionAuthorizationTest {
                 ComponentJpaRepository componentRepo,
                 AssetJpaRepository assetRepo,
                 RepositoryJpaRepository repositoryRepo,
-                GroupMemberJpaRepository groupMemberRepo,
+                RepositoryConfigService configService,
                 ComponentService componentService) {
             return new ComponentController(
-                    componentRepo, assetRepo, repositoryRepo, groupMemberRepo, componentService);
+                    componentRepo, assetRepo, repositoryRepo, configService, new GroupMemberResolver(configService),
+                    componentService,
+                    new RepositoryAccess(mock(AccessData.class), null, null, null));
         }
 
         @Bean
         AssetController assetController(
                 AssetJpaRepository assetRepo, RepositoryJpaRepository repositoryRepo, AssetService assetService) {
-            return new AssetController(assetRepo, repositoryRepo, assetService);
+            return new AssetController(
+                    assetRepo, repositoryRepo, assetService,
+                    new RepositoryAccess(mock(AccessData.class), null, null, null));
         }
 
         @Bean
@@ -424,7 +433,9 @@ class ArtifactDeletionAuthorizationTest {
                 ComponentJpaRepository componentRepo,
                 AssetJpaRepository assetRepo,
                 RepositoryJpaRepository repositoryRepo) {
-            return new SearchController(componentRepo, assetRepo, repositoryRepo);
+            return new SearchController(
+                    componentRepo, assetRepo, repositoryRepo,
+                    new RepositoryAccess(mock(AccessData.class), null, null, null));
         }
 
         @Bean
@@ -480,6 +491,12 @@ class ArtifactDeletionAuthorizationTest {
         @Bean
         ActivityBroadcaster activityBroadcaster() {
             return mock(ActivityBroadcaster.class);
+        }
+
+        /** Permissions per repository are not enforced here; RepositoryPermissionMatrixTest is about them. */
+        @Bean
+        RepositoryAuthorization repositoryAuthorization() {
+            return new RepositoryAuthorization(mock(AccessData.class), null, null, null, null, null, "docker-hosted");
         }
 
         @Bean

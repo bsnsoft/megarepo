@@ -19,6 +19,8 @@ import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.format.docker.model.DockerManifestList;
 import de.bsnsoft.megarepo.repository.DownloadTracker;
 import de.bsnsoft.megarepo.repository.RepositoryRouter;
+import de.bsnsoft.megarepo.repository.hosted.WritePolicyGuard;
+import de.bsnsoft.megarepo.security.auth.AccessTokens;
 import de.bsnsoft.megarepo.security.auth.DockerTokenChallenge;
 import de.bsnsoft.megarepo.security.auth.GuestAuthenticationToken;
 import de.bsnsoft.megarepo.security.auth.JwtTokenProvider;
@@ -32,7 +34,6 @@ import org.springframework.security.authentication.AuthenticationTrustResolverIm
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.AuthenticationException;
-import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
 import org.springframework.web.context.request.RequestContextHolder;
@@ -61,7 +62,6 @@ import java.util.Set;
 import java.util.function.BiFunction;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import java.util.stream.Collectors;
 
 /**
  * Handles Docker Registry V2 API requests.
@@ -108,6 +108,7 @@ public class DockerRequestHandler implements FormatRequestHandler {
     private final BlobStoreManager blobStoreManager;
     private final ObjectMapper objectMapper;
     private final JwtTokenProvider jwtTokenProvider;
+    private final AccessTokens accessTokens;
     private final AuthenticationProvider authenticationProvider;
     private final DownloadTracker downloadTracker;
     private final DockerGroup group;
@@ -120,6 +121,7 @@ public class DockerRequestHandler implements FormatRequestHandler {
             DockerProxy proxy,
             BlobStoreManager blobStoreManager,
             JwtTokenProvider jwtTokenProvider,
+            AccessTokens accessTokens,
             AuthenticationProvider authenticationProvider,
             DownloadTracker downloadTracker,
             DockerGroup group) {
@@ -130,6 +132,7 @@ public class DockerRequestHandler implements FormatRequestHandler {
         this.proxy = proxy;
         this.blobStoreManager = blobStoreManager;
         this.jwtTokenProvider = jwtTokenProvider;
+        this.accessTokens = accessTokens;
         this.authenticationProvider = authenticationProvider;
         this.downloadTracker = downloadTracker;
         this.group = group;
@@ -200,7 +203,7 @@ public class DockerRequestHandler implements FormatRequestHandler {
         log.debug("Docker PUT: repo={} path={}", repo.name(), path);
 
         if (repo.writePolicy() == WritePolicy.DENY) {
-            return writeRefused("Repository is read only: " + repo.name());
+            return writeRefused(400, "Repository is read only: " + repo.name());
         }
 
         // PUT /v2/{name}/manifests/{reference} - push manifest
@@ -438,14 +441,7 @@ public class DockerRequestHandler implements FormatRequestHandler {
 
                     if (authenticated.isAuthenticated()
                             && !GuestAuthenticationToken.isGuestName(authenticated.getName())) {
-                        Set<String> roles = authenticated.getAuthorities().stream()
-                                .map(GrantedAuthority::getAuthority)
-                                .filter(a -> a.startsWith("ROLE_"))
-                                .map(a -> a.substring(5))
-                                .collect(Collectors.toSet());
-                        String token = jwtTokenProvider.generateAccessToken(username, roles);
-
-                        return tokenResponse(token);
+                        return accountToken(authenticated);
                     }
                 }
             } catch (AuthenticationException e) {
@@ -464,15 +460,17 @@ public class DockerRequestHandler implements FormatRequestHandler {
 
         // Already authenticated via JWT/session — issue a token for the current user
         if (TRUST_RESOLVER.isAuthenticated(caller)) {
-            Set<String> roles = caller.getAuthorities().stream()
-                    .map(GrantedAuthority::getAuthority)
-                    .filter(a -> a.startsWith("ROLE_"))
-                    .map(a -> a.substring(5))
-                    .collect(Collectors.toSet());
-            return tokenResponse(jwtTokenProvider.generateAccessToken(caller.getName(), roles));
+            return accountToken(caller);
         }
 
         return tokenDenied();
+    }
+
+    private FormatResponse accountToken(Authentication account) {
+        return accessTokens
+                .issueFor(account)
+                .map(DockerRequestHandler::tokenResponse)
+                .orElseGet(DockerRequestHandler::tokenDenied);
     }
 
     private static FormatResponse tokenResponse(String token) {
@@ -708,9 +706,13 @@ public class DockerRequestHandler implements FormatRequestHandler {
 
             boolean isManifestList = DockerManifestList.isManifestListMediaType(contentType);
 
-            if (movesExistingTag(repo, imageName, reference, digestString)) {
-                return writeRefused("Repository does not allow updating assets: " + repo.name()
-                        + " (the tag " + imageName + ":" + reference + " already exists)");
+            boolean once = repo.writePolicy() == WritePolicy.ALLOW_ONCE;
+            if ((once || repo.replacingDenied()) && movesExistingTag(repo, imageName, reference, digestString)) {
+                String reason = "the tag " + imageName + ":" + reference + " already exists";
+                return once
+                        ? writeRefused(400, "Repository does not allow updating assets: " + repo.name()
+                                + " (" + reason + ")")
+                        : writeRefused(403, WritePolicyGuard.replacingDeniedMessage(repo, reason));
             }
 
             Set<String> missing = assets.storeManifest(
@@ -755,14 +757,13 @@ public class DockerRequestHandler implements FormatRequestHandler {
     }
 
     /**
-     * Whether a push would point a tag at another image although the repository never replaces
-     * what it holds. Pushing the same image again changes nothing, and neither does a manifest
-     * addressed by its digest: images for several platforms are pushed that way before their tag.
+     * Whether a push would point a tag at another image. Pushing the same image again changes
+     * nothing, and neither does a manifest addressed by its digest: images for several platforms
+     * are pushed that way before their tag.
      */
     private boolean movesExistingTag(RepositoryConfig repo, String imageName, String reference, String digest) {
         String checksum = DockerDigest.hex(digest).orElse(null);
-        return repo.writePolicy() == WritePolicy.ALLOW_ONCE
-                && !reference.startsWith("sha256:")
+        return !reference.startsWith("sha256:")
                 && assetRepository
                         .findByRepositoryIdAndPath(repo.id(), "v2/" + imageName + "/manifests/" + reference)
                         .filter(tag -> !Objects.equals(checksum, tag.getChecksumSha256()))
@@ -770,8 +771,8 @@ public class DockerRequestHandler implements FormatRequestHandler {
     }
 
     /** Docker clients print the message of the first error in the body. */
-    private FormatResponse writeRefused(String message) {
-        return new ErrorResponseWithHeaders(400, message, Map.of(), formatJson(Map.of(
+    private FormatResponse writeRefused(int status, String message) {
+        return new ErrorResponseWithHeaders(status, message, Map.of(), formatJson(Map.of(
                 "errors", List.of(Map.of("code", "DENIED", "message", message, "detail", message)))));
     }
 

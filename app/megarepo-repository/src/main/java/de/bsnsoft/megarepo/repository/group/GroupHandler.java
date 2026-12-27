@@ -10,6 +10,7 @@ import de.bsnsoft.megarepo.core.format.FormatResponse.ErrorResponseWithHeaders;
 import de.bsnsoft.megarepo.core.format.FormatResponse.NotFoundResponse;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.core.repository.RepositoryType;
+import de.bsnsoft.megarepo.core.security.UploadPermission;
 import de.bsnsoft.megarepo.repository.proxy.UpstreamPatience;
 import de.bsnsoft.megarepo.repository.proxy.UpstreamPatience.Attempt;
 import de.bsnsoft.megarepo.repository.routing.RoutingRules;
@@ -175,7 +176,7 @@ public class GroupHandler {
                             405, "Group repository '%s' has no writable member".formatted(groupRepo.name()))));
         }
 
-        RepositoryConfig member = writableMember.get();
+        RepositoryConfig member = UploadPermission.apply(request, writableMember.get());
         FormatPlugin plugin = formatRegistry.getPlugin(member.format());
         FormatRequestHandler handler = plugin.getRequestHandler();
         return new GroupResponse(handler.handleHostedPut(member, path, request), member);

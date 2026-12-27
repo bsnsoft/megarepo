@@ -14,6 +14,7 @@ import de.bsnsoft.megarepo.core.format.FormatResponse.RedirectResponse;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfigService;
 import de.bsnsoft.megarepo.core.repository.RepositoryType;
+import de.bsnsoft.megarepo.core.security.UploadPermission;
 import de.bsnsoft.megarepo.repository.firewall.FirewallBlockProperties;
 import de.bsnsoft.megarepo.repository.firewall.FirewallBlockResponse;
 import de.bsnsoft.megarepo.repository.firewall.FirewallDownloadObserver;
@@ -337,7 +338,7 @@ public class RepositoryRouter {
             } else {
                 FormatPlugin plugin = formatRegistry.getPlugin(repo.format());
                 FormatRequestHandler handler = plugin.getRequestHandler();
-                formatResponse = handler.handleHostedPut(repo, path, request);
+                formatResponse = handler.handleHostedPut(UploadPermission.apply(request, repo), path, request);
             }
         } catch (UploadBlockedException e) {
             // The handler asked the repository firewall before it stored anything, see

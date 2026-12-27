@@ -210,6 +210,7 @@ megarepo:
     jwt:
       secret: ""                        # Empty: generate one and keep it in the database
       access-token-expiry: 12h          # UI session token lifetime (work-day friendly)
+      max-session: 30d                  # How long tokens can be renewed after a login
 ```
 
 **Signing secret**: whoever knows it can issue an administrator token, so there is
@@ -233,7 +234,10 @@ log anybody out, and all instances on the same database accept each other's toke
 **UI sessions**: the web UI renews its token automatically every 15 minutes
 while it is open (sliding session), so an active session never expires
 mid-work; `access-token-expiry` is the maximum idle time before a new login
-is required. When a session does expire, the UI redirects to its own login
+is required. After `max-session` the password is needed again in any case, also by a
+script that renews its token with `POST /api/v1/security/auth/refresh`. A token says who
+somebody is, not what they may do: the roles are read from the account, so a role that is
+taken away is gone for running sessions as well. When a session does expire, the UI redirects to its own login
 screen — the `WWW-Authenticate: Basic` challenge (and with it the browser's
 native credentials popup) is only sent on the repository endpoints
 (`/repository/**`, `/v2/**`), where Maven, npm, pip and Docker clients need it.
@@ -592,25 +596,95 @@ All times are UTC.
 
 ## 4. User Management
 
-### RBAC Model
+### Roles and Permissions
 
-MegaRepo uses a role-based access control model with three layers:
+A user has one or more **roles**. A role consists of **privileges** and can contain other
+roles. Both work as in Nexus and have the same names.
 
-- **Privileges** define fine-grained permissions: an action (`read`, `browse`, `*`), a format (`maven`, `*`), and a repository pattern (`maven-central`, `*`).
-- **Roles** bundle one or more privileges. Roles can nest other roles.
-- **Users** are assigned one or more roles.
+A privilege for a repository is called
+`nx-repository-view-<format>-<repository>-<action>`. `*` stands for all formats,
+repositories or actions. The formats are `maven2`, `npm`, `pypi`, `nuget`, `docker` and
+`raw`. There is no list of privileges to maintain: any name of this form is valid, also for
+a repository you create later.
 
-> **Privileges per repository are not enforced yet.** They can be managed and assigned,
-> but what counts today is whether somebody is an administrator (`nx-admin`), has an
-> account, or has none. Every account can read and publish in every repository, whatever
-> its roles say. Do not rely on a role to keep a team out of a repository.
-
-Built-in (read-only) roles:
-
-| Role | Privileges |
+| Action | Allows |
 |---|---|
-| `nx-admin` | `nx-all` (full access to everything) |
-| `nx-anonymous` | Browse and read all repositories |
+| `browse` | see the repository in the web UI and the API, and search it |
+| `read` | the same, and download |
+| `add` | publish, as long as nothing is replaced |
+| `edit` | replace what is published: a file, a Docker tag, an npm dist-tag or deprecation |
+| `delete` | delete artifacts |
+
+Whoever publishes usually needs `browse`, `read`, `add` and `edit`; many clients look up what
+is there before they upload. SNAPSHOT versions, `maven-metadata.xml` and checksums are written
+again with every deployment and need `add` only.
+
+`nx-repository-admin-<format>-<repository>-<action>` is about the repository itself:
+`add` creates it, `edit` changes its settings and members, `delete` deletes it with everything
+in it, `read` shows its settings. Everything else in the administration needs the role
+`nx-admin`, which may do everything.
+
+Built-in roles, which cannot be changed:
+
+| Role | For | Privileges |
+|---|---|---|
+| `nx-admin` | administrators | everything |
+| `nx-viewer` | people and builds that only download; LDAP users without a mapped group get it | `browse` and `read` for all repositories |
+| `nx-publisher` | CI | `browse`, `read`, `add` and `edit` for all repositories |
+| `nx-repository-manager` | people who set up repositories | all of `nx-repository-admin`, `browse` and `read` for all repositories |
+| `nx-anonymous` | [requests without an account](#anonymous-access) | `browse` and `read` for all repositories |
+
+Some rules to know:
+
+- **Groups.** The permission on the group decides. Whoever may read a group can download what
+  its members hold, those of groups inside it included, without any permission for the members
+  themselves; the same goes for uploads that a group passes on to a member. Therefore only
+  somebody who may read a repository can put it into a group, and only somebody who may add
+  and edit there can make it the writable member. Permission to change the settings of that
+  repository is enough for both.
+- **Anonymous access comes first for reading.** While it is on, everybody can download what the
+  role of `anonymous` allows, whatever their own role says: Maven, for example, asks without
+  credentials first. To keep a repository from being read, restrict that role as well, or
+  switch anonymous access off.
+- **What is not allowed is not shown.** Lists, search and dashboard leave out repositories
+  without `browse` or `read`. A request to one gets `403`, or `401` without an account, and so
+  does a request to a repository that does not exist. The body and the log name the missing
+  permission.
+- **Changes take effect within half a minute**, for people who are logged in and for tokens
+  too. On the instance where the change is made it is immediate.
+
+### Turning Repository Permissions On
+
+A new installation enforces permissions. **One that existed before 0.12.0 does not** until an
+administrator says so: every account can read, publish and delete in every repository, as
+before, and only `nx-admin` makes a difference. A warning at startup and in the web UI points
+that out.
+
+1. Open **Security → Repository Permissions**. The table shows which accounts have downloaded,
+   published or deleted something in the last 30 days that their roles do not allow.
+2. Give them a role that does, under **Users**. For CI that is usually `nx-publisher`, or
+   [a role of your own](#creating-custom-roles) for single repositories. The table does not know
+   who creates or changes repositories through the API, because the audit log does not contain
+   it. Those accounts need `nx-repository-manager`.
+3. When nobody is left in the table who should not be there, choose **Turn permissions on**.
+
+If a build fails with `403` afterwards, the message says which permission is missing. Turning
+permissions off again takes effect within half a minute.
+
+The same with the API:
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" \
+  http://localhost:8080/api/v1/security/repository-permissions/preview | jq '.losses'
+
+curl -X PUT http://localhost:8080/api/v1/security/repository-permissions \
+  -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"enforced": true}'
+```
+
+`certain: false` in the preview marks uploads that may still work: the role has one of `add` and
+`edit`, and the audit log does not say whether something was replaced.
 
 ### Wrong Passwords
 
@@ -667,27 +741,41 @@ curl -X POST http://localhost:8080/api/v1/security/users \
     "emailAddress": "deployer@example.com",
     "password": "s3curePassw0rd",
     "status": "ACTIVE",
-    "roles": ["nx-anonymous"]
+    "roles": ["nx-publisher"]
   }'
 ```
+
+This is a user for CI: it can download, publish and replace artifacts in all repositories, but
+not delete any or change a repository.
 
 The status is one of `ACTIVE`, `CHANGE_PASSWORD` (has to choose a new password in the web
 UI), `LOCKED` and `DISABLED` (both cannot log in). Upper and lower case do not matter; an
 unknown status is refused with `400`.
 
+Locking, disabling or deleting an account and changing its password also end its sessions and
+tokens (API keys) for good, within half a minute.
+
 ### Creating Custom Roles
+
+In the web UI, **Security → Roles** has a table to tick what a role may do in which
+repository. With the API, a role for a team that publishes to its own Maven repository and
+reads everything through the group:
 
 ```bash
 curl -X POST http://localhost:8080/api/v1/security/roles \
   -H "Authorization: Bearer $TOKEN" \
   -H 'Content-Type: application/json' \
   -d '{
-    "id": "maven-deployer",
-    "name": "Maven Deployer",
-    "description": "Can read and write to Maven repositories",
+    "id": "team-a",
+    "name": "Team A",
+    "description": "Publishes to team-a-releases, reads through maven-public",
     "privileges": [
-      "nx-repository-view-*-*-read",
-      "nx-repository-view-*-*-browse"
+      "nx-repository-view-maven2-team-a-releases-browse",
+      "nx-repository-view-maven2-team-a-releases-read",
+      "nx-repository-view-maven2-team-a-releases-add",
+      "nx-repository-view-maven2-team-a-releases-edit",
+      "nx-repository-view-maven2-maven-public-browse",
+      "nx-repository-view-maven2-maven-public-read"
     ],
     "roles": []
   }'
@@ -695,7 +783,7 @@ curl -X POST http://localhost:8080/api/v1/security/roles \
 
 ### Anonymous Access
 
-Anonymous access is enabled by default. It lets everybody who can reach the instance download from every repository without an account. Uploading, overwriting and deleting always need an account, and so does the management API under `/api/v1`. Switched off, downloads need an account as well: a request without credentials gets a 401 with a challenge, which makes Maven, npm, pip, NuGet and Docker send the credentials they are configured with.
+Anonymous access is enabled by default. It lets everybody who can reach the instance download without an account: from every repository, or, where [repository permissions](#roles-and-permissions) are enforced, from those that the roles of the account `anonymous` allow (`nx-anonymous`: all). Uploading, overwriting and deleting always need an account, and so does the management API under `/api/v1`. Switched off, downloads need an account as well: a request without credentials gets a 401 with a challenge, which makes Maven, npm, pip, NuGet and Docker send the credentials they are configured with.
 
 To switch it off:
 
@@ -1021,13 +1109,11 @@ their personal access token, so it is available without any API scripting on the
   leaked or as part of routine rotation; update any tooling that used the old
   key afterwards.
 
-> **Note on revocation.** API keys are stateless JWTs, so a reset does **not**
-> immediately invalidate the previous key — the old token keeps working until it
-> expires (`megarepo.security.jwt.access-token-expiry`, default 12h). For
-> true immediate revocation, lock or disable the user account, or replace the
-> [signing secret](#jwt-authentication) (which invalidates *all* issued tokens). A
-> persistent, individually revocable personal-access-token model is planned; see
-> the changelog.
+> **Note on revocation.** A reset does **not** invalidate the previous key — the old
+> token keeps working until it expires (`megarepo.security.jwt.access-token-expiry`,
+> default 12h). To end all keys of an account at once, change its password; locking or
+> deleting the account does the same. A persistent, individually revocable
+> personal-access-token model is planned; see the changelog.
 
 Pushing an already existing version returns `409 Conflict` — NuGet versions are immutable. A version can be removed with `dotnet nuget delete MyPackage 1.0.0 --source megarepo --api-key "$TOKEN"` (this deletes the package version; MegaRepo does not keep unlisted-but-restorable versions).
 
@@ -1073,6 +1159,10 @@ functions clients actually call rather than the full OData query grammar
 prefer the V3 endpoints.
 
 ### Docker
+
+Where [repository permissions](#roles-and-permissions) are enforced, `docker login` and
+`helm registry login` need `read` on the repository behind the address, and pushing needs
+`read` and `add`. Pointing an existing tag at another image needs `edit`.
 
 #### Deleting images
 
