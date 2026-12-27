@@ -274,7 +274,11 @@ export default function NvdFirewallPage() {
               type="password"
               value={settings.apiKey ?? ''}
               onChange={(e) => setSettings({ ...settings, apiKey: e.target.value || null })}
-              placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+              disabled={settings.removeApiKey}
+              autoComplete="new-password"
+              placeholder={
+                settings.apiKeySet ? '•••••••• (unchanged)' : 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx'
+              }
               className="w-full max-w-sm px-3 py-2 border border-gray-300 rounded-md text-sm"
             />
             <p className="text-xs text-gray-400 mt-1">
@@ -284,6 +288,16 @@ export default function NvdFirewallPage() {
               </a>
               {' '}— raises rate limit from 5 to 50 requests/30s.
             </p>
+            {settings.apiKeySet && (
+              <label className="mt-2 flex items-center gap-2 text-xs text-gray-600">
+                <input
+                  type="checkbox"
+                  checked={settings.removeApiKey}
+                  onChange={(e) => setSettings({ ...settings, apiKey: null, removeApiKey: e.target.checked })}
+                />
+                Remove the stored key
+              </label>
+            )}
           </div>
 
           <div className="mb-4">

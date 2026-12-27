@@ -9,6 +9,7 @@ import de.bsnsoft.megarepo.database.repository.RepositoryJpaRepository;
 import de.bsnsoft.megarepo.repository.AssetService;
 import de.bsnsoft.megarepo.rest.dto.common.PageResponse;
 import de.bsnsoft.megarepo.rest.dto.component.AssetXO;
+import de.bsnsoft.megarepo.security.rbac.RepositoryAccess;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.http.ResponseEntity;
@@ -31,14 +32,17 @@ public class AssetController {
     private final AssetJpaRepository assetJpaRepository;
     private final RepositoryJpaRepository repositoryJpaRepository;
     private final AssetService assetService;
+    private final RepositoryAccess repositoryAccess;
 
     public AssetController(
             AssetJpaRepository assetJpaRepository,
             RepositoryJpaRepository repositoryJpaRepository,
-            AssetService assetService) {
+            AssetService assetService,
+            RepositoryAccess repositoryAccess) {
         this.assetJpaRepository = assetJpaRepository;
         this.repositoryJpaRepository = repositoryJpaRepository;
         this.assetService = assetService;
+        this.repositoryAccess = repositoryAccess;
     }
 
     @GetMapping
@@ -69,6 +73,7 @@ public class AssetController {
 
         RepositoryEntity repo = repositoryJpaRepository
                 .findById(asset.getRepositoryId())
+                .flatMap(repositoryAccess.visibility()::shownAs)
                 .orElseThrow(() -> new NotFoundException("Repository not found for asset: " + id));
 
         return ResponseEntity.ok(toXO(asset, repo));

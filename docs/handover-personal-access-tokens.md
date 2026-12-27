@@ -19,7 +19,8 @@ das ein **neues** JWT ausstellt.
 (`megarepo.security.jwt.access-token-expiry`, Default 12h), weil es **keine
 serverseitige Revocation-Liste** gibt. Sofort-Sperrung geht heute nur über:
 
-- Benutzer deaktivieren/sperren (sperrt den ganzen Account), oder
+- Benutzer deaktivieren/sperren oder sein Passwort ändern (beendet seit 0.12.0 alle
+  Tokens dieses Accounts), oder
 - `megarepo.security.jwt.secret` rotieren (sperrt **alle** Tokens **aller** User).
 
 Dieser Caveat ist in [`docs/admin-guide.md`](admin-guide.md) (Abschnitt NuGet,

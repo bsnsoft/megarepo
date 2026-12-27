@@ -29,6 +29,7 @@ import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -118,6 +119,35 @@ class SslCertificateControllerTest {
         mockMvc.perform(get("/api/v1/security/ssl?host=google.com"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$", hasSize(0)));
+    }
+
+    @Test
+    void listCertificates_tellsWhatHasNoEffect() throws Exception {
+        var unconfirmed = createTestEntity("CN=old.example.com", "Example Corp");
+        unconfirmed.setTrusted(false);
+        var valid = createTestEntity("CN=new.example.com", "Example Corp");
+        valid.setExpiresOn(Instant.now().plusSeconds(3600));
+        when(sslCertificateService.listCertificates()).thenReturn(List.of(unconfirmed, valid));
+
+        mockMvc.perform(get("/api/v1/security/ssl/truststore"))
+                .andExpect(jsonPath("$[0].trusted").value(false))
+                .andExpect(jsonPath("$[0].expired").value(true))
+                .andExpect(jsonPath("$[1].trusted").value(true))
+                .andExpect(jsonPath("$[1].expired").value(false));
+    }
+
+    @Test
+    void setTrusted_needsAnAnswer() throws Exception {
+        var entity = createTestEntity("CN=old.example.com", "Example Corp");
+        when(sslCertificateService.setTrusted(entity.getId(), true)).thenReturn(entity);
+
+        mockMvc.perform(put("/api/v1/security/ssl/truststore/" + entity.getId())
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"trusted\": true}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.trusted").value(true));
+        mockMvc.perform(put("/api/v1/security/ssl/truststore/" + entity.getId())
+                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isBadRequest());
     }
 
     @Test

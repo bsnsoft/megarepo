@@ -61,6 +61,18 @@ export default function RoutingRulesPage() {
       render: (rule) => <span className="break-all font-mono text-xs">{rule.matchers.join(', ')}</span>,
     },
     {
+      key: 'repositories',
+      label: 'Used by',
+      wrap: true,
+      text: (rule) => (rule.repositories ?? []).join(' '),
+      render: (rule) =>
+        rule.repositories?.length ? (
+          rule.repositories.join(', ')
+        ) : (
+          <span className="text-amber-800">No repository, no effect</span>
+        ),
+    },
+    {
       key: '_actions',
       label: '',
       text: () => '',
@@ -85,14 +97,10 @@ export default function RoutingRulesPage() {
   return (
     <Page
       title="Routing Rules"
-      description="Which paths a proxy may ask its upstream for."
+      description="Which paths a proxy may ask its upstream for. Assign a rule in the settings of the proxy repository."
       actions={<Button onClick={() => setOpen({ dialog: 'create' })}>Create Rule</Button>}
     >
       <div className="space-y-4">
-        <Notice tone="warning" title="Routing rules have no effect yet">
-          They are stored, but no repository applies them: nothing is blocked. To keep components out, use the{' '}
-          <strong className="font-semibold">Repository Firewall</strong> under Security.
-        </Notice>
         <Card padded={false}>
           <Loadable source={rules} what="routing rules">
             {(data) => (
@@ -124,7 +132,7 @@ export default function RoutingRulesPage() {
         <ConfirmDialog
           open
           title={`Delete routing rule ${open.rule.name}?`}
-          message={<p>This cannot be undone. No repository is affected.</p>}
+          message={<p>This cannot be undone.</p>}
           confirmLabel="Delete rule"
           cancelLabel="Keep rule"
           onConfirm={() => handleDelete(open.rule)}
@@ -206,14 +214,17 @@ function RuleDialog({ rule, onClose, onSaved }: { rule?: RoutingRuleXO; onClose:
         <Field label="Mode">
           {(field) => (
             <Select {...field} value={mode} onChange={(event) => setMode(event.target.value)}>
-              <option value="BLOCK">Block these paths</option>
-              <option value="ALLOW">Allow these paths only</option>
+              <option value="BLOCK">Block: never ask for these paths</option>
+              <option value="ALLOW">Allow only: ask for nothing but these paths</option>
             </Select>
           )}
         </Field>
         <div role="group" aria-label="Path patterns">
           <p className="text-sm font-medium text-gray-800">Path patterns</p>
-          <p className="mb-2 text-xs text-gray-500">Regular expressions, such as .*-SNAPSHOT/.*</p>
+          <p className="mb-2 text-xs text-gray-500">
+            Regular expressions for the whole path within the repository, starting with a slash, such as
+            /com/example/.*
+          </p>
           <div className="space-y-2">
             {matchers.map((matcher, index) => (
               <div key={matcher.key} className="flex items-center gap-1.5">

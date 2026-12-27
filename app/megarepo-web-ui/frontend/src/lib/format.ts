@@ -11,6 +11,10 @@ export function formatBytes(bytes: number | null | undefined): string {
 }
 
 /** Date and time the way the browser of the user writes them. */
+export function formatDate(iso: string | null | undefined): string {
+  return iso ? new Date(iso).toLocaleDateString() : '';
+}
+
 export function formatDateTime(iso: string | null | undefined): string {
   if (!iso) return '–';
   const date = new Date(iso);

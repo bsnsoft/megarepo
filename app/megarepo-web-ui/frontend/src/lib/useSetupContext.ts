@@ -16,8 +16,10 @@ export function useSetupContext(docker: boolean): SetupContext {
   };
 }
 
-async function loadRegistry(): Promise<DockerRegistry> {
-  const { defaultRepository: name } = await api.get<{ defaultRepository: string }>('/docker/registry');
+/** `null` if this account may not see the repository that Docker clients reach. */
+async function loadRegistry(): Promise<DockerRegistry | null> {
+  const { defaultRepository: name } = await api.get<{ defaultRepository: string | null }>('/docker/registry');
+  if (!name) return null;
   let repository: Repository;
   try {
     repository = await api.get<Repository>(`/repositories/${encodeURIComponent(name)}`);

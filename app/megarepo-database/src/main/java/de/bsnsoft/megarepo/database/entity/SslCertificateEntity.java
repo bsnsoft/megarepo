@@ -43,6 +43,10 @@ public class SslCertificateEntity {
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
+    /** Whether connections rely on it. Certificates from before this had an effect start without. */
+    @Column(name = "trusted", nullable = false)
+    private boolean trusted = true;
+
     public SslCertificateEntity() {}
 
     public UUID getId() {
@@ -115,5 +119,13 @@ public class SslCertificateEntity {
 
     public void setCreatedAt(Instant createdAt) {
         this.createdAt = createdAt;
+    }
+
+    public boolean isTrusted() {
+        return trusted;
+    }
+
+    public void setTrusted(boolean trusted) {
+        this.trusted = trusted;
     }
 }

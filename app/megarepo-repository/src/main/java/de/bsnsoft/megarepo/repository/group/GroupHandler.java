@@ -6,19 +6,29 @@ import de.bsnsoft.megarepo.core.format.FormatRequestHandler;
 import de.bsnsoft.megarepo.core.format.FormatResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.ContentResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.ErrorResponse;
+import de.bsnsoft.megarepo.core.format.FormatResponse.ErrorResponseWithHeaders;
 import de.bsnsoft.megarepo.core.format.FormatResponse.NotFoundResponse;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.core.repository.RepositoryType;
+import de.bsnsoft.megarepo.core.security.UploadPermission;
+import de.bsnsoft.megarepo.repository.proxy.UpstreamPatience;
+import de.bsnsoft.megarepo.repository.proxy.UpstreamPatience.Attempt;
+import de.bsnsoft.megarepo.repository.routing.RoutingRules;
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
@@ -31,11 +41,26 @@ public class GroupHandler {
 
     private final GroupMemberResolver groupMemberResolver;
     private final FormatRegistry formatRegistry;
+    private final RoutingRules routingRules;
+    private final Duration waitPerProxy;
 
-    public GroupHandler(GroupMemberResolver groupMemberResolver, FormatRegistry formatRegistry) {
+    /**
+     * @param waitPerProxy how long to wait for the upstream of a proxy to start answering while
+     *     there are other members to ask; zero waits as long as the proxy itself would
+     */
+    public GroupHandler(
+            GroupMemberResolver groupMemberResolver,
+            FormatRegistry formatRegistry,
+            RoutingRules routingRules,
+            @Value("${megarepo.proxy.group-wait-timeout:10s}") Duration waitPerProxy) {
         this.groupMemberResolver = groupMemberResolver;
         this.formatRegistry = formatRegistry;
+        this.routingRules = routingRules;
+        this.waitPerProxy = waitPerProxy;
     }
+
+    /** Names the members that are missing from a metadata document. Absent when it is complete. */
+    static final String INCOMPLETE_HEADER = "X-MegaRepo-Incomplete";
 
     private static final String[] CHECKSUM_EXTENSIONS = {".md5", ".sha1", ".sha256", ".sha512"};
 
@@ -70,26 +95,53 @@ public class GroupHandler {
     /**
      * Handles GET requests for group repositories.
      * <p>
-     * For artifact paths: iterates members in order, returns first non-404 response.
-     * For metadata paths: fetches from all members and merges the results.
+     * For artifact paths: asks the members in order until one has it.
+     * For metadata paths: fetches from all members and merges the results, or, for formats
+     * that do not merge, returns the document of the first member that has it.
      * For checksum files of metadata: computes checksum from the merged metadata content.
+     * <p>
+     * A member that does not have the path and a proxy that cannot answer (its upstream is
+     * down or times out) are both passed over. They differ in what the client is told if
+     * nobody has it: 404 if every member could be asked, 502 otherwise. Build tools remember
+     * a 404, and "we could not find out" must not be remembered as "does not exist".
+     * <p>
+     * A proxy whose upstream takes long to answer is passed over as well, but not given up:
+     * if no other member has the path, it is asked again and gets all the time it needs.
      */
     public GroupResponse handleGet(RepositoryConfig groupRepo, String path, HttpServletRequest request) {
-        List<RepositoryConfig> members = groupMemberResolver.resolveMembers(groupRepo);
-        if (members.isEmpty()) {
-            return GroupResponse.ofGroup(
-                    new NotFoundResponse("Group '%s' has no online members".formatted(groupRepo.name())));
-        }
-
         FormatPlugin plugin = formatRegistry.getPlugin(groupRepo.format());
         FormatRequestHandler handler = plugin.getRequestHandler();
+        if (handler.isAnsweredByGroup(path)) {
+            return GroupResponse.ofGroup(handler.handleGroupGet(groupRepo, path, request));
+        }
 
-        if (handler.isMetadataPath(path)) {
-            return GroupResponse.ofGroup(handleMetadataGet(groupRepo, path, request, members, handler));
+        List<RepositoryConfig> members = groupMemberResolver.resolveMembers(groupRepo);
+        if (members.isEmpty()) {
+            return GroupResponse.ofGroup(handler.refusal(
+                    path, new NotFoundResponse("Group '%s' has no online members".formatted(groupRepo.name()))));
         }
 
         // Check if this is a checksum request for a metadata file (e.g. maven-metadata.xml.sha1)
         String metadataChecksumExt = getMetadataChecksumExtension(path, handler);
+
+        // To a proxy whose routing rule keeps the path back, it does not exist. For a checksum it is
+        // the document that counts.
+        String routedPath = metadataChecksumExt == null
+                ? path
+                : path.substring(0, path.length() - metadataChecksumExt.length());
+        members = members.stream()
+                .filter(member -> routingRules.refusedBy(member, handler, routedPath).isEmpty())
+                .toList();
+        if (members.isEmpty()) {
+            return GroupResponse.ofGroup(nobodyHasIt(handler, groupRepo, path, List.of()));
+        }
+
+        if (handler.isMetadataPath(path)) {
+            return GroupResponse.ofGroup(handler.isFirstHitMetadata(path)
+                    ? firstMetadata(groupRepo, path, request, members, handler)
+                    : handleMetadataGet(groupRepo, path, request, members, handler));
+        }
+
         if (metadataChecksumExt != null) {
             return GroupResponse.ofGroup(handleMetadataChecksumGet(
                     groupRepo, path, metadataChecksumExt, request, members, handler));
@@ -119,11 +171,12 @@ public class GroupHandler {
 
         Optional<RepositoryConfig> writableMember = groupMemberResolver.getWritableMember(groupRepo);
         if (writableMember.isEmpty()) {
-            return GroupResponse.ofGroup(new ErrorResponse(
-                    405, "Group repository '%s' has no writable member".formatted(groupRepo.name())));
+            return GroupResponse.ofGroup(formatRegistry.getPlugin(groupRepo.format()).getRequestHandler().refusal(
+                    path, new ErrorResponse(
+                            405, "Group repository '%s' has no writable member".formatted(groupRepo.name()))));
         }
 
-        RepositoryConfig member = writableMember.get();
+        RepositoryConfig member = UploadPermission.apply(request, writableMember.get());
         FormatPlugin plugin = formatRegistry.getPlugin(member.format());
         FormatRequestHandler handler = plugin.getRequestHandler();
         return new GroupResponse(handler.handleHostedPut(member, path, request), member);
@@ -132,13 +185,14 @@ public class GroupHandler {
     /**
      * First member that has the artifact wins — and it wins <em>outright</em>.
      *
-     * <p>The loop stops at the first non-404, and the firewall verdict is taken
-     * on that member afterwards. So a member whose policy denies the artifact
+     * <p>The search passes over members that do not have the artifact and members
+     * that cannot be asked. It stops at everything else, and the firewall verdict is
+     * taken on that member afterwards. So a member whose policy denies the artifact
      * denies the download; the search does not carry on to a member that would
      * have served it. Anything else would make the group a bypass: an operator
      * could quarantine a proxy and still get the same component through the group
      * that contains it, which is the one outcome this whole feature exists to
-     * prevent.
+     * prevent. The same holds for a proxy's blacklist, whose 403 ends the search here.
      */
     private GroupResponse handleArtifactGet(
             RepositoryConfig groupRepo,
@@ -146,28 +200,59 @@ public class GroupHandler {
             HttpServletRequest request,
             List<RepositoryConfig> members,
             FormatRequestHandler handler) {
-        for (RepositoryConfig member : members) {
-            FormatResponse memberResponse = dispatchGet(handler, member, path, request);
-            if (!isNotFound(memberResponse)) {
-                log.debug(
-                        "Group '{}': artifact '{}' found in member '{}'",
-                        groupRepo.name(),
-                        path,
-                        member.name());
-                return new GroupResponse(memberResponse, member);
-            }
-        }
-        return GroupResponse.ofGroup(new NotFoundResponse(
-                "Artifact '%s' not found in any member of group '%s'".formatted(path, groupRepo.name())));
+        List<String> failedMembers = new ArrayList<>();
+        Optional<GroupResponse> answer = search(path, request, members, handler, failedMembers);
+        answer.ifPresent(found -> log.debug(
+                "Group '{}': artifact '{}' found in member '{}'", groupRepo.name(), path, found.servedBy().name()));
+        return answer.orElseGet(() -> GroupResponse.ofGroup(nobodyHasIt(handler, groupRepo, path, failedMembers)));
     }
 
     /**
-     * Whether the member does not have the file. A proxy answers with an error of its own the first
-     * time its upstream says so, and only from then on, while it remembers, with a NotFoundResponse.
+     * Asks the members in order until one answers.
+     *
+     * @param failedMembers receives the names of the proxies that could not be asked
      */
-    private static boolean isNotFound(FormatResponse response) {
-        return response instanceof NotFoundResponse
-                || (response instanceof ErrorResponse error && error.statusCode() == 404);
+    private Optional<GroupResponse> search(
+            String path,
+            HttpServletRequest request,
+            List<RepositoryConfig> members,
+            FormatRequestHandler handler,
+            List<String> failedMembers) {
+        List<RepositoryConfig> slowMembers = new ArrayList<>();
+        for (RepositoryConfig member : members) {
+            boolean last = member == members.getLast();
+            Attempt<FormatResponse> attempt = last
+                    ? new Attempt<>(dispatchGet(handler, member, path, request), false)
+                    : dispatchHurriedGet(handler, member, path, request);
+            if (isTooSlow(attempt)) {
+                slowMembers.add(member);
+                failedMembers.add(member.name());
+            } else if (isAnswer(attempt.result(), member, failedMembers)) {
+                return Optional.of(new GroupResponse(attempt.result(), member));
+            }
+        }
+        // Nobody else has it, so there is nothing left that waiting would hold up.
+        for (RepositoryConfig member : slowMembers) {
+            failedMembers.remove(member.name());
+            FormatResponse memberResponse = dispatchGet(handler, member, path, request);
+            if (isAnswer(memberResponse, member, failedMembers)) {
+                return Optional.of(new GroupResponse(memberResponse, member));
+            }
+        }
+        return Optional.empty();
+    }
+
+    /** Metadata of a format that does not merge: same search as for artifacts. */
+    private FormatResponse firstMetadata(
+            RepositoryConfig groupRepo,
+            String path,
+            HttpServletRequest request,
+            List<RepositoryConfig> members,
+            FormatRequestHandler handler) {
+        List<String> failedMembers = new ArrayList<>();
+        return search(path, request, members, handler, failedMembers)
+                .map(found -> markIncomplete(groupRepo, path, found.response(), failedMembers))
+                .orElseGet(() -> nobodyHasIt(handler, groupRepo, path, failedMembers));
     }
 
     private FormatResponse handleMetadataGet(
@@ -177,22 +262,105 @@ public class GroupHandler {
             List<RepositoryConfig> members,
             FormatRequestHandler handler) {
         List<FormatResponse> memberResponses = new ArrayList<>();
-        for (RepositoryConfig member : members) {
-            FormatResponse memberResponse = dispatchGet(handler, member, path, request);
-            memberResponses.add(memberResponse);
-        }
+        List<String> failedMembers = new ArrayList<>();
+        FormatResponse result = null;
+        try {
+            List<RepositoryConfig> slowMembers = new ArrayList<>();
+            FormatResponse firstAnswer = null;
+            for (RepositoryConfig member : members) {
+                Attempt<FormatResponse> attempt = members.size() > 1
+                        ? dispatchHurriedGet(handler, member, path, request)
+                        : new Attempt<>(dispatchGet(handler, member, path, request), false);
+                if (isTooSlow(attempt)) {
+                    slowMembers.add(member);
+                    failedMembers.add(member.name());
+                    continue;
+                }
+                FormatResponse memberResponse = attempt.result();
+                memberResponses.add(memberResponse);
+                if (memberResponse.isServerError()) {
+                    failedMembers.add(member.name());
+                } else if (!memberResponse.isNotFound() && firstAnswer == null) {
+                    firstAnswer = memberResponse;
+                }
+            }
+            if (firstAnswer == null) {
+                // Nobody else has it, so there is nothing left that waiting would hold up.
+                for (RepositoryConfig member : slowMembers) {
+                    FormatResponse memberResponse = dispatchGet(handler, member, path, request);
+                    memberResponses.add(memberResponse);
+                    if (!memberResponse.isServerError()) {
+                        failedMembers.remove(member.name());
+                    }
+                    if (!memberResponse.isServerError() && !memberResponse.isNotFound() && firstAnswer == null) {
+                        firstAnswer = memberResponse;
+                    }
+                }
+            }
 
-        Optional<FormatResponse> merged = handler.mergeMetadata(groupRepo, path, memberResponses);
-        if (merged.isPresent()) {
-            return merged.get();
+            // Not every path can be merged; then the first answer stands.
+            result = handler.mergeMetadata(groupRepo, path, memberResponses).orElse(firstAnswer);
+            return result == null
+                    ? nobodyHasIt(handler, groupRepo, path, failedMembers)
+                    : markIncomplete(groupRepo, path, result, failedMembers);
+        } finally {
+            for (FormatResponse memberResponse : memberResponses) {
+                if (memberResponse != result) {
+                    closeContent(memberResponse);
+                }
+            }
         }
+    }
 
-        // Fallback: return first non-404 response
-        return memberResponses.stream()
-                .filter(r -> !isNotFound(r))
-                .findFirst()
-                .orElse(new NotFoundResponse(
-                        "Metadata '%s' not found in any member of group '%s'".formatted(path, groupRepo.name())));
+    /**
+     * Whether the search ends with this response. If it does not because the member
+     * failed, the member is noted in {@code failedMembers}.
+     *
+     * <p>Only proxies are passed over when they fail. A hosted repository has no
+     * upstream that could be down: if it fails, it has the artifact and cannot read
+     * it. Going on would hand out whatever a public registry offers under the same
+     * name, so that error is the answer.
+     */
+    private static boolean isAnswer(FormatResponse response, RepositoryConfig member, List<String> failedMembers) {
+        if (response.isServerError() && member.type() == RepositoryType.PROXY) {
+            failedMembers.add(member.name());
+            return false;
+        }
+        return !response.isNotFound();
+    }
+
+    private static FormatResponse nobodyHasIt(
+            FormatRequestHandler handler, RepositoryConfig groupRepo, String path, List<String> failedMembers) {
+        if (failedMembers.isEmpty()) {
+            return handler.refusal(path, new NotFoundResponse(
+                    "'%s' not found in any member of group '%s'".formatted(path, groupRepo.name())));
+        }
+        log.warn("Group '{}': '{}' not found, but these members could not be asked: {}",
+                groupRepo.name(), path, failedMembers);
+        return handler.refusal(path, ErrorResponseWithHeaders.readable(502,
+                "'%s' not found in group '%s', but these members could not be asked: %s"
+                        .formatted(path, groupRepo.name(), String.join(", ", failedMembers))));
+    }
+
+    /**
+     * Metadata put together while a member was missing is still served: a snapshot
+     * of an internal library has to resolve even when Maven Central is down. But it
+     * may lack versions, or come from a member further down the list than usual, so
+     * no cache on the way to the client may keep it, and whoever looks at the
+     * response can see which members are missing.
+     */
+    private static FormatResponse markIncomplete(
+            RepositoryConfig groupRepo, String path, FormatResponse response, List<String> failedMembers) {
+        if (failedMembers.isEmpty() || !(response instanceof ContentResponse content)) {
+            return response;
+        }
+        log.warn("Group '{}': metadata '{}' is incomplete, these members could not be asked: {}",
+                groupRepo.name(), path, failedMembers);
+        Map<String, String> headers = new HashMap<>(content.headers());
+        headers.put("Cache-Control", "no-store");
+        headers.put(INCOMPLETE_HEADER, String.join(", ", failedMembers));
+        return new ContentResponse(
+                content.content(), content.contentType(), content.contentLength(), headers, content.checksums());
     }
 
     /**
@@ -213,11 +381,13 @@ public class GroupHandler {
         // Get the merged metadata content
         FormatResponse metadataResponse = handleMetadataGet(groupRepo, metadataPath, request, members, handler);
         if (!(metadataResponse instanceof ContentResponse content)) {
-            return new NotFoundResponse("Metadata not found for checksum: " + checksumPath);
+            return metadataResponse.isNotFound()
+                    ? new NotFoundResponse("Metadata not found for checksum: " + checksumPath)
+                    : metadataResponse;
         }
 
-        try {
-            byte[] metadataBytes = content.content().readAllBytes();
+        try (InputStream metadata = content.content()) {
+            byte[] metadataBytes = metadata.readAllBytes();
             String algorithm = switch (checksumExtension) {
                 case ".md5" -> "MD5";
                 case ".sha1" -> "SHA-1";
@@ -232,7 +402,8 @@ public class GroupHandler {
             String checksum = computeChecksum(metadataBytes, algorithm);
             byte[] checksumBytes = checksum.getBytes(StandardCharsets.UTF_8);
             return new ContentResponse(
-                    new ByteArrayInputStream(checksumBytes), "text/plain", checksumBytes.length, Map.of(), Map.of());
+                    new ByteArrayInputStream(checksumBytes), "text/plain", checksumBytes.length,
+                    content.headers(), Map.of());
         } catch (Exception e) {
             log.error("Failed to compute checksum for group metadata: {}", checksumPath, e);
             return new ErrorResponse(500, "Failed to compute checksum");
@@ -264,8 +435,42 @@ public class GroupHandler {
             FormatRequestHandler handler, RepositoryConfig member, String path, HttpServletRequest request) {
         return switch (member.type()) {
             case HOSTED -> handler.handleHostedGet(member, path, request);
-            case PROXY -> handler.handleProxyGet(member, path, request);
+            case PROXY -> askProxy(handler, member, path, request);
             case GROUP -> handler.handleGroupGet(member, path, request);
         };
+    }
+
+    /** Asks a member while others are still waiting to be asked, see {@link UpstreamPatience}. */
+    private Attempt<FormatResponse> dispatchHurriedGet(
+            FormatRequestHandler handler, RepositoryConfig member, String path, HttpServletRequest request) {
+        return member.type() == RepositoryType.PROXY && waitPerProxy.isPositive()
+                ? UpstreamPatience.limitedTo(waitPerProxy, () -> dispatchGet(handler, member, path, request))
+                : new Attempt<>(dispatchGet(handler, member, path, request), false);
+    }
+
+    /** A proxy that stopped waiting but had an expired copy to serve has answered. */
+    private static boolean isTooSlow(Attempt<FormatResponse> attempt) {
+        return attempt.ranOut() && (attempt.result().isServerError() || attempt.result().isNotFound());
+    }
+
+    /** A proxy that fails on our side (say, its blob store is full) counts as failed like one whose upstream is down. */
+    private static FormatResponse askProxy(
+            FormatRequestHandler handler, RepositoryConfig member, String path, HttpServletRequest request) {
+        try {
+            return handler.handleProxyGet(member, path, request);
+        } catch (RuntimeException e) {
+            log.error("Proxy repository '{}' failed to answer for '{}'", member.name(), path, e);
+            return new ErrorResponse(500, "Repository '%s' failed to answer".formatted(member.name()));
+        }
+    }
+
+    private static void closeContent(FormatResponse response) {
+        if (response instanceof ContentResponse content && content.content() != null) {
+            try {
+                content.content().close();
+            } catch (IOException e) {
+                log.debug("Failed to close the content of a member response: {}", e.getMessage());
+            }
+        }
     }
 }

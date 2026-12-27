@@ -14,6 +14,7 @@ import de.bsnsoft.megarepo.core.format.FormatResponse.RedirectResponse;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfigService;
 import de.bsnsoft.megarepo.core.repository.RepositoryType;
+import de.bsnsoft.megarepo.core.security.UploadPermission;
 import de.bsnsoft.megarepo.repository.firewall.FirewallBlockProperties;
 import de.bsnsoft.megarepo.repository.firewall.FirewallBlockResponse;
 import de.bsnsoft.megarepo.repository.firewall.FirewallDownloadObserver;
@@ -24,6 +25,7 @@ import de.bsnsoft.megarepo.repository.firewall.UploadBlockedException;
 import de.bsnsoft.megarepo.repository.group.GroupHandler;
 import de.bsnsoft.megarepo.repository.hosted.WritePolicyGuard;
 import de.bsnsoft.megarepo.repository.nvd.NvdFirewallService;
+import de.bsnsoft.megarepo.repository.routing.RoutingRules;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.Logger;
@@ -62,6 +64,7 @@ public class RepositoryRouter {
     private final FirewallDownloadObserver firewallDownloadObserver;
     private final FirewallEnforcementService firewallEnforcementService;
     private final FirewallBlockProperties firewallBlockProperties;
+    private final RoutingRules routingRules;
 
     public RepositoryRouter(
             RepositoryConfigService repositoryConfigService,
@@ -72,7 +75,8 @@ public class RepositoryRouter {
             NvdFirewallService nvdFirewallService,
             FirewallDownloadObserver firewallDownloadObserver,
             FirewallEnforcementService firewallEnforcementService,
-            FirewallBlockProperties firewallBlockProperties) {
+            FirewallBlockProperties firewallBlockProperties,
+            RoutingRules routingRules) {
         this.repositoryConfigService = repositoryConfigService;
         this.formatRegistry = formatRegistry;
         this.groupHandler = groupHandler;
@@ -82,6 +86,7 @@ public class RepositoryRouter {
         this.firewallDownloadObserver = firewallDownloadObserver;
         this.firewallEnforcementService = firewallEnforcementService;
         this.firewallBlockProperties = firewallBlockProperties;
+        this.routingRules = routingRules;
     }
 
     @RequestMapping(
@@ -136,11 +141,47 @@ public class RepositoryRouter {
             formatResponse =
                     switch (repo.type()) {
                         case HOSTED -> handler.handleHostedGet(repo, path, request);
-                        case PROXY -> handler.handleProxyGet(repo, path, request);
+                        case PROXY -> routingRules.refusedBy(repo, handler, path)
+                                .map(rule -> keptBack(handler, repo, path, rule))
+                                .orElseGet(() -> handler.handleProxyGet(repo, path, request));
                         case GROUP -> throw new IllegalStateException("Unreachable");
                     };
         }
 
+        // The handler has already opened the content. Whatever happens from here on —
+        // a HEAD request, a firewall block, a client that hangs up — it is closed again.
+        try {
+            serve(formatResponse, repo, resolvedRepo, viaGroup, path, startTime, request, response);
+        } finally {
+            closeContent(formatResponse);
+        }
+    }
+
+    private static FormatResponse keptBack(
+            FormatRequestHandler handler, RepositoryConfig repo, String path, String rule) {
+        return handler.refusal(path, ErrorResponseWithHeaders.readable(403,
+                "The routing rule '%s' of repository '%s' does not allow this path".formatted(rule, repo.name())));
+    }
+
+    /**
+     * Lets the firewalls judge what a GET or HEAD resolved to, writes the response,
+     * and records the download.
+     *
+     * @param repo         the repository in the URL
+     * @param resolvedRepo the repository the artifact comes from: {@code repo} itself, or
+     *                     the member that answered for a group
+     * @param viaGroup     the name of that group, or {@code null}
+     */
+    private void serve(
+            FormatResponse formatResponse,
+            RepositoryConfig repo,
+            RepositoryConfig resolvedRepo,
+            String viaGroup,
+            String path,
+            long startTime,
+            HttpServletRequest request,
+            HttpServletResponse response)
+            throws IOException {
         // Both firewalls run here, before the response is written, because this
         // is the last point at which a refusal is still possible: once
         // writeResponse has streamed the content, there is nothing left to
@@ -154,7 +195,6 @@ public class RepositoryRouter {
             var nvdResult = nvdFirewallService.checkDownload(
                     resolvedRepo.id(), path, resolvedRepo.name(), currentUser);
             if (nvdResult.blocked()) {
-                try (var ignored = content.content()) {} catch (Exception e) { /* close unused stream */ }
                 writeNvdBlockResponse(response, nvdResult);
                 return;
             }
@@ -198,7 +238,6 @@ public class RepositoryRouter {
             if (verdict != null) {
                 firewallAlreadyEvaluated = verdict.enforcementEvaluated();
                 if (verdict.blocked()) {
-                    try (var ignored = content.content()) {} catch (Exception e) { /* close unused stream */ }
                     writeFirewallBlockResponse(request, response, verdict, new FirewallBlockResponse.Context(
                             viaGroup, externalBaseUrl(request), firewallBlockProperties));
                     return;
@@ -215,9 +254,9 @@ public class RepositoryRouter {
             long durationMs = System.currentTimeMillis() - startTime;
             String user = currentUser(request);
             String ip = clientIp(request);
-            auditService.logDownload(user, repoName, path, repo.format(), content.contentLength(), ip, durationMs);
+            auditService.logDownload(user, repo.name(), path, repo.format(), content.contentLength(), ip, durationMs);
             activityBroadcaster.broadcast(new ActivityEvent(
-                    Instant.now(), user, "DOWNLOAD", repoName, path, repo.format(), content.contentLength(), durationMs, null));
+                    Instant.now(), user, "DOWNLOAD", repo.name(), path, repo.format(), content.contentLength(), durationMs, null));
 
             // Repository firewall observation — AUDIT (osTicket #155155).
             //
@@ -299,7 +338,7 @@ public class RepositoryRouter {
             } else {
                 FormatPlugin plugin = formatRegistry.getPlugin(repo.format());
                 FormatRequestHandler handler = plugin.getRequestHandler();
-                formatResponse = handler.handleHostedPut(repo, path, request);
+                formatResponse = handler.handleHostedPut(UploadPermission.apply(request, repo), path, request);
             }
         } catch (UploadBlockedException e) {
             // The handler asked the repository firewall before it stored anything, see
@@ -620,6 +659,16 @@ public class RepositoryRouter {
         }
     }
 
+    private static void closeContent(FormatResponse formatResponse) {
+        if (formatResponse instanceof ContentResponse content && content.content() != null) {
+            try {
+                content.content().close();
+            } catch (IOException e) {
+                log.debug("Failed to close served content: {}", e.getMessage());
+            }
+        }
+    }
+
     private void writeCreatedResponse(CreatedResponse created, HttpServletResponse response) {
         response.setStatus(HttpServletResponse.SC_CREATED);
         if (created.path() != null) {
@@ -794,12 +843,11 @@ public class RepositoryRouter {
         return "anonymous";
     }
 
+    /**
+     * The address of the client. Behind a trusted reverse proxy that is already taken from
+     * {@code X-Forwarded-For}; never read that header here, anybody can send it.
+     */
     public static String clientIp(HttpServletRequest request) {
-        String forwarded = request.getHeader("X-Forwarded-For");
-        if (forwarded != null && !forwarded.isBlank()) {
-            // Take the first IP in the chain (original client)
-            return forwarded.split(",")[0].trim();
-        }
         return request.getRemoteAddr();
     }
 }

@@ -1,5 +1,6 @@
 package de.bsnsoft.megarepo.storage.s3;
 
+import de.bsnsoft.megarepo.core.exception.MegaRepoException;
 import de.bsnsoft.megarepo.core.storage.Blob;
 import de.bsnsoft.megarepo.core.storage.BlobProperties;
 import de.bsnsoft.megarepo.core.storage.BlobRef;
@@ -25,15 +26,24 @@ import software.amazon.awssdk.services.s3.model.PutObjectResponse;
 import software.amazon.awssdk.services.s3.model.S3Object;
 
 import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.SequenceInputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
@@ -51,7 +61,7 @@ class S3BlobStoreTest {
     @BeforeEach
     void setUp() {
         s3Client = mock(S3Client.class);
-        config = new S3BlobStoreConfig("test-bucket", "eu-central-1", "AKID", "SECRET", null, "prefix/");
+        config = new S3BlobStoreConfig("test-bucket", "eu-central-1", "AKID", "SECRET", null, "prefix/", true);
         store = new S3BlobStore("s3-test", s3Client, config);
     }
 
@@ -281,5 +291,118 @@ class S3BlobStoreTest {
 
         PutObjectRequest bytesRequest = captor.getAllValues().get(0);
         assertEquals("application/octet-stream", bytesRequest.contentType());
+    }
+
+    /** Larger than the heap of the test JVM (512 MB, the Gradle default), so it cannot be collected in memory. */
+    @Test
+    void storeStreamsObjectsLargerThanTheHeap() {
+        long size = 600L * 1024 * 1024;
+        List<Long> uploadedLengths = new ArrayList<>();
+        when(s3Client.putObject(any(PutObjectRequest.class), any(RequestBody.class))).thenAnswer(invocation -> {
+            uploadedLengths.add(invocation.getArgument(1, RequestBody.class).optionalContentLength().orElseThrow());
+            return PutObjectResponse.builder().build();
+        });
+
+        store.store(new ZeroStream(size), Map.of());
+
+        assertEquals(size, uploadedLengths.get(0));
+    }
+
+    @Test
+    void storeUploadsWhatItRead_andRemovesTheTemporaryFile() throws IOException {
+        byte[] data = "Hello S3!".getBytes(StandardCharsets.UTF_8);
+        List<byte[]> uploaded = new ArrayList<>();
+        when(s3Client.putObject(any(PutObjectRequest.class), any(RequestBody.class))).thenAnswer(invocation -> {
+            try (InputStream body = invocation.getArgument(1, RequestBody.class).contentStreamProvider().newStream()) {
+                uploaded.add(body.readAllBytes());
+            }
+            return PutObjectResponse.builder().build();
+        });
+
+        store.store(new ByteArrayInputStream(data), Map.of());
+
+        assertArrayEquals(data, uploaded.get(0));
+        assertEquals(List.of(), spoolFiles());
+    }
+
+    @Test
+    void transferThatBreaksOff_neverReachesTheBucket() throws IOException {
+        InputStream broken = new SequenceInputStream(new ByteArrayInputStream(new byte[1000]), new InputStream() {
+            @Override
+            public int read() throws IOException {
+                throw new IOException("connection reset");
+            }
+        });
+
+        assertThrows(MegaRepoException.class, () -> store.store(broken, Map.of()));
+
+        verify(s3Client, never()).putObject(any(PutObjectRequest.class), any(RequestBody.class));
+        assertEquals(List.of(), spoolFiles());
+    }
+
+    @Test
+    void closingBeforeTheEnd_dropsTheConnection_insteadOfReadingTheRest() throws IOException {
+        var aborted = new AtomicBoolean();
+        InputStream blob = openBlob(aborted);
+        assertEquals('H', blob.read());
+
+        blob.close();
+
+        assertTrue(aborted.get());
+    }
+
+    @Test
+    void closingAtTheEnd_keepsTheConnection() throws IOException {
+        var aborted = new AtomicBoolean();
+        InputStream blob = openBlob(aborted);
+        blob.readAllBytes();
+
+        blob.close();
+
+        assertFalse(aborted.get());
+    }
+
+    private InputStream openBlob(AtomicBoolean aborted) {
+        String properties = """
+                {"size": 9, "contentType": "text/plain", "checksums": {}, "createdAt": "2026-01-01T00:00:00Z",
+                 "headers": {}}
+                """;
+        when(s3Client.getObject(any(GetObjectRequest.class)))
+                .thenReturn(new ResponseInputStream<>(GetObjectResponse.builder().build(), AbortableInputStream.create(
+                        new ByteArrayInputStream(properties.getBytes(StandardCharsets.UTF_8)))))
+                .thenReturn(new ResponseInputStream<>(GetObjectResponse.builder().build(), AbortableInputStream.create(
+                        new ByteArrayInputStream("Hello S3!".getBytes(StandardCharsets.UTF_8)),
+                        () -> aborted.set(true))));
+        return store.get(new BlobRef("s3-test", "blob")).orElseThrow().inputStream();
+    }
+
+    private static List<Path> spoolFiles() throws IOException {
+        try (Stream<Path> files = Files.list(Path.of(System.getProperty("java.io.tmpdir")))) {
+            return files.filter(file -> file.getFileName().toString().startsWith("megarepo-s3-")).toList();
+        }
+    }
+
+    /** {@code size} zero bytes, without holding any of them. */
+    private static final class ZeroStream extends InputStream {
+        private long remaining;
+
+        ZeroStream(long size) {
+            this.remaining = size;
+        }
+
+        @Override
+        public int read() {
+            return remaining-- > 0 ? 0 : -1;
+        }
+
+        @Override
+        public int read(byte[] buffer, int offset, int length) {
+            if (remaining <= 0) {
+                return -1;
+            }
+            int count = (int) Math.min(length, remaining);
+            remaining -= count;
+            return count;
+        }
     }
 }

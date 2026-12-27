@@ -10,7 +10,7 @@ package de.bsnsoft.megarepo.repository.firewall;
  * audit trail needs at hook time makes that impossible to get wrong.
  *
  * @param user authenticated principal, or {@code "anonymous"}
- * @param clientIp remote address, X-Forwarded-For aware
+ * @param clientIp address of the client, also behind a trusted reverse proxy
  * @param path artifact path within the repository
  * @param method HTTP method — {@code GET} or {@code HEAD}
  * @param viaRepository the group repository the client actually addressed, when

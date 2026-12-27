@@ -10,6 +10,7 @@ import { useToast } from '../../components/Toast';
 import { errorMessage } from '../../lib/format';
 import { useLoad } from '../../lib/useLoad';
 import type { OutboundProxySettings } from '../../types/api';
+import NetworkSettingsCard from './NetworkSettingsCard';
 
 export default function HttpProxyPage() {
   const settings = useLoad(() => api.get<OutboundProxySettings>('/system/http-proxy'), []);
@@ -17,7 +18,7 @@ export default function HttpProxyPage() {
     <Page
       narrow
       title="HTTP Proxy"
-      description="Lets proxy repositories reach their upstreams through the forward proxy of your network."
+      description="The way out: everything MegaRepo fetches (upstreams, vulnerability feeds, new S3 blob stores) can go through the forward proxy of your network."
       badges={
         settings.data && (
           <Badge variant={settings.data.source === 'database' ? 'primary' : 'default'}>
@@ -26,9 +27,12 @@ export default function HttpProxyPage() {
         )
       }
     >
-      <Loadable source={settings} what="the proxy settings">
-        {(data) => <ProxyForm settings={data} onSaved={settings.setData} />}
-      </Loadable>
+      <div className="space-y-6">
+        <Loadable source={settings} what="the proxy settings">
+          {(data) => <ProxyForm settings={data} onSaved={settings.setData} />}
+        </Loadable>
+        <NetworkSettingsCard />
+      </div>
     </Page>
   );
 }
@@ -100,7 +104,7 @@ function ProxyForm({
             </Notice>
           )}
           <Checkbox
-            label="Route upstream traffic through a forward proxy"
+            label="Route outgoing connections through a forward proxy"
             checked={enabled}
             onChange={(event) => setEnabled(event.target.checked)}
           />

@@ -14,8 +14,10 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -148,6 +150,23 @@ class OutboundProxySettingsServiceTest {
         service.applyOnStartup();
 
         verify(remoteHttpClient).applyRuntimeConfig(fallback);
+    }
+
+    @Test
+    void refresh_appliesWhatAnotherInstanceHasChanged() {
+        OutboundProxySettingsEntity entity = new OutboundProxySettingsEntity();
+        entity.setConfigured(true);
+        entity.setEnabled(true);
+        entity.setHost("ui-proxy.example.com");
+        when(repository.findById(1)).thenReturn(Optional.of(entity));
+        service.applyOnStartup();
+        service.refresh();
+        verify(remoteHttpClient, times(1)).applyRuntimeConfig(any());
+
+        entity.setHost("other-proxy.example.com");
+        service.refresh();
+
+        verify(remoteHttpClient).applyRuntimeConfig(argThat(applied -> "other-proxy.example.com".equals(applied.host())));
     }
 
     @Test

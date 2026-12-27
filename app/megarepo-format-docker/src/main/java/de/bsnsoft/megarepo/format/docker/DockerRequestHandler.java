@@ -18,6 +18,9 @@ import de.bsnsoft.megarepo.database.entity.AssetEntity;
 import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.format.docker.model.DockerManifestList;
 import de.bsnsoft.megarepo.repository.DownloadTracker;
+import de.bsnsoft.megarepo.repository.RepositoryRouter;
+import de.bsnsoft.megarepo.repository.hosted.WritePolicyGuard;
+import de.bsnsoft.megarepo.security.auth.AccessTokens;
 import de.bsnsoft.megarepo.security.auth.DockerTokenChallenge;
 import de.bsnsoft.megarepo.security.auth.GuestAuthenticationToken;
 import de.bsnsoft.megarepo.security.auth.JwtTokenProvider;
@@ -31,9 +34,10 @@ import org.springframework.security.authentication.AuthenticationTrustResolverIm
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.AuthenticationException;
-import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 import org.springframework.web.util.UriComponentsBuilder;
 
 import java.io.ByteArrayInputStream;
@@ -58,7 +62,6 @@ import java.util.Set;
 import java.util.function.BiFunction;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import java.util.stream.Collectors;
 
 /**
  * Handles Docker Registry V2 API requests.
@@ -105,8 +108,10 @@ public class DockerRequestHandler implements FormatRequestHandler {
     private final BlobStoreManager blobStoreManager;
     private final ObjectMapper objectMapper;
     private final JwtTokenProvider jwtTokenProvider;
+    private final AccessTokens accessTokens;
     private final AuthenticationProvider authenticationProvider;
     private final DownloadTracker downloadTracker;
+    private final DockerGroup group;
 
     public DockerRequestHandler(
             AssetJpaRepository assetRepository,
@@ -116,8 +121,10 @@ public class DockerRequestHandler implements FormatRequestHandler {
             DockerProxy proxy,
             BlobStoreManager blobStoreManager,
             JwtTokenProvider jwtTokenProvider,
+            AccessTokens accessTokens,
             AuthenticationProvider authenticationProvider,
-            DownloadTracker downloadTracker) {
+            DownloadTracker downloadTracker,
+            DockerGroup group) {
         this.assetRepository = assetRepository;
         this.components = components;
         this.assets = assets;
@@ -125,8 +132,10 @@ public class DockerRequestHandler implements FormatRequestHandler {
         this.proxy = proxy;
         this.blobStoreManager = blobStoreManager;
         this.jwtTokenProvider = jwtTokenProvider;
+        this.accessTokens = accessTokens;
         this.authenticationProvider = authenticationProvider;
         this.downloadTracker = downloadTracker;
+        this.group = group;
         this.objectMapper = new ObjectMapper();
     }
 
@@ -181,7 +190,8 @@ public class DockerRequestHandler implements FormatRequestHandler {
         Matcher uploadMatcher = V2_BLOB_UPLOAD.matcher(path);
         if (uploadMatcher.matches()) {
             return uploads.find(uploadMatcher.group(2), repo.id(), uploadMatcher.group(1))
-                    .<FormatResponse>map(upload -> new EmptyResponse(204, uploadHeaders(repo, uploadMatcher.group(1), upload)))
+                    .<FormatResponse>map(upload -> new EmptyResponse(
+                            204, uploadHeaders(repo, uploadMatcher.group(1), upload, request)))
                     .orElseGet(DockerRequestHandler::uploadUnknown);
         }
 
@@ -193,7 +203,7 @@ public class DockerRequestHandler implements FormatRequestHandler {
         log.debug("Docker PUT: repo={} path={}", repo.name(), path);
 
         if (repo.writePolicy() == WritePolicy.DENY) {
-            return writeRefused("Repository is read only: " + repo.name());
+            return writeRefused(400, "Repository is read only: " + repo.name());
         }
 
         // PUT /v2/{name}/manifests/{reference} - push manifest
@@ -310,24 +320,62 @@ public class DockerRequestHandler implements FormatRequestHandler {
         return new NotFoundResponse("Unknown Docker registry endpoint: " + path);
     }
 
+    /** Only the login. Everything else is asked of the members, see {@code GroupHandler}. */
     @Override
     public FormatResponse handleGroupGet(RepositoryConfig repo, String path, HttpServletRequest request) {
-        // Group not yet implemented for Docker
-        return new ErrorResponse(501, "Docker group repositories are not yet supported");
+        return V2_TOKEN.matcher(path).matches() ? handleTokenRequest(repo, request) : apiVersionCheck(repo, request);
+    }
+
+    @Override
+    public boolean isAnsweredByGroup(String path) {
+        return V2_BASE.matcher(path).matches() || V2_TOKEN.matcher(path).matches();
     }
 
     @Override
     public boolean isMetadataPath(String path) {
-        return V2_CATALOG.matcher(path).matches()
-                || V2_TAGS_LIST.matcher(path).matches()
-                || V2_BASE.matcher(path).matches()
-                || V2_TOKEN.matcher(path).matches();
+        return V2_CATALOG.matcher(path).matches() || V2_TAGS_LIST.matcher(path).matches();
     }
 
     @Override
     public Optional<FormatResponse> mergeMetadata(
             RepositoryConfig groupRepo, String path, List<FormatResponse> memberResponses) {
-        return Optional.empty();
+        // The members have checked it, so it is a number or missing.
+        Integer limit = RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes current
+                        && queryParameter(current.getRequest(), "n") instanceof String requested
+                        && requested.matches("\\d{1,9}")
+                ? Integer.valueOf(requested)
+                : null;
+        return group.merge(
+                memberResponses,
+                V2_CATALOG.matcher(path).matches() ? "repositories" : "tags",
+                limit,
+                "/repository/" + groupRepo.name() + "/" + path);
+    }
+
+    /** The login and the list of images are answered from here, whatever a rule says. */
+    @Override
+    public String routingPath(String path) {
+        return isAnsweredByGroup(path) || V2_CATALOG.matcher(path).matches() ? null : path;
+    }
+
+    /** In the format of the protocol; clients show the message and decide by the code. */
+    @Override
+    public FormatResponse refusal(String path, FormatResponse general) {
+        int status = general.errorStatus();
+        String message = switch (general) {
+            case NotFoundResponse refusal -> refusal.message();
+            case ErrorResponse refusal -> refusal.message();
+            case ErrorResponseWithHeaders refusal -> refusal.message();
+            default -> "";
+        };
+        String code = switch (status) {
+            case 403 -> "DENIED";
+            case 404 -> V2_BLOBS.matcher(path).matches() ? "BLOB_UNKNOWN"
+                    : V2_MANIFESTS.matcher(path).matches() ? "MANIFEST_UNKNOWN" : "NAME_UNKNOWN";
+            case 405 -> "UNSUPPORTED";
+            default -> "UNAVAILABLE";
+        };
+        return DockerErrors.error(status, code, message);
     }
 
     // ---- Docker V2 API endpoint implementations ----
@@ -393,14 +441,7 @@ public class DockerRequestHandler implements FormatRequestHandler {
 
                     if (authenticated.isAuthenticated()
                             && !GuestAuthenticationToken.isGuestName(authenticated.getName())) {
-                        Set<String> roles = authenticated.getAuthorities().stream()
-                                .map(GrantedAuthority::getAuthority)
-                                .filter(a -> a.startsWith("ROLE_"))
-                                .map(a -> a.substring(5))
-                                .collect(Collectors.toSet());
-                        String token = jwtTokenProvider.generateAccessToken(username, roles);
-
-                        return tokenResponse(token);
+                        return accountToken(authenticated);
                     }
                 }
             } catch (AuthenticationException e) {
@@ -419,15 +460,17 @@ public class DockerRequestHandler implements FormatRequestHandler {
 
         // Already authenticated via JWT/session — issue a token for the current user
         if (TRUST_RESOLVER.isAuthenticated(caller)) {
-            Set<String> roles = caller.getAuthorities().stream()
-                    .map(GrantedAuthority::getAuthority)
-                    .filter(a -> a.startsWith("ROLE_"))
-                    .map(a -> a.substring(5))
-                    .collect(Collectors.toSet());
-            return tokenResponse(jwtTokenProvider.generateAccessToken(caller.getName(), roles));
+            return accountToken(caller);
         }
 
         return tokenDenied();
+    }
+
+    private FormatResponse accountToken(Authentication account) {
+        return accessTokens
+                .issueFor(account)
+                .map(DockerRequestHandler::tokenResponse)
+                .orElseGet(DockerRequestHandler::tokenDenied);
     }
 
     private static FormatResponse tokenResponse(String token) {
@@ -471,6 +514,14 @@ public class DockerRequestHandler implements FormatRequestHandler {
 
     private static String tagsPath(RepositoryConfig repo, String imageName) {
         return "/repository/" + repo.name() + "/v2/" + imageName + "/tags/list";
+    }
+
+    /**
+     * Where a push goes on. Through a group that is the group: the client has a login for that,
+     * and not necessarily for the member that stores the image.
+     */
+    private static String location(RepositoryConfig repo, HttpServletRequest request, String path) {
+        return "/repository/" + RepositoryRouter.requestedRepository(request, repo) + "/" + path;
     }
 
     /**
@@ -655,14 +706,25 @@ public class DockerRequestHandler implements FormatRequestHandler {
 
             boolean isManifestList = DockerManifestList.isManifestListMediaType(contentType);
 
-            if (movesExistingTag(repo, imageName, reference, digestString)) {
-                return writeRefused("Repository does not allow updating assets: " + repo.name()
-                        + " (the tag " + imageName + ":" + reference + " already exists)");
+            boolean once = repo.writePolicy() == WritePolicy.ALLOW_ONCE;
+            if ((once || repo.replacingDenied()) && movesExistingTag(repo, imageName, reference, digestString)) {
+                String reason = "the tag " + imageName + ":" + reference + " already exists";
+                return once
+                        ? writeRefused(400, "Repository does not allow updating assets: " + repo.name()
+                                + " (" + reason + ")")
+                        : writeRefused(403, WritePolicyGuard.replacingDeniedMessage(repo, reason));
             }
 
             Set<String> missing = assets.storeManifest(
                     repo, imageName, byDigest ? null : reference, digestString, contentType, manifestBytes, content,
                     origin(request));
+            String requested = RepositoryRouter.requestedRepository(request, repo);
+            if (!missing.isEmpty() && !requested.equals(repo.name())) {
+                group.bring(requested, repo, imageName, missing, origin(request));
+                missing = assets.storeManifest(
+                        repo, imageName, byDigest ? null : reference, digestString, contentType, manifestBytes, content,
+                        origin(request));
+            }
             if (!missing.isEmpty()) {
                 log.warn("Rejected manifest {}:{} in '{}': the repository does not have {}",
                         imageName, reference, repo.name(), missing);
@@ -680,7 +742,7 @@ public class DockerRequestHandler implements FormatRequestHandler {
             Map<String, String> headers = Map.of(
                     "Docker-Content-Digest", digestString,
                     "Docker-Distribution-API-Version", "registry/2.0",
-                    "Location", "/repository/" + repo.name() + "/v2/" + imageName + "/manifests/" + digestString);
+                    "Location", location(repo, request, DockerAssets.manifestPath(imageName, digestString)));
 
             return new CreatedResponse(tagPath, headers);
 
@@ -695,14 +757,13 @@ public class DockerRequestHandler implements FormatRequestHandler {
     }
 
     /**
-     * Whether a push would point a tag at another image although the repository never replaces
-     * what it holds. Pushing the same image again changes nothing, and neither does a manifest
-     * addressed by its digest: images for several platforms are pushed that way before their tag.
+     * Whether a push would point a tag at another image. Pushing the same image again changes
+     * nothing, and neither does a manifest addressed by its digest: images for several platforms
+     * are pushed that way before their tag.
      */
     private boolean movesExistingTag(RepositoryConfig repo, String imageName, String reference, String digest) {
         String checksum = DockerDigest.hex(digest).orElse(null);
-        return repo.writePolicy() == WritePolicy.ALLOW_ONCE
-                && !reference.startsWith("sha256:")
+        return !reference.startsWith("sha256:")
                 && assetRepository
                         .findByRepositoryIdAndPath(repo.id(), "v2/" + imageName + "/manifests/" + reference)
                         .filter(tag -> !Objects.equals(checksum, tag.getChecksumSha256()))
@@ -710,8 +771,8 @@ public class DockerRequestHandler implements FormatRequestHandler {
     }
 
     /** Docker clients print the message of the first error in the body. */
-    private FormatResponse writeRefused(String message) {
-        return new ErrorResponseWithHeaders(400, message, Map.of(), formatJson(Map.of(
+    private FormatResponse writeRefused(int status, String message) {
+        return new ErrorResponseWithHeaders(status, message, Map.of(), formatJson(Map.of(
                 "errors", List.of(Map.of("code", "DENIED", "message", message, "detail", message)))));
     }
 
@@ -747,11 +808,11 @@ public class DockerRequestHandler implements FormatRequestHandler {
             // Mount: the client knows that another image has this layer
             String mount = queryParameter(request, "mount");
             if (DockerDigest.isValid(mount) && assets.mountBlob(repo, imageName, mount, origin(request))) {
-                return blobCreated(repo, imageName, mount);
+                return blobCreated(repo, imageName, mount, request);
             }
 
             DockerUploads.Upload upload = uploads.start(repo.id(), imageName);
-            return new EmptyResponse(202, uploadHeaders(repo, imageName, upload));
+            return new EmptyResponse(202, uploadHeaders(repo, imageName, upload, request));
         } catch (IOException e) {
             log.error("Failed to start an upload for {}", imageName, e);
             return DockerErrors.error(500, "UNKNOWN", "Failed to initiate upload");
@@ -766,9 +827,9 @@ public class DockerRequestHandler implements FormatRequestHandler {
         }
         try {
             if (!upload.append(request.getInputStream(), chunkStart(request))) {
-                return outOfOrder(repo, imageName, upload);
+                return outOfOrder(repo, imageName, upload, request);
             }
-            return new EmptyResponse(202, uploadHeaders(repo, imageName, upload));
+            return new EmptyResponse(202, uploadHeaders(repo, imageName, upload, request));
         } catch (IOException e) {
             log.warn("Blob chunk for upload {} broke off: {}", uploadUuid, e.getMessage());
             return DockerErrors.error(500, "UNKNOWN", "Failed to process blob chunk");
@@ -796,7 +857,7 @@ public class DockerRequestHandler implements FormatRequestHandler {
             HttpServletRequest request) {
         try {
             if (!upload.append(request.getInputStream(), chunkStart(request))) {
-                return outOfOrder(repo, imageName, upload);
+                return outOfOrder(repo, imageName, upload, request);
             }
         } catch (IOException e) {
             log.warn("Last chunk for upload {} broke off: {}", upload.id(), e.getMessage());
@@ -811,7 +872,7 @@ public class DockerRequestHandler implements FormatRequestHandler {
             assets.storeBlob(repo, imageName, digest, upload.file(), origin(request));
             log.info("Docker blob upload complete: repo={} image={} digest={} size={}",
                     repo.name(), imageName, digest, upload.length());
-            return blobCreated(repo, imageName, digest);
+            return blobCreated(repo, imageName, digest, request);
         } catch (IOException e) {
             log.error("Failed to complete blob upload {}", upload.id(), e);
             return DockerErrors.error(500, "UNKNOWN", "Failed to complete blob upload");
@@ -820,20 +881,21 @@ public class DockerRequestHandler implements FormatRequestHandler {
         }
     }
 
-    private static FormatResponse blobCreated(RepositoryConfig repo, String imageName, String digest) {
+    private static FormatResponse blobCreated(
+            RepositoryConfig repo, String imageName, String digest, HttpServletRequest request) {
         String blobPath = DockerAssets.blobPath(imageName, digest);
         return new CreatedResponse(blobPath, Map.of(
                 "Docker-Content-Digest", digest,
                 "Docker-Distribution-API-Version", "registry/2.0",
-                "Location", "/repository/" + repo.name() + "/" + blobPath));
+                "Location", location(repo, request, blobPath)));
     }
 
     private static Map<String, String> uploadHeaders(
-            RepositoryConfig repo, String imageName, DockerUploads.Upload upload) {
+            RepositoryConfig repo, String imageName, DockerUploads.Upload upload, HttpServletRequest request) {
         return Map.of(
                 "Docker-Upload-UUID", upload.id(),
                 "Docker-Distribution-API-Version", "registry/2.0",
-                "Location", "/repository/" + repo.name() + "/v2/" + imageName + "/blobs/uploads/" + upload.id(),
+                "Location", location(repo, request, "v2/" + imageName + "/blobs/uploads/" + upload.id()),
                 "Range", "0-" + Math.max(0, upload.length() - 1));
     }
 
@@ -844,9 +906,10 @@ public class DockerRequestHandler implements FormatRequestHandler {
         return range.matches() ? Optional.of(Long.valueOf(range.group(1))) : Optional.empty();
     }
 
-    private static FormatResponse outOfOrder(RepositoryConfig repo, String imageName, DockerUploads.Upload upload) {
+    private static FormatResponse outOfOrder(
+            RepositoryConfig repo, String imageName, DockerUploads.Upload upload, HttpServletRequest request) {
         return DockerErrors.error(416, "BLOB_UPLOAD_INVALID", "chunk does not continue the upload",
-                uploadHeaders(repo, imageName, upload));
+                uploadHeaders(repo, imageName, upload, request));
     }
 
     private static FormatResponse uploadUnknown() {

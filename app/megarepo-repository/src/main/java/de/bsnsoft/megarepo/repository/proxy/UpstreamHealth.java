@@ -1,7 +1,5 @@
 package de.bsnsoft.megarepo.repository.proxy;
 
-import org.springframework.stereotype.Component;
-
 import java.net.ConnectException;
 import java.net.UnknownHostException;
 import java.net.http.HttpConnectTimeoutException;
@@ -20,10 +18,12 @@ import javax.net.ssl.SSLException;
  * <p>Clients often do not notice: what is in the cache is still delivered, and a group asks
  * its next member. So somebody has to be told who can do something about it.
  *
+ * <p>Unlike {@link UpstreamAvailability}, which feeds it and only asks whether anybody is there,
+ * this includes upstreams that answer with an error or refuse the login.
+ *
  * <p>Kept in memory, by each instance for itself. After a start nothing is known until the
  * first request, and that is what {@link #NONE} says.
  */
-@Component
 public class UpstreamHealth {
 
     public static final Status NONE = new Status(null, null, null);

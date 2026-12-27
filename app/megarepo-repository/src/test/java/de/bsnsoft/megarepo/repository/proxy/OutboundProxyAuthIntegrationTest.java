@@ -23,6 +23,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -30,12 +31,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * authenticating forward proxy (HTTP/1.1, plain proxying) that answers 407 until the
  * client presents correct Basic credentials, then serves the response.
  *
- * <p>This exercises the full 407-then-200 flow through the JDK HttpClient's
- * {@code AuthenticationFilter} with the {@code ProxyAuthenticator} wired in by
- * {@code megarepo.outbound-proxy.*}. The CONNECT/tunneling path (https upstreams)
- * is not covered here because it would require a TLS-terminating test setup; the
- * {@code jdk.http.auth.tunneling.disabledSchemes} handling for that path is asserted
- * in {@link RemoteHttpClientOutboundProxyTest}.
+ * <p>Upstreams that want a login of their own, and https upstreams, are covered by
+ * {@link UpstreamLoginTest}.
  */
 class OutboundProxyAuthIntegrationTest {
 
@@ -43,11 +40,9 @@ class OutboundProxyAuthIntegrationTest {
     private static final String PASSWORD = "pr0xy-s3cret";
 
     private MiniAuthProxy proxy;
-    private String originalTunnelingSchemes;
 
     @BeforeEach
     void startProxy() throws IOException {
-        originalTunnelingSchemes = System.getProperty("jdk.http.auth.tunneling.disabledSchemes");
         proxy = new MiniAuthProxy(USERNAME, PASSWORD);
         proxy.start();
     }
@@ -55,20 +50,15 @@ class OutboundProxyAuthIntegrationTest {
     @AfterEach
     void stopProxy() {
         proxy.close();
-        if (originalTunnelingSchemes == null) {
-            System.clearProperty("jdk.http.auth.tunneling.disabledSchemes");
-        } else {
-            System.setProperty("jdk.http.auth.tunneling.disabledSchemes", originalTunnelingSchemes);
-        }
     }
 
     private RemoteHttpClient clientWith(OutboundProxyProperties props) {
         return new RemoteHttpClient(
-                Duration.ofSeconds(5), Duration.ofSeconds(5), "MegaRepo/test", 0, props);
+                Duration.ofSeconds(5), Duration.ofSeconds(5), "MegaRepo/test", 0, props, LocalUpstreams.allowed());
     }
 
     @Test
-    void fetchThroughAuthenticatedProxy_handles407ThenSucceeds() throws Exception {
+    void fetchThroughAuthenticatedProxy_logsInWithTheFirstRequest() throws Exception {
         var props = new OutboundProxyProperties(
                 true, "127.0.0.1", proxy.port(), USERNAME, PASSWORD, List.of());
         RemoteHttpClient client = clientWith(props);
@@ -81,8 +71,7 @@ class OutboundProxyAuthIntegrationTest {
         assertEquals(200, response.statusCode());
         assertEquals("proxied-content", new String(response.body().readAllBytes(), StandardCharsets.UTF_8));
 
-        // The proxy must have challenged once (407) and then accepted Basic credentials.
-        assertTrue(proxy.unauthorizedRequests.get() >= 1, "proxy should have sent at least one 407");
+        assertEquals(0, proxy.unauthorizedRequests.get());
         assertEquals(1, proxy.authorizedRequests.get());
         String expected = "Basic " + Base64.getEncoder()
                 .encodeToString((USERNAME + ":" + PASSWORD).getBytes(StandardCharsets.UTF_8));
@@ -141,17 +130,16 @@ class OutboundProxyAuthIntegrationTest {
     }
 
     @Test
-    void fetchWithoutCredentials_surfaces407ToCaller() throws Exception {
+    void fetchWithoutCredentials_saysWhatIsMissing() {
         var props = new OutboundProxyProperties(
                 true, "127.0.0.1", proxy.port(), null, null, List.of());
         RemoteHttpClient client = clientWith(props);
 
-        RemoteHttpClient.RemoteResponse response =
-                client.fetch("http://upstream.invalid/org/example/artifact-1.0.jar", Map.of());
-
-        // No credentials configured -> the proxy's 407 is passed through (the
-        // pre-existing customer symptom, now fixable via megarepo.outbound-proxy.*).
-        assertEquals(407, response.statusCode());
+        // No credentials configured: the error names the proxy, so that nobody looks for
+        // the mistake at the upstream.
+        IOException refusal = assertThrows(IOException.class,
+                () -> client.fetch("http://upstream.invalid/org/example/artifact-1.0.jar", Map.of()));
+        assertEquals("The HTTP proxy does not accept its login (status 407)", refusal.getMessage());
     }
 
     @Test

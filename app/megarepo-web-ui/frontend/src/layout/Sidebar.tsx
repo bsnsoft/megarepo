@@ -39,6 +39,7 @@ const adminSections: SidebarSection[] = [
     children: [
       { to: '/admin/users', icon: 'users', label: 'Users' },
       { to: '/admin/roles', icon: 'shield', label: 'Roles' },
+      { to: '/admin/repository-permissions', icon: 'key', label: 'Repository Permissions' },
       { to: '/admin/ldap', icon: 'server', label: 'LDAP' },
       { to: '/admin/ssl', icon: 'lock', label: 'SSL Certificates' },
       { to: '/admin/anonymous', icon: 'eye', label: 'Anonymous Access' },

@@ -1,4 +1,10 @@
-import { useId, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from 'react';
+import {
+  useId,
+  type InputHTMLAttributes,
+  type ReactNode,
+  type SelectHTMLAttributes,
+  type TextareaHTMLAttributes,
+} from 'react';
 
 const CONTROL =
   'rounded-md border bg-white px-2.5 py-1.5 text-sm text-gray-900 placeholder:text-gray-400 disabled:bg-gray-50 disabled:text-gray-500';
@@ -50,6 +56,10 @@ export function Field({ label, hint, error, optional = false, className = '', ch
 
 export function TextInput({ className = 'w-full', type = 'text', ...rest }: InputHTMLAttributes<HTMLInputElement>) {
   return <input type={type} className={`${controlClass(!!rest['aria-invalid'])} ${className}`} {...rest} />;
+}
+
+export function TextArea({ className = 'w-full', ...rest }: TextareaHTMLAttributes<HTMLTextAreaElement>) {
+  return <textarea className={`${controlClass(!!rest['aria-invalid'])} ${className}`} {...rest} />;
 }
 
 export function Select({ className = 'w-full', ...rest }: SelectHTMLAttributes<HTMLSelectElement>) {

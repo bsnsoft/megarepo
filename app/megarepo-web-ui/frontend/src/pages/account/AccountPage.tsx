@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { api } from '../../api/client';
+import { useAuth } from '../../auth/AuthContext';
 import { decodeTokenClaims } from '../../auth/jwt';
 import Badge, { type BadgeVariant } from '../../components/Badge';
 import Button from '../../components/Button';
@@ -23,6 +24,8 @@ const STATUS: Record<string, { label: string; variant: BadgeVariant }> = {
 
 export default function AccountPage() {
   const profile = useLoad(() => api.get<ApiUser>('/security/users/me'), []);
+  // The key is the token of the session, so a new session has a new one.
+  const [session, setSession] = useState(0);
   return (
     <Page narrow title="Account" description="Your profile, your password and the key for your tools.">
       <Loadable source={profile} what="your profile">
@@ -49,9 +52,9 @@ export default function AccountPage() {
                   </p>
                 </Card>
               ) : (
-                <PasswordCard />
+                <PasswordCard onChanged={() => setSession((count) => count + 1)} />
               )}
-              <ApiKeyCard />
+              <ApiKeyCard key={session} />
             </div>
           );
         }}
@@ -144,8 +147,9 @@ function ProfileCard({ user, onSaved }: { user: ApiUser; onSaved: (user: ApiUser
 
 const NO_PASSWORDS = { current: '', next: '', repeated: '' };
 
-function PasswordCard() {
+function PasswordCard({ onChanged }: { onChanged: () => void }) {
   const { showToast } = useToast();
+  const { user, login } = useAuth();
   const [form, setForm] = useState(NO_PASSWORDS);
   const [errors, setErrors] = useState<Partial<typeof NO_PASSWORDS>>({});
   const [failure, setFailure] = useState<string | null>(null);
@@ -162,8 +166,12 @@ function PasswordCard() {
     setSaving(true);
     try {
       await api.put('/security/users/me/change-password', { currentPassword: form.current, password: form.next });
+      // The change has ended every session of the account, this one included. If the new one
+      // cannot be started, the next request leads to the login page.
+      await login(user?.username ?? '', form.next).catch(() => undefined);
       setForm(NO_PASSWORDS);
-      showToast('success', 'Password changed. Update it in your tools as well.');
+      onChanged();
+      showToast('success', 'Password changed. Update it, and the API key, in your tools as well.');
     } catch (error) {
       setFailure(errorMessage(error, 'The password could not be changed.'));
     } finally {

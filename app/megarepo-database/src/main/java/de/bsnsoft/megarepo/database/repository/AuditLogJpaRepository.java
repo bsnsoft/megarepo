@@ -11,6 +11,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 
 @Repository
 public interface AuditLogJpaRepository extends JpaRepository<AuditLogEntity, Long>, JpaSpecificationExecutor<AuditLogEntity> {
@@ -26,6 +27,29 @@ public interface AuditLogJpaRepository extends JpaRepository<AuditLogEntity, Lon
             + "WHERE a.timestamp > :since "
             + "AND a.userId IS NOT NULL AND a.userId <> 'anonymous'")
     int countDistinctActiveUsers(@Param("since") Instant since);
+
+    /** What somebody did in a repository, how often and when last. */
+    interface AccountActivity {
+        String getUserId();
+
+        String getAction();
+
+        String getRepository();
+
+        long getRequests();
+
+        Instant getLastAt();
+    }
+
+    /** Downloads, uploads and deletions since then, per account and repository. */
+    @Query("SELECT a.userId AS userId, a.action AS action, a.repository AS repository, "
+            + "COUNT(a) AS requests, MAX(a.timestamp) AS lastAt FROM AuditLogEntity a "
+            + "WHERE a.timestamp >= :since AND a.userId IS NOT NULL AND a.action IN ('DOWNLOAD', 'UPLOAD', 'DELETE') "
+            + "GROUP BY a.userId, a.action, a.repository")
+    List<AccountActivity> summarizeActivitySince(@Param("since") Instant since);
+
+    @Query("SELECT MIN(a.timestamp) FROM AuditLogEntity a")
+    Optional<Instant> findOldestTimestamp();
 
     /**
      * Deletes the oldest entries from before {@code cutoff}, at most {@code limit} of

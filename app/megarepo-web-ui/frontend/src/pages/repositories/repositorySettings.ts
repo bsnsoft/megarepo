@@ -9,6 +9,8 @@ export interface RepositorySettings {
   remoteUrl: string;
   cacheTtlMinutes: string;
   metadataCacheTtlMinutes: string;
+  /** The rule that decides which paths the upstream is asked for. Empty for every path. */
+  routingRule: string;
   username: string;
   /** The API never returns it. Blank means "keep the stored one". */
   password: string;
@@ -45,6 +47,7 @@ export function newSettings(format: string): RepositorySettings {
     remoteUrl: DEFAULT_REMOTES[format] ?? '',
     cacheTtlMinutes: CACHE_TTL,
     metadataCacheTtlMinutes: METADATA_CACHE_TTL,
+    routingRule: '',
     username: '',
     password: '',
     members: [],
@@ -69,6 +72,7 @@ export function settingsOf(repository: Repository): RepositorySettings {
     remoteUrl: text(proxy.remoteUrl, ''),
     cacheTtlMinutes: text(proxy.cacheTtlMinutes ?? proxy.contentMaxAge, CACHE_TTL),
     metadataCacheTtlMinutes: text(proxy.metadataCacheTtlMinutes ?? proxy.metadataMaxAge, METADATA_CACHE_TTL),
+    routingRule: text(proxy.routingRule, ''),
     username: text(proxy.username || block.username, ''),
     password: '',
     members: membersOf(repository),
@@ -151,6 +155,8 @@ export function attributesOf(
     cacheTtlMinutes: Number(settings.cacheTtlMinutes),
     metadataCacheTtlMinutes: Number(settings.metadataCacheTtlMinutes),
   };
+  // Empty takes the rule away; without the field the server would keep it.
+  if (settings.routingRule || stored) proxy.routingRule = settings.routingRule.trim();
   const username = settings.username.trim();
   if (username && stored?.inBlock) {
     proxy.authentication = { username, password: settings.password };

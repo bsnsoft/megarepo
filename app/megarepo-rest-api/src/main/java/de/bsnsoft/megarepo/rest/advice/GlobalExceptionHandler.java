@@ -7,6 +7,8 @@ import de.bsnsoft.megarepo.core.exception.ValidationException;
 import de.bsnsoft.megarepo.repository.firewall.FirewallBlockResponse;
 import de.bsnsoft.megarepo.repository.firewall.UploadBlockedException;
 import de.bsnsoft.megarepo.rest.dto.common.ErrorResponse;
+import de.bsnsoft.megarepo.security.auth.ratelimit.TooManyLoginAttemptsException;
+import de.bsnsoft.megarepo.security.rbac.RepositoryAccessDeniedException;
 import jakarta.validation.ConstraintViolationException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -24,7 +26,10 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.multipart.support.MissingServletRequestPartException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 
 import java.time.Instant;
 import java.util.ArrayList;
@@ -32,8 +37,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
-import org.springframework.http.HttpHeaders;
-import org.springframework.http.MediaType;
 
 @RestControllerAdvice
 public class GlobalExceptionHandler {
@@ -124,6 +127,12 @@ public class GlobalExceptionHandler {
         return buildResponse(HttpStatus.FORBIDDEN, "Forbidden", "Access denied");
     }
 
+    @ExceptionHandler(RepositoryAccessDeniedException.class)
+    public ResponseEntity<ErrorResponse> handleRepositoryAccessDenied(RepositoryAccessDeniedException ex) {
+        log.warn("Repository access denied: {}", ex.getMessage());
+        return buildResponse(HttpStatus.FORBIDDEN, "Forbidden", ex.getMessage());
+    }
+
     @ExceptionHandler(org.springframework.security.access.AccessDeniedException.class)
     public ResponseEntity<ErrorResponse> handleSpringAccessDenied(
             org.springframework.security.access.AccessDeniedException ex) {
@@ -192,12 +201,35 @@ public class GlobalExceptionHandler {
                 HttpStatus.CONFLICT, "Conflict", "Resource already exists or violates a constraint");
     }
 
+    // --- 413 Content Too Large ---
+
+    /**
+     * Beyond {@code spring.servlet.multipart.max-file-size} or {@code max-request-size}. The
+     * parts are only read when a controller asks for them, so it arrives here.
+     */
+    @ExceptionHandler(MaxUploadSizeExceededException.class)
+    public ResponseEntity<ErrorResponse> handleUploadTooLarge(MaxUploadSizeExceededException ex) {
+        log.warn("Upload refused: {}", ex.getMessage());
+        return buildResponse(
+                HttpStatus.CONTENT_TOO_LARGE, "Content Too Large", "The upload is larger than this server accepts");
+    }
+
     // --- 415 Unsupported Media Type ---
 
     @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
     public ResponseEntity<ErrorResponse> handleMediaTypeNotSupported(HttpMediaTypeNotSupportedException ex) {
         log.warn("Unsupported media type: {}", ex.getMessage());
         return buildResponse(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "Unsupported Media Type", ex.getMessage());
+    }
+
+    // --- 429 Too Many Requests ---
+
+    @ExceptionHandler(TooManyLoginAttemptsException.class)
+    public ResponseEntity<ErrorResponse> handleTooManyLoginAttempts(TooManyLoginAttemptsException ex) {
+        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                .header(HttpHeaders.RETRY_AFTER, String.valueOf(ex.retryAfterSeconds()))
+                .body(new ErrorResponse(
+                        HttpStatus.TOO_MANY_REQUESTS.value(), "Too Many Requests", ex.getMessage(), Instant.now()));
     }
 
     // --- 500 Internal Server Error (catch-all) ---

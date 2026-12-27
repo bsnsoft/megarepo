@@ -6,6 +6,8 @@ import Badge from '../../components/Badge';
 import ConfirmDialog from '../../components/ConfirmDialog';
 import { useToast } from '../../components/Toast';
 import type { RoleXO } from '../../types/api';
+import PrivilegeEditor from './permissions/PrivilegeEditor';
+import RepositoryPermissionsNotice from './permissions/RepositoryPermissionsNotice';
 
 type RoleRow = RoleXO & Record<string, unknown>;
 
@@ -21,7 +23,7 @@ const emptyRoleForm: CreateRoleForm = {
   id: '',
   name: '',
   description: '',
-  privileges: [''],
+  privileges: [],
   roles: [],
 };
 
@@ -69,21 +71,6 @@ export default function RolesPage() {
     setCreateOpen(true);
   }
 
-  function addPrivilege() {
-    setCreateForm({ ...createForm, privileges: [...createForm.privileges, ''] });
-  }
-
-  function removePrivilege(index: number) {
-    const updated = createForm.privileges.filter((_, i) => i !== index);
-    setCreateForm({ ...createForm, privileges: updated.length > 0 ? updated : [''] });
-  }
-
-  function updatePrivilege(index: number, value: string) {
-    const updated = [...createForm.privileges];
-    updated[index] = value;
-    setCreateForm({ ...createForm, privileges: updated });
-  }
-
   function toggleNestedRole(roleId: string) {
     setCreateForm((prev) => ({
       ...prev,
@@ -102,7 +89,6 @@ export default function RolesPage() {
       showToast('error', 'Role name is required');
       return;
     }
-    const cleanPrivileges = createForm.privileges.filter((p) => p.trim() !== '');
 
     setSaving(true);
     try {
@@ -110,7 +96,7 @@ export default function RolesPage() {
         id: createForm.id.trim(),
         name: createForm.name.trim(),
         description: createForm.description.trim(),
-        privileges: cleanPrivileges,
+        privileges: createForm.privileges,
         roles: createForm.roles,
       });
       showToast('success', `Role "${createForm.name}" created`);
@@ -144,29 +130,8 @@ export default function RolesPage() {
     setEditForm({
       name: role.name,
       description: role.description || '',
-      privileges: role.privileges.length > 0 ? [...role.privileges] : [''],
+      privileges: [...role.privileges],
       roles: [...role.roles],
-    });
-  }
-
-  function addEditPrivilege() {
-    setEditForm((prev) => prev ? { ...prev, privileges: [...prev.privileges, ''] } : prev);
-  }
-
-  function removeEditPrivilege(index: number) {
-    setEditForm((prev) => {
-      if (!prev) return prev;
-      const updated = prev.privileges.filter((_, i) => i !== index);
-      return { ...prev, privileges: updated.length > 0 ? updated : [''] };
-    });
-  }
-
-  function updateEditPrivilege(index: number, value: string) {
-    setEditForm((prev) => {
-      if (!prev) return prev;
-      const updated = [...prev.privileges];
-      updated[index] = value;
-      return { ...prev, privileges: updated };
     });
   }
 
@@ -189,7 +154,6 @@ export default function RolesPage() {
       showToast('error', 'Role name is required');
       return;
     }
-    const cleanPrivileges = editForm.privileges.filter((p) => p.trim() !== '');
 
     setEditSaving(true);
     try {
@@ -197,7 +161,7 @@ export default function RolesPage() {
         id: editTarget.id,
         name: editForm.name.trim(),
         description: editForm.description.trim(),
-        privileges: cleanPrivileges,
+        privileges: editForm.privileges,
         roles: editForm.roles,
       });
       showToast('success', `Role "${editForm.name}" updated`);
@@ -302,6 +266,8 @@ export default function RolesPage() {
         </button>
       </div>
 
+      <RepositoryPermissionsNotice />
+
       <div className="bg-white rounded-lg border border-gray-200 overflow-hidden">
         <DataTable
           columns={columns}
@@ -328,7 +294,7 @@ export default function RolesPage() {
           onClick={() => setCreateOpen(false)}
         >
           <div
-            className="bg-white rounded-lg p-6 w-[540px] max-w-[90vw] max-h-[85vh] overflow-y-auto shadow-lg"
+            className="bg-white rounded-lg p-6 w-[720px] max-w-[90vw] max-h-[85vh] overflow-y-auto shadow-lg"
             onClick={(e) => e.stopPropagation()}
           >
             <h3 className="text-lg font-semibold text-gray-950 mb-1">Create Role</h3>
@@ -368,39 +334,10 @@ export default function RolesPage() {
                 />
               </div>
 
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1.5">Privileges</label>
-                <div className="space-y-2">
-                  {createForm.privileges.map((privilege, idx) => (
-                    <div key={idx} className="flex gap-2">
-                      <input
-                        type="text"
-                        value={privilege}
-                        onChange={(e) => updatePrivilege(idx, e.target.value)}
-                        placeholder="e.g. admin-all, maven-deploy"
-                        className="flex-1 px-3 py-2 border border-gray-300 rounded-md text-sm text-gray-700 bg-white placeholder:text-gray-400 focus:outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600 transition-colors font-mono"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => removePrivilege(idx)}
-                        className="inline-flex items-center px-3 py-2 bg-white border border-gray-200 hover:bg-red-50 text-gray-500 hover:text-red-600 text-sm rounded-md transition-colors"
-                        title="Remove privilege"
-                      >
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                          <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
-                        </svg>
-                      </button>
-                    </div>
-                  ))}
-                </div>
-                <button
-                  type="button"
-                  onClick={addPrivilege}
-                  className="mt-2 inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-blue-600 hover:text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-md transition-colors"
-                >
-                  + Add Privilege
-                </button>
-              </div>
+              <PrivilegeEditor
+                initial={createForm.privileges}
+                onChange={(privileges) => setCreateForm((prev) => ({ ...prev, privileges }))}
+              />
 
               {existingRoles.length > 0 && (
                 <div>
@@ -452,7 +389,7 @@ export default function RolesPage() {
           onClick={() => { setEditTarget(null); setEditForm(null); }}
         >
           <div
-            className="bg-white rounded-lg p-6 w-[540px] max-w-[90vw] max-h-[85vh] overflow-y-auto shadow-lg"
+            className="bg-white rounded-lg p-6 w-[720px] max-w-[90vw] max-h-[85vh] overflow-y-auto shadow-lg"
             onClick={(e) => e.stopPropagation()}
           >
             <h3 className="text-lg font-semibold text-gray-950 mb-1">Edit Role</h3>
@@ -483,39 +420,11 @@ export default function RolesPage() {
                 />
               </div>
 
-              <div>
-                <label className="block text-sm font-medium text-gray-700 mb-1.5">Privileges</label>
-                <div className="space-y-2">
-                  {editForm.privileges.map((privilege, idx) => (
-                    <div key={idx} className="flex gap-2">
-                      <input
-                        type="text"
-                        value={privilege}
-                        onChange={(e) => updateEditPrivilege(idx, e.target.value)}
-                        placeholder="e.g. admin-all, maven-deploy"
-                        style={{ border: '1px solid #d1d5db', borderRadius: '0.375rem', padding: '0.5rem 0.75rem', flex: 1, fontSize: '0.875rem', color: '#374151', backgroundColor: '#fff', outline: 'none', fontFamily: 'monospace' }}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => removeEditPrivilege(idx)}
-                        className="inline-flex items-center px-3 py-2 bg-white border border-gray-200 hover:bg-red-50 text-gray-500 hover:text-red-600 text-sm rounded-md transition-colors"
-                        title="Remove privilege"
-                      >
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                          <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
-                        </svg>
-                      </button>
-                    </div>
-                  ))}
-                </div>
-                <button
-                  type="button"
-                  onClick={addEditPrivilege}
-                  className="mt-2 inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-blue-600 hover:text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-md transition-colors"
-                >
-                  + Add Privilege
-                </button>
-              </div>
+              <PrivilegeEditor
+                key={editTarget.id}
+                initial={editForm.privileges}
+                onChange={(privileges) => setEditForm((prev) => (prev ? { ...prev, privileges } : prev))}
+              />
 
               {existingRoles.filter((r) => r.id !== editTarget.id).length > 0 && (
                 <div>

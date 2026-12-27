@@ -37,10 +37,10 @@ export default function Page({ title, badges, description, actions, back, narrow
       )}
       <div className="mb-5 flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
         <div className="min-w-0">
-          <h1 className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xl font-semibold text-gray-950 break-words">
-            <span className="min-w-0 break-words">{title}</span>
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+            <h1 className="min-w-0 break-words text-xl font-semibold text-gray-950">{title}</h1>
             {badges}
-          </h1>
+          </div>
           {description && <div className="mt-1 text-sm text-gray-500">{description}</div>}
         </div>
         {actions && <div className="flex flex-wrap gap-2">{actions}</div>}

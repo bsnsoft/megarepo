@@ -43,7 +43,7 @@ repositories:
   - name: maven-public
     format: maven2
     type: GROUP
-    members: [maven-central, maven-releases, maven-snapshots]
+    members: [maven-releases, maven-snapshots, maven-central]
 
   # npm
   - name: npm-proxy
@@ -56,7 +56,7 @@ repositories:
   - name: npm-public
     format: npm
     type: GROUP
-    members: [npm-proxy, npm-hosted]
+    members: [npm-hosted, npm-proxy]
 
   # PyPI
   - name: pypi-proxy
@@ -69,7 +69,7 @@ repositories:
   - name: pypi-public
     format: pypi
     type: GROUP
-    members: [pypi-proxy, pypi-hosted]
+    members: [pypi-hosted, pypi-proxy]
 
   # NuGet
   - name: nuget-proxy
@@ -82,7 +82,7 @@ repositories:
   - name: nuget-public
     format: nuget
     type: GROUP
-    members: [nuget-proxy, nuget-hosted]
+    members: [nuget-hosted, nuget-proxy]
 
   # Raw
   - name: raw-hosted
@@ -100,7 +100,7 @@ repositories:
   - name: docker-public
     format: docker
     type: GROUP
-    members: [docker-hub-proxy, docker-hosted]`,
+    members: [docker-hosted, docker-hub-proxy]`,
   },
   java: {
     label: 'Java Team (Maven only)',
@@ -120,7 +120,7 @@ repositories:
   - name: maven-public
     format: maven2
     type: GROUP
-    members: [maven-central, maven-releases, maven-snapshots]`,
+    members: [maven-releases, maven-snapshots, maven-central]`,
   },
   python: {
     label: 'Python Team (PyPI only)',
@@ -137,7 +137,7 @@ repositories:
   - name: pypi-public
     format: pypi
     type: GROUP
-    members: [pypi-proxy, pypi-hosted]`,
+    members: [pypi-hosted, pypi-proxy]`,
   },
 };
 

@@ -50,6 +50,9 @@ scrape_configs:
 | `megarepo_artifacts_uploads_total` | Counter | Files received from clients |
 | `megarepo_proxy_cache_hits_total` | Counter | Requests to a proxy repository answered from its cache |
 | `megarepo_proxy_cache_misses_total` | Counter | Files a proxy repository fetched from upstream, because they were not cached or had expired |
+| `megarepo_proxy_upstream_unavailable` | Gauge | By `repository`: 1 while requests skip the upstream of a proxy repository because it cannot be reached |
+| `megarepo_proxy_upstream_slow` | Gauge | By `repository`: 1 while groups ask the upstream only for what none of their other members has, because it took too long to answer |
+| `megarepo_proxy_upstream_skipped_total` | Counter | By `repository`: requests that did not go to an unreachable upstream |
 
 The counters start at 0 with every start of the application, and each instance counts its
 own requests.
@@ -61,6 +64,8 @@ own requests.
   asked it. A file the upstream does not have is neither, and so is an expired copy that is
   served because the upstream cannot be reached.
 
+The upstream metrics of a repository appear with the first request to its upstream.
+
 ### JVM and Spring Boot Metrics (auto-provided)
 
 | Metric | Description |
@@ -71,12 +76,16 @@ own requests.
 | `hikaricp_connections_idle` | Idle database connections |
 | `http_server_requests_seconds_*` | HTTP request duration (count, sum and maximum; buckets see below) |
 | `process_cpu_usage` | Process CPU usage |
-| `disk_free_bytes` | Free disk space |
+| `disk_free_bytes`, `disk_total_bytes` | Free and total disk space, by `path` |
 
 The panel "HTTP Request Duration (p95)" and the alert `MegaRepoSlowResponses` below need
 `http_server_requests_seconds_bucket`. These histogram buckets are off by default, because
 they add about 70 series per endpoint and status. Switch them on with the environment variable
 `MANAGEMENT_METRICS_DISTRIBUTION_PERCENTILESHISTOGRAM_HTTP_SERVER_REQUESTS=true`.
+
+The disk metrics are about the working directory of the application. In a container that is not
+the volume with the artifacts, so tell MegaRepo to watch that for the alert `MegaRepoStorageHigh`:
+`MANAGEMENT_METRICS_SYSTEM_DISKSPACE_PATHS=/opt/megarepo/data`. Blob stores in S3 are not covered.
 
 ## Grafana Dashboard
 
@@ -223,13 +232,13 @@ groups:
   - name: megarepo
     rules:
       - alert: MegaRepoStorageHigh
-        expr: megarepo_storage_bytes / disk_total_bytes > 0.8
+        expr: disk_free_bytes{job="megarepo"} / disk_total_bytes{job="megarepo"} < 0.2
         for: 10m
         labels:
           severity: warning
         annotations:
-          summary: "MegaRepo storage usage above 80%"
-          description: "Storage usage is {{ $value | humanizePercentage }}. Consider cleanup policies or expanding storage."
+          summary: "Less than 20% of the MegaRepo disk is free"
+          description: "{{ $value | humanizePercentage }} of {{ $labels.path }} is free. Consider cleanup policies or expanding storage."
 
       - alert: MegaRepoHighErrorRate
         expr: |
@@ -241,6 +250,15 @@ groups:
         annotations:
           summary: "MegaRepo error rate above 1%"
           description: "HTTP 5xx error rate is {{ $value | humanizePercentage }} over the last 5 minutes."
+
+      - alert: MegaRepoUpstreamUnavailable
+        expr: megarepo_proxy_upstream_unavailable == 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Upstream of {{ $labels.repository }} is unavailable"
+          description: "Proxy repository {{ $labels.repository }} has been serving only cached artifacts for 5 minutes."
 
       - alert: MegaRepoSlowResponses
         expr: |

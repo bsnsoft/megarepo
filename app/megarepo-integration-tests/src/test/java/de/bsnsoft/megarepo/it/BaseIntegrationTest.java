@@ -3,22 +3,28 @@ package de.bsnsoft.megarepo.it;
 import de.bsnsoft.megarepo.app.MegaRepoApplication;
 import de.bsnsoft.megarepo.database.entity.BlobStoreEntity;
 import de.bsnsoft.megarepo.database.entity.RepositoryEntity;
+import de.bsnsoft.megarepo.database.entity.RoleEntity;
+import de.bsnsoft.megarepo.database.entity.UserEntity;
 import de.bsnsoft.megarepo.database.repository.AnonymousAccessJpaRepository;
 import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.database.repository.BlobStoreJpaRepository;
 import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
 import de.bsnsoft.megarepo.database.repository.NegativeCacheJpaRepository;
 import de.bsnsoft.megarepo.database.repository.RepositoryJpaRepository;
+import de.bsnsoft.megarepo.database.repository.RoleJpaRepository;
 import de.bsnsoft.megarepo.database.repository.UserJpaRepository;
-import de.bsnsoft.megarepo.security.auth.JwtTokenProvider;
+import de.bsnsoft.megarepo.security.auth.AccessTokens;
+import de.bsnsoft.megarepo.security.rbac.AccessChangedEvent;
 import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.resttestclient.TestRestTemplate;
 import org.springframework.boot.resttestclient.autoconfigure.AutoConfigureTestRestTemplate;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpHeaders;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -30,6 +36,7 @@ import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -60,7 +67,7 @@ import java.util.UUID;
  */
 @AutoConfigureTestRestTemplate
 @SpringBootTest(
-        classes = MegaRepoApplication.class,
+        classes = {MegaRepoApplication.class, LocalUpstreams.class},
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @ActiveProfiles("test")
 public abstract class BaseIntegrationTest {
@@ -73,6 +80,8 @@ public abstract class BaseIntegrationTest {
      * chosen one yet. A database left over from an earlier run already has it.
      */
     protected static final String ADMIN_PASSWORD = "integration-test-admin";
+
+    private static final String DEPLOYER = "it-deployer";
 
     /**
      * Context-scoped working directory. Deliberately NOT a JUnit {@code @TempDir}:
@@ -140,10 +149,16 @@ public abstract class BaseIntegrationTest {
     protected UserJpaRepository userJpaRepository;
 
     @Autowired
+    private RoleJpaRepository roleJpaRepository;
+
+    @Autowired
     protected AnonymousAccessJpaRepository anonymousAccessJpaRepository;
 
     @Autowired
-    private JwtTokenProvider jwtTokenProvider;
+    private AccessTokens accessTokens;
+
+    @Autowired
+    private ApplicationEventPublisher eventPublisher;
 
     @Autowired
     private PlatformTransactionManager transactionManager;
@@ -156,10 +171,39 @@ public abstract class BaseIntegrationTest {
         return baseUrl() + "/repository/" + repoName + "/" + path;
     }
 
-    /** Headers of a logged-in, non-administrative account. Anonymous access only reads. */
+    /**
+     * Headers of an account that may do everything with the content of repositories, but is no
+     * administrator. Anonymous access only reads.
+     */
     protected HttpHeaders accountHeaders() {
+        if (!roleJpaRepository.existsById(DEPLOYER)) {
+            var role = new RoleEntity();
+            role.setId(DEPLOYER);
+            role.setName(DEPLOYER);
+            role.setPrivileges(Set.of("nx-repository-view-*-*-*"));
+            role.setCreatedAt(Instant.now());
+            role.setUpdatedAt(Instant.now());
+            roleJpaRepository.save(role);
+            // Written past the services, which would have said so. Without it, roles that an
+            // earlier test has loaded stay as they are for half a minute.
+            eventPublisher.publishEvent(new AccessChangedEvent());
+        }
+        UserEntity deployer = userJpaRepository.findById(DEPLOYER).orElseGet(() -> {
+            var created = new UserEntity();
+            created.setUserId(DEPLOYER);
+            created.setFirstName("CI");
+            created.setLastName("Deployer");
+            created.setEmail("it-deployer@example.com");
+            created.setPasswordHash("!no-password");
+            created.setCreatedAt(Instant.now());
+            created.setUpdatedAt(Instant.now());
+            created.setRoles(Set.of(DEPLOYER));
+            return userJpaRepository.save(created);
+        });
         HttpHeaders headers = new HttpHeaders();
-        headers.setBearerAuth(jwtTokenProvider.generateAccessToken("it-deployer", Set.of("nx-viewer")));
+        headers.setBearerAuth(accessTokens
+                .issueFor(new UsernamePasswordAuthenticationToken(deployer.getUserId(), null, List.of()))
+                .orElseThrow());
         return headers;
     }
 

@@ -72,11 +72,11 @@ class GhsaApiClientTest {
         var request = http.lastRequest();
         assertEquals(
                 Optional.of("Bearer ghp_secret_token"),
-                request.headers().firstValue("Authorization"));
+                Optional.ofNullable(request.headers().get("Authorization")));
         assertEquals(
-                Optional.of("application/vnd.github+json"), request.headers().firstValue("Accept"));
+                Optional.of("application/vnd.github+json"), Optional.ofNullable(request.headers().get("Accept")));
         assertEquals(
-                Optional.of("2022-11-28"), request.headers().firstValue("X-GitHub-Api-Version"));
+                Optional.of("2022-11-28"), Optional.ofNullable(request.headers().get("X-GitHub-Api-Version")));
         assertFalse(request.uri().toString().contains("ghp_secret_token"));
     }
 
@@ -172,7 +172,7 @@ class GhsaApiClientTest {
     }
 
     private GhsaApiClient client(GhsaProperties properties) {
-        return new GhsaApiClient(() -> http, properties, "MegaRepo/test");
+        return new GhsaApiClient(http, properties, "MegaRepo/test");
     }
 
     private static GhsaProperties properties(String token) {

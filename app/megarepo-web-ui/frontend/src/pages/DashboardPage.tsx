@@ -3,8 +3,8 @@ import { Link } from 'react-router-dom';
 import { api } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import Button, { LinkButton } from '../components/Button';
+import { NoRepositories } from '../components/CreateRepositoryButton';
 import DataTable from '../components/DataTable';
-import EmptyState from '../components/EmptyState';
 import Icon, { type IconName } from '../components/Icon';
 import Loadable from '../components/Loadable';
 import LoadingSpinner from '../components/LoadingSpinner';
@@ -52,17 +52,7 @@ export default function DashboardPage() {
                   pageSize={12}
                   rowHref={(repository) => `/browse/${encodeURIComponent(repository.name)}`}
                   searchPlaceholder="Filter by name or format"
-                  emptyMessage={
-                    <EmptyState
-                      title="No repositories yet"
-                      description="Create the first one, or start with a preset for Java, Python or everything."
-                      action={
-                        <LinkButton to="/admin/repositories/create" variant="primary">
-                          Create Repository
-                        </LinkButton>
-                      }
-                    />
-                  }
+                  emptyMessage={<NoRepositories />}
                 />
               )}
             </Loadable>

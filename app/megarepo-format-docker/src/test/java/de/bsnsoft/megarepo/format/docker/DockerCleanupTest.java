@@ -133,6 +133,8 @@ class DockerCleanupTest extends DockerRegistryTest {
         assertThat(pull("app", fallbackTag)).isEmpty();
         assertThat(pull("app", fallbackTag + ".sig")).isEmpty();
 
+        // The pulls above are noted in the background. The last one must not arrive after the update.
+        awaitDownloadNoted("v2/app/manifests/" + fallbackTag + ".sig");
         jdbc.update("UPDATE assets SET last_downloaded = now() - INTERVAL '100 days'");
         cleanUp(NOT_DOWNLOADED_FOR_30_DAYS);
         assertThat(paths()).noneMatch(path -> path.contains("/manifests/"));

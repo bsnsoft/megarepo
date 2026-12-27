@@ -9,5 +9,8 @@ dependencies {
     implementation(libs.commons.codec)
     implementation(platform(libs.aws.sdk.bom))
     implementation(libs.aws.sdk.s3)
+    // The HTTP client the SDK uses anyway, to give it the network settings of the instance.
+    implementation(libs.aws.sdk.apache5.client)
+    implementation(libs.httpclient5)
     testImplementation(libs.spring.boot.starter.test)
 }

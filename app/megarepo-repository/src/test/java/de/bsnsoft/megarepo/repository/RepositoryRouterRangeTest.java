@@ -15,6 +15,7 @@ import de.bsnsoft.megarepo.repository.firewall.FirewallDownloadObserver;
 import de.bsnsoft.megarepo.repository.firewall.FirewallEnforcementService;
 import de.bsnsoft.megarepo.repository.group.GroupHandler;
 import de.bsnsoft.megarepo.repository.nvd.NvdFirewallService;
+import de.bsnsoft.megarepo.repository.routing.RoutingRules;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -63,7 +64,7 @@ class RepositoryRouterRangeTest {
         router = new RepositoryRouter(
                 repositories, formats, mock(GroupHandler.class), auditService, mock(ActivityBroadcaster.class),
                 nvdFirewall, mock(FirewallDownloadObserver.class), mock(FirewallEnforcementService.class),
-                FirewallBlockProperties.defaults());
+                FirewallBlockProperties.defaults(), mock(RoutingRules.class));
         var user = new TestingAuthenticationToken("user", "password", "ROLE_USER");
         SecurityContextHolder.getContext().setAuthentication(user);
     }

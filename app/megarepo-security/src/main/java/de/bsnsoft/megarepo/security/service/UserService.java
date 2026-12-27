@@ -3,7 +3,10 @@ package de.bsnsoft.megarepo.security.service;
 import de.bsnsoft.megarepo.core.security.UserStatus;
 import de.bsnsoft.megarepo.database.entity.UserEntity;
 import de.bsnsoft.megarepo.database.repository.UserJpaRepository;
+import de.bsnsoft.megarepo.database.repository.UserJpaRepository.DirectoryRole;
 import de.bsnsoft.megarepo.security.PublishedCredentials;
+import de.bsnsoft.megarepo.security.auth.ratelimit.LoginRateLimiter;
+import de.bsnsoft.megarepo.security.rbac.AccessChangedEvent;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
@@ -15,8 +18,10 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 @Service
 public class UserService {
@@ -32,14 +37,17 @@ public class UserService {
     private final UserJpaRepository userJpaRepository;
     private final PasswordEncoder passwordEncoder;
     private final ApplicationEventPublisher eventPublisher;
+    private final LoginRateLimiter rateLimiter;
 
     public UserService(
             UserJpaRepository userJpaRepository,
             PasswordEncoder passwordEncoder,
-            ApplicationEventPublisher eventPublisher) {
+            ApplicationEventPublisher eventPublisher,
+            LoginRateLimiter rateLimiter) {
         this.userJpaRepository = userJpaRepository;
         this.passwordEncoder = passwordEncoder;
         this.eventPublisher = eventPublisher;
+        this.rateLimiter = rateLimiter;
     }
 
     /**
@@ -121,6 +129,7 @@ public class UserService {
         entity.setCreatedAt(now);
         entity.setUpdatedAt(now);
 
+        eventPublisher.publishEvent(new AccessChangedEvent());
         return userJpaRepository.save(entity);
     }
 
@@ -138,11 +147,20 @@ public class UserService {
         entity.setFirstName(firstName);
         entity.setLastName(lastName);
         entity.setEmail(email);
-        entity.setStatus(UserStatus.parse(status).name());
+        UserStatus newStatus = UserStatus.parse(status);
+        if (newStatus == UserStatus.LOCKED || newStatus == UserStatus.DISABLED) {
+            // For good, not only until the account is unlocked again.
+            entity.invalidateTokens();
+        }
+        entity.setStatus(newStatus.name());
         entity.setRoles(roles);
         entity.setUpdatedAt(Instant.now());
 
-        return userJpaRepository.save(entity);
+        UserEntity saved = userJpaRepository.save(entity);
+        // A role that is taken away here and given again later is one assigned by hand.
+        userJpaRepository.forgetDirectoryRolesNotHeld(userId);
+        eventPublisher.publishEvent(new AccessChangedEvent());
+        return saved;
     }
 
     @Transactional
@@ -151,6 +169,7 @@ public class UserService {
             throw new IllegalArgumentException("User not found: " + userId);
         }
         userJpaRepository.deleteById(userId);
+        eventPublisher.publishEvent(new AccessChangedEvent());
     }
 
     @Transactional
@@ -182,7 +201,7 @@ public class UserService {
                 .findById(userId)
                 .orElseThrow(() -> new IllegalArgumentException("User not found: " + userId));
 
-        if (!passwordEncoder.matches(currentPassword, entity.getPasswordHash())) {
+        if (!isPassword(entity.getUserId(), currentPassword, entity.getPasswordHash())) {
             throw new IllegalArgumentException("Current password is incorrect");
         }
 
@@ -195,6 +214,9 @@ public class UserService {
      * <p>Refusing the current password is what gives {@code CHANGE_PASSWORD} its
      * meaning: the status is lifted here, so accepting the same password again would
      * lift it without anything having changed.
+     *
+     * <p>All tokens of the account end. A password is often changed because somebody
+     * else knows it, and they may have logged in with it.
      */
     private void setNewPassword(UserEntity entity, String newPassword) {
         requireUnpublishedPassword(newPassword);
@@ -203,6 +225,7 @@ public class UserService {
         }
 
         entity.setPasswordHash(passwordEncoder.encode(newPassword));
+        entity.invalidateTokens();
         entity.setUpdatedAt(Instant.now());
 
         if (UserStatus.CHANGE_PASSWORD.name().equals(entity.getStatus())) {
@@ -211,6 +234,7 @@ public class UserService {
 
         userJpaRepository.save(entity);
         eventPublisher.publishEvent(new PasswordChangedEvent(entity.getUserId()));
+        eventPublisher.publishEvent(new AccessChangedEvent());
     }
 
     private static void requireUnpublishedPassword(String password) {
@@ -237,8 +261,24 @@ public class UserService {
                 .findById(userId)
                 .map(UserEntity::getPasswordHash)
                 .filter(hash -> hash != null && !hash.isBlank())
-                .map(hash -> passwordEncoder.matches(password, hash))
+                .map(hash -> isPassword(userId, password, hash))
                 .orElse(false);
+    }
+
+    /** Counted like a login, so that a session somebody has taken over is no way to guess the password. */
+    private boolean isPassword(String userId, String password, String hash) {
+        LoginRateLimiter.Attempt attempt = rateLimiter.confirmation(userId, password);
+        if (!passwordEncoder.matches(password, hash)) {
+            return false;
+        }
+        attempt.succeeded(userId);
+        return true;
+    }
+
+    /** The roles accounts have from their groups in a directory, by the name of the account. */
+    public Map<String, List<String>> rolesFromDirectory() {
+        return userJpaRepository.findDirectoryRoles().stream().collect(Collectors.groupingBy(
+                DirectoryRole::getUserId, Collectors.mapping(DirectoryRole::getRoleId, Collectors.toList())));
     }
 
     public List<UserEntity> findAll() {

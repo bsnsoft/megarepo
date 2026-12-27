@@ -19,12 +19,19 @@ import de.bsnsoft.megarepo.repository.AssetService;
 import de.bsnsoft.megarepo.repository.AuditService;
 import de.bsnsoft.megarepo.repository.ComponentAssetFinder;
 import de.bsnsoft.megarepo.repository.ComponentService;
+import de.bsnsoft.megarepo.repository.group.GroupMemberResolver;
+import de.bsnsoft.megarepo.repository.proxy.ProxySettingsValidator;
+import de.bsnsoft.megarepo.repository.proxy.UpstreamAvailability;
 import de.bsnsoft.megarepo.search.SearchResult;
 import de.bsnsoft.megarepo.search.SearchService;
 import de.bsnsoft.megarepo.security.SecurityConfig;
 import de.bsnsoft.megarepo.security.auth.AnonymousAccessFilter;
 import de.bsnsoft.megarepo.security.auth.JwtAuthenticationFilter;
 import de.bsnsoft.megarepo.security.auth.ratelimit.LoginRateLimitFilter;
+import de.bsnsoft.megarepo.security.auth.ratelimit.LoginRateLimiter;
+import de.bsnsoft.megarepo.security.rbac.AccessData;
+import de.bsnsoft.megarepo.security.rbac.RepositoryAccess;
+import de.bsnsoft.megarepo.security.rbac.RepositoryAuthorization;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -206,6 +213,7 @@ class ArtifactDeletionAuthorizationTest {
     @DisplayName("nx-admin still deletes")
     void adminCanDelete() throws Exception {
         var entity = new RepositoryEntity();
+        entity.setId(UUID.randomUUID());
         entity.setName(REPO_NAME);
         when(repositoryRepo.findByName(REPO_NAME)).thenReturn(Optional.of(entity));
         when(componentService.deleteComponentWithAssets(COMPONENT_ID)).thenReturn(true);
@@ -262,6 +270,7 @@ class ArtifactDeletionAuthorizationTest {
     @DisplayName("a non-admin still lists and reads repositories")
     void nonAdminKeepsRepositoryReads() throws Exception {
         var entity = new RepositoryEntity();
+        entity.setId(UUID.randomUUID());
         entity.setName(REPO_NAME);
         entity.setAttributes(Map.of());
         when(repositoryRepo.findAll()).thenReturn(List.of(entity));
@@ -286,6 +295,7 @@ class ArtifactDeletionAuthorizationTest {
     @DisplayName("a non-admin still creates and updates repositories, as before this change")
     void nonAdminKeepsRepositoryProvisioning() throws Exception {
         var entity = new RepositoryEntity();
+        entity.setId(UUID.randomUUID());
         entity.setName(REPO_NAME);
         entity.setType("HOSTED");
         entity.setAttributes(Map.of());
@@ -343,6 +353,7 @@ class ArtifactDeletionAuthorizationTest {
     @DisplayName("a non-admin still browses components and assets and searches")
     void nonAdminKeepsBrowseAndSearch() throws Exception {
         var entity = new RepositoryEntity();
+        entity.setId(UUID.randomUUID());
         entity.setName(REPO_NAME);
         entity.setType("HOSTED");
         when(repositoryRepo.findByName(REPO_NAME)).thenReturn(Optional.of(entity));
@@ -389,18 +400,22 @@ class ArtifactDeletionAuthorizationTest {
                 AssetJpaRepository assetRepo,
                 FormatRegistry formatRegistry) {
             return new RepositoryController(
-                    repositoryRepo, blobStoreRepo, groupMemberRepo, componentRepo, assetRepo, formatRegistry);
+                    repositoryRepo, blobStoreRepo, groupMemberRepo, componentRepo, assetRepo, formatRegistry,
+                    new RepositoryAccess(mock(AccessData.class), null, null, null),
+                    mock(UpstreamAvailability.class), mock(ProxySettingsValidator.class));
         }
 
         @Bean
         ComponentController componentController(
                 ComponentJpaRepository componentRepo,
                 RepositoryJpaRepository repositoryRepo,
-                GroupMemberJpaRepository groupMemberRepo,
+                RepositoryConfigService configService,
                 ComponentService componentService,
                 ComponentViews componentViews) {
             return new ComponentController(
-                    componentRepo, repositoryRepo, groupMemberRepo, componentService, componentViews);
+                    componentRepo, repositoryRepo, configService, new GroupMemberResolver(configService),
+                    componentService, componentViews,
+                    new RepositoryAccess(mock(AccessData.class), null, null, null));
         }
 
         @Bean
@@ -411,7 +426,9 @@ class ArtifactDeletionAuthorizationTest {
         @Bean
         AssetController assetController(
                 AssetJpaRepository assetRepo, RepositoryJpaRepository repositoryRepo, AssetService assetService) {
-            return new AssetController(assetRepo, repositoryRepo, assetService);
+            return new AssetController(
+                    assetRepo, repositoryRepo, assetService,
+                    new RepositoryAccess(mock(AccessData.class), null, null, null));
         }
 
         @Bean
@@ -427,11 +444,13 @@ class ArtifactDeletionAuthorizationTest {
         @Bean
         SearchController searchController(
                 RepositoryJpaRepository repositoryRepo,
-                GroupMemberJpaRepository groupMemberRepo,
+                RepositoryConfigService configService,
                 ComponentViews componentViews) {
             SearchService searchService = mock(SearchService.class);
             when(searchService.searchComponents(any())).thenReturn(new SearchResult<>(List.of(), null, 0));
-            return new SearchController(searchService, repositoryRepo, groupMemberRepo, componentViews);
+            return new SearchController(
+                    searchService, repositoryRepo, configService, new GroupMemberResolver(configService),
+                    componentViews, new RepositoryAccess(mock(AccessData.class), null, null, null));
         }
 
         @Bean
@@ -489,6 +508,12 @@ class ArtifactDeletionAuthorizationTest {
             return mock(ActivityBroadcaster.class);
         }
 
+        /** Permissions per repository are not enforced here; RepositoryPermissionMatrixTest is about them. */
+        @Bean
+        RepositoryAuthorization repositoryAuthorization() {
+            return new RepositoryAuthorization(mock(AccessData.class), null, null, null, null, null, "docker-hosted");
+        }
+
         @Bean
         JwtAuthenticationFilter jwtAuthenticationFilter() {
             return new JwtAuthenticationFilter(null);
@@ -501,7 +526,7 @@ class ArtifactDeletionAuthorizationTest {
 
         @Bean
         LoginRateLimitFilter loginRateLimitFilter() {
-            return new LoginRateLimitFilter(null);
+            return new LoginRateLimitFilter(mock(LoginRateLimiter.class));
         }
 
         /** See {@link OperationalAdminAuthorizationTest.TestConfig}. */

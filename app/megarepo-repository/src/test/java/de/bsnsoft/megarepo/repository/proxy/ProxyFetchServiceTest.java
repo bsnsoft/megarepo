@@ -5,8 +5,12 @@ import de.bsnsoft.megarepo.core.format.ComponentCoordinates;
 import de.bsnsoft.megarepo.core.format.FormatResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.ContentResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.ErrorResponse;
+import de.bsnsoft.megarepo.core.format.FormatResponse.ErrorResponseWithHeaders;
+import de.bsnsoft.megarepo.core.format.FormatResponse.NotFoundResponse;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.core.repository.RepositoryType;
+import de.bsnsoft.megarepo.core.storage.Blob;
+import de.bsnsoft.megarepo.core.storage.BlobProperties;
 import de.bsnsoft.megarepo.core.storage.BlobRef;
 import de.bsnsoft.megarepo.core.storage.BlobStore;
 import de.bsnsoft.megarepo.database.entity.AssetEntity;
@@ -15,37 +19,60 @@ import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
 import de.bsnsoft.megarepo.repository.AuditService;
 import de.bsnsoft.megarepo.storage.BlobStoreManager;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.DataIntegrityViolationException;
 
 import java.io.ByteArrayInputStream;
+import java.io.EOFException;
+import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
+import java.io.SequenceInputStream;
+import java.net.ConnectException;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.HexFormat;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
-import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.timeout;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -73,13 +100,15 @@ class ProxyFetchServiceTest {
     @Mock
     private AuditService auditService;
 
-    @Mock
-    private BlobStore blobStore;
+    private final InMemoryBlobStore blobStore = new InMemoryBlobStore();
 
     @Mock
     private ComponentCoordinateExtractor extractor;
 
-    private final UpstreamHealth upstreamHealth = new UpstreamHealth();
+    private final AtomicLong clock = new AtomicLong();
+
+    private final UpstreamAvailability availability =
+            new UpstreamAvailability(Duration.ofSeconds(30), new SimpleMeterRegistry(), clock::get);
 
     private ProxyFetchService service;
 
@@ -91,19 +120,20 @@ class ProxyFetchServiceTest {
      * fetch. Used by {@link #awaitCoalescing(Thread, Duration)} to observe that a concurrent
      * request really is waiting rather than fetching. Rename it there, rename it here.
      */
-    private static final String COALESCING_METHOD = "awaitAndBuildResponse";
+    private static final String COALESCING_METHOD = "awaitOutcome";
 
     @BeforeEach
     void setUp() {
         service = new ProxyFetchService(
                 remoteHttpClient,
+                availability,
                 assetRepository,
                 componentRepository,
                 blobStoreManager,
                 negativeCacheService,
                 blacklistService,
                 auditService,
-                upstreamHealth);
+                Duration.ofSeconds(30));
     }
 
     @Test
@@ -120,16 +150,13 @@ class ProxyFetchServiceTest {
         when(remoteHttpClient.fetch(eq(REMOTE_URL + "/" + path), any())).thenReturn(remoteResponse);
 
         when(blobStoreManager.get("default")).thenReturn(blobStore);
-        BlobRef blobRef = new BlobRef("default", "blob-abc");
-        when(blobStore.store(any(InputStream.class), anyLong(), any())).thenReturn(blobRef);
 
         var coords = new ComponentCoordinates("com.example", "artifact", "1.0", Map.of());
         when(extractor.extractFromPath(path)).thenReturn(Optional.of(coords));
 
         var component = createComponent();
-        when(componentRepository.findByRepositoryIdAndNamespaceAndNameAndVersion(
-                        REPO_ID, "com.example", "artifact", "1.0"))
-                .thenReturn(Optional.of(component));
+        when(componentRepository.findOrCreate(REPO_ID, "maven2", "com.example", "artifact", "1.0"))
+                .thenReturn(component);
 
         when(assetRepository.findByRepositoryIdAndPath(REPO_ID, path)).thenReturn(Optional.empty());
         when(assetRepository.save(any(AssetEntity.class))).thenAnswer(inv -> inv.getArgument(0));
@@ -147,7 +174,7 @@ class ProxyFetchServiceTest {
     }
 
     @Test
-    void remote404_storesNegativeCache_returns404Error() throws IOException {
+    void remote404_storesNegativeCache_returnsNotFound() throws IOException {
         RepositoryConfig repo = createProxyRepo();
         String path = "com/example/missing/1.0/missing-1.0.jar";
 
@@ -162,8 +189,7 @@ class ProxyFetchServiceTest {
         Optional<FormatResponse> result = service.fetchAndCache(repo, path, extractor);
 
         assertTrue(result.isPresent());
-        assertInstanceOf(ErrorResponse.class, result.get());
-        assertEquals(404, ((ErrorResponse) result.get()).statusCode());
+        assertInstanceOf(NotFoundResponse.class, result.get());
         verify(negativeCacheService).cacheNegativeResult(REPO_ID, path, 1440);
     }
 
@@ -214,8 +240,6 @@ class ProxyFetchServiceTest {
         when(remoteHttpClient.fetch(eq(REMOTE_URL + "/" + path), any())).thenReturn(remoteResponse);
 
         when(blobStoreManager.get("default")).thenReturn(blobStore);
-        BlobRef blobRef = new BlobRef("default", "blob-xyz");
-        when(blobStore.store(any(InputStream.class), anyLong(), any())).thenReturn(blobRef);
 
         when(extractor.extractFromPath(path)).thenReturn(Optional.empty());
         when(assetRepository.findByRepositoryIdAndPath(REPO_ID, path)).thenReturn(Optional.empty());
@@ -310,7 +334,7 @@ class ProxyFetchServiceTest {
     }
 
     @Test
-    void status404WithNullBody_returns404_doesNotThrowNpe() throws IOException {
+    void status404WithNullBody_returnsNotFound_doesNotThrowNpe() throws IOException {
         RepositoryConfig repo = createProxyRepo();
         String path = "com/example/missing/1.0/missing-1.0.jar";
 
@@ -324,8 +348,7 @@ class ProxyFetchServiceTest {
         Optional<FormatResponse> result = service.fetchAndCache(repo, path, extractor);
 
         assertTrue(result.isPresent());
-        assertInstanceOf(ErrorResponse.class, result.get());
-        assertEquals(404, ((ErrorResponse) result.get()).statusCode());
+        assertInstanceOf(NotFoundResponse.class, result.get());
         verify(negativeCacheService).cacheNegativeResult(REPO_ID, path, 1440);
     }
 
@@ -386,8 +409,7 @@ class ProxyFetchServiceTest {
         Optional<FormatResponse> result = service.fetchAndCache(repo, path, extractor);
 
         assertTrue(result.isPresent());
-        assertInstanceOf(ErrorResponse.class, result.get());
-        assertEquals(404, ((ErrorResponse) result.get()).statusCode());
+        assertInstanceOf(NotFoundResponse.class, result.get());
         verify(negativeCacheService, never()).cacheNegativeResult(any(), anyString(), anyInt());
     }
 
@@ -416,8 +438,6 @@ class ProxyFetchServiceTest {
         });
 
         when(blobStoreManager.get("default")).thenReturn(blobStore);
-        BlobRef blobRef = new BlobRef("default", "blob-abc");
-        when(blobStore.store(any(InputStream.class), anyLong(), any())).thenReturn(blobRef);
         when(extractor.extractFromPath(path)).thenReturn(Optional.empty());
         when(assetRepository.findByRepositoryIdAndPath(REPO_ID, path)).thenReturn(Optional.empty());
         when(assetRepository.save(any(AssetEntity.class))).thenAnswer(inv -> inv.getArgument(0));
@@ -465,7 +485,7 @@ class ProxyFetchServiceTest {
     }
 
     /**
-     * Blocks until {@code thread} has entered {@code ProxyFetchService.awaitAndBuildResponse},
+     * Blocks until {@code thread} has entered {@code ProxyFetchService.awaitOutcome},
      * i.e. until it has passed {@code putIfAbsent}, found the in-flight future of the first
      * request and started waiting on it. That frame is only reachable from the coalescing branch,
      * so its presence proves the two requests really do overlap - which is what the "fetched
@@ -477,17 +497,440 @@ class ProxyFetchServiceTest {
             if (thread.getState() == Thread.State.TERMINATED) {
                 throw new IllegalStateException("Second request finished before it could coalesce");
             }
-            for (StackTraceElement frame : thread.getStackTrace()) {
-                if (ProxyFetchService.class.getName().equals(frame.getClassName())
-                        && COALESCING_METHOD.equals(frame.getMethodName())) {
-                    return;
-                }
+            if (isCoalescing(thread)) {
+                return;
             }
             Thread.sleep(1);
         }
         throw new IllegalStateException(
                 "Second request never reached ProxyFetchService." + COALESCING_METHOD
                         + " (thread state: " + thread.getState() + ")");
+    }
+
+    @Test
+    void storedContentIsServedWithTheChecksumsOfWhatWasStored() throws IOException {
+        RepositoryConfig repo = createProxyRepo();
+        givenUpstream(repo, "lib.jar", new ByteArrayInputStream("jar-content".getBytes()), -1);
+
+        var response = (ContentResponse) service.fetchAndCache(repo, "lib.jar", null).orElseThrow();
+
+        assertEquals("jar-content", new String(response.content().readAllBytes()));
+        assertEquals(11, response.contentLength());
+        assertEquals(sha1("jar-content"), response.checksums().get("sha1"));
+
+        var saved = ArgumentCaptor.forClass(AssetEntity.class);
+        verify(assetRepository).save(saved.capture());
+        assertEquals(response.checksums().get("sha256"), saved.getValue().getChecksumSha256());
+        assertEquals(11L, saved.getValue().getSize());
+    }
+
+    @Test
+    void transferThatBreaksOff_isAnUpstreamError_andNothingIsStored() throws IOException {
+        RepositoryConfig repo = createProxyRepo();
+        givenUpstream(repo, "lib.jar", brokenAfter(100_000), 1_000_000);
+
+        FormatResponse response = service.fetchAndCache(repo, "lib.jar", null).orElseThrow();
+
+        assertInstanceOf(ErrorResponse.class, response);
+        assertEquals(502, ((ErrorResponse) response).statusCode());
+        assertEquals(0, blobStore.count(), "half an artifact must not become a blob");
+        verify(assetRepository, never()).save(any(AssetEntity.class));
+    }
+
+    @Test
+    void stalledTransfer_isReportedAsTimeout() throws IOException {
+        RepositoryConfig repo = createProxyRepo();
+        givenUpstream(repo, "lib.jar", new InputStream() {
+            @Override
+            public int read() throws IOException {
+                throw new UpstreamTimeoutException("Upstream sent nothing for 30000 ms", null);
+            }
+        }, 1_000);
+
+        var response = (ErrorResponse) service.fetchAndCache(repo, "lib.jar", null).orElseThrow();
+
+        assertEquals(502, response.statusCode());
+        assertTrue(response.message().contains("timeout"), response.message());
+        assertEquals(0, blobStore.count());
+    }
+
+    @Test
+    void assetThatCannotBeRecorded_leavesNoBlobBehind() throws IOException {
+        RepositoryConfig repo = createProxyRepo();
+        givenUpstream(repo, "lib.jar", new ByteArrayInputStream("jar-content".getBytes()), 11);
+        when(assetRepository.save(any(AssetEntity.class))).thenThrow(new IllegalStateException("database is gone"));
+
+        assertThrows(IllegalStateException.class, () -> service.fetchAndCache(repo, "lib.jar", null));
+
+        assertEquals(0, blobStore.count());
+    }
+
+    @Test
+    void assetRowInsertedByAnotherRequest_isUpdatedInstead() throws IOException {
+        RepositoryConfig repo = createProxyRepo();
+        givenUpstream(repo, "lib.jar", new ByteArrayInputStream("jar-content".getBytes()), 11);
+        var existing = new AssetEntity();
+        existing.setId(UUID.randomUUID());
+        when(assetRepository.findByRepositoryIdAndPath(REPO_ID, "lib.jar"))
+                .thenReturn(Optional.empty(), Optional.of(existing));
+        when(assetRepository.save(any(AssetEntity.class)))
+                .thenThrow(new DataIntegrityViolationException("assets_repository_id_path_key"))
+                .thenAnswer(inv -> inv.getArgument(0));
+
+        assertInstanceOf(ContentResponse.class, service.fetchAndCache(repo, "lib.jar", null).orElseThrow());
+
+        verify(assetRepository).save(existing);
+        assertNotNull(existing.getBlobRef());
+    }
+
+    /**
+     * 3 GB cannot be held in a byte array, whatever the heap: the old code failed here
+     * with an OutOfMemoryError. The store below only counts, so this takes a moment.
+     */
+    @Test
+    void artifactLargerThanAnyByteArray_isStreamed() throws IOException {
+        long size = 3L * 1024 * 1024 * 1024;
+        RepositoryConfig repo = createProxyRepo();
+        givenUpstream(repo, "huge.bin", new ZeroStream(size), size);
+        var ref = new BlobRef("default", "huge");
+        BlobStore counting = mock(BlobStore.class);
+        when(blobStoreManager.get("default")).thenReturn(counting);
+        when(counting.store(any(InputStream.class), eq(size), any())).thenAnswer(inv -> {
+            long stored = inv.getArgument(0, InputStream.class).transferTo(OutputStream.nullOutputStream());
+            assertEquals(size, stored);
+            return ref;
+        });
+        when(counting.get(ref)).thenReturn(Optional.of(new Blob(ref, InputStream.nullInputStream(),
+                new BlobProperties(size, "application/octet-stream", Map.of(), Instant.now(), Map.of()))));
+
+        var response = (ContentResponse) service.fetchAndCache(repo, "huge.bin", null).orElseThrow();
+
+        assertEquals(size, response.contentLength());
+    }
+
+    @Test
+    void waitingRequests_eachReadTheirOwnCopyOfTheStoredBlob() throws Exception {
+        RepositoryConfig repo = createProxyRepo();
+        byte[] content = "jar-content".repeat(10_000).getBytes();
+        var gate = new CountDownLatch(1);
+        givenUpstream(repo, "lib.jar", gated(gate, content), content.length);
+
+        ExecutorService executor = Executors.newFixedThreadPool(20);
+        try {
+            List<Future<byte[]>> results = new ArrayList<>();
+            List<Thread> threads = new CopyOnWriteArrayList<>();
+            for (int i = 0; i < 20; i++) {
+                results.add(executor.submit(() -> {
+                    threads.add(Thread.currentThread());
+                    var response = (ContentResponse) service.fetchAndCache(repo, "lib.jar", null).orElseThrow();
+                    return response.content().readAllBytes();
+                }));
+            }
+            awaitCoalescingOfAllBut(1, threads, 20);
+            gate.countDown();
+
+            for (Future<byte[]> result : results) {
+                assertArrayEquals(content, result.get(10, TimeUnit.SECONDS));
+            }
+        } finally {
+            executor.shutdownNow();
+        }
+        verify(remoteHttpClient, times(1)).fetch(anyString(), any());
+        assertEquals(1, blobStore.count());
+    }
+
+    @Test
+    void waitingTooLong_asksTheClientToComeBack_insteadOfClaimingNotFound() throws Exception {
+        service = new ProxyFetchService(remoteHttpClient, availability, assetRepository, componentRepository,
+                blobStoreManager, negativeCacheService, blacklistService, auditService, Duration.ofMillis(50));
+        RepositoryConfig repo = createProxyRepo();
+        var gate = new CountDownLatch(1);
+        var started = new CountDownLatch(1);
+        when(negativeCacheService.isEnabled(repo)).thenReturn(false);
+        when(blobStoreManager.get("default")).thenReturn(blobStore);
+        when(remoteHttpClient.fetch(anyString(), any())).thenAnswer(inv -> {
+            started.countDown();
+            return new RemoteHttpClient.RemoteResponse(200, gated(gate, new byte[10]), 10, "application/zip");
+        });
+
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            Future<Optional<FormatResponse>> fetching =
+                    executor.submit(() -> service.fetchAndCache(repo, "lib.jar", null));
+            assertTrue(started.await(10, TimeUnit.SECONDS));
+
+            FormatResponse waited = service.fetchAndCache(repo, "lib.jar", null).orElseThrow();
+
+            assertInstanceOf(ErrorResponseWithHeaders.class, waited);
+            assertEquals(503, ((ErrorResponseWithHeaders) waited).statusCode());
+            assertEquals("30", ((ErrorResponseWithHeaders) waited).headers().get("Retry-After"));
+            assertTrue(waited.isServerError(), "handlers fall back to a stale copy, groups go on searching");
+
+            // The same through the other entry point
+            assertTrue(service.fetchFromUrl(repo, "lib.jar", "https://cdn.example.com/lib.jar", null).isServerError());
+
+            gate.countDown();
+            assertInstanceOf(ContentResponse.class, fetching.get(10, TimeUnit.SECONDS).orElseThrow());
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void rewriter_runsOnce_andItsResultIsWhatIsCached() throws IOException {
+        RepositoryConfig repo = createProxyRepo();
+        givenUpstream(repo, "simple/numpy", new ByteArrayInputStream("upstream".getBytes()), 8);
+        var runs = new AtomicInteger();
+
+        var response = (ContentResponse) service.fetchAndCache(repo, "simple/numpy", null,
+                ProxyFetchService.FetchOptions.rewriting(document -> {
+                    runs.incrementAndGet();
+                    return new ProxyFetchService.RewrittenDocument(
+                            (new String(document) + " rewritten").getBytes(), "text/html;charset=utf-8");
+                })).orElseThrow();
+
+        assertEquals("upstream rewritten", new String(response.content().readAllBytes()));
+        assertEquals("text/html;charset=utf-8", response.contentType());
+        assertEquals(1, runs.get());
+        assertEquals(1, blobStore.count());
+    }
+
+    @Test
+    void failingRewriter_cachesTheUpstreamDocumentUnchanged() throws IOException {
+        RepositoryConfig repo = createProxyRepo();
+        givenUpstream(repo, "simple/numpy", new ByteArrayInputStream("upstream".getBytes()), 8);
+
+        var response = (ContentResponse) service.fetchAndCache(repo, "simple/numpy", null,
+                ProxyFetchService.FetchOptions.rewriting(document -> {
+                    throw new IllegalStateException("cannot store the mapping");
+                })).orElseThrow();
+
+        assertEquals("upstream", new String(response.content().readAllBytes()));
+    }
+
+    @Test
+    void failingNegativeCache_doesNotTurnANotFoundIntoAnError() throws IOException {
+        RepositoryConfig repo = createProxyRepo();
+        when(negativeCacheService.isEnabled(repo)).thenReturn(true);
+        when(negativeCacheService.getNegativeCacheTtl(repo)).thenReturn(60);
+        doThrow(new DataIntegrityViolationException("negative_cache_pkey"))
+                .when(negativeCacheService).cacheNegativeResult(REPO_ID, "missing.jar", 60);
+        when(remoteHttpClient.fetch(anyString(), any()))
+                .thenReturn(new RemoteHttpClient.RemoteResponse(404, InputStream.nullInputStream(), 0, "text/html"));
+
+        assertInstanceOf(NotFoundResponse.class, service.fetchAndCache(repo, "missing.jar", null).orElseThrow());
+    }
+
+    @Test
+    void unreachableUpstream_isAskedOnce_andTheOthersAreToldWhy() throws IOException {
+        RepositoryConfig repo = createProxyRepo();
+        when(negativeCacheService.isEnabled(repo)).thenReturn(false);
+        when(remoteHttpClient.fetch(anyString(), any())).thenThrow(new ConnectException("Connection refused"));
+
+        assertTrue(service.fetchAndCache(repo, "first.jar", null).orElseThrow().isServerError());
+        var skipped = (ErrorResponseWithHeaders) service.fetchAndCache(repo, "second.jar", null).orElseThrow();
+
+        assertEquals(502, skipped.statusCode());
+        assertEquals("The upstream of proxy repository '%s' is unavailable: the connection failed. Next try in 30 s."
+                .formatted(repo.name()), skipped.message());
+        verify(remoteHttpClient, times(1)).fetch(anyString(), any());
+    }
+
+    @Test
+    void downloadThatFallsSilent_countsAsUnreachable() throws IOException {
+        RepositoryConfig repo = createProxyRepo();
+        givenUpstream(repo, "lib.jar", new FilterInputStream(InputStream.nullInputStream()) {
+            @Override
+            public int read(byte[] buffer, int offset, int length) throws IOException {
+                throw new UpstreamTimeoutException("Upstream sent nothing", null);
+            }
+        }, 1000);
+
+        assertTrue(service.fetchAndCache(repo, "lib.jar", null).orElseThrow().isServerError());
+
+        assertEquals(Optional.of("it stopped sending in the middle of a download"),
+                availability.outageOf(repo.name()));
+    }
+
+    @Test
+    void hurriedRequest_doesNotWaitForARunningFetchThatGotNoAnswerYet() throws Exception {
+        RepositoryConfig repo = createProxyRepo();
+        var upstreamAnswers = new CountDownLatch(1);
+        var started = new CountDownLatch(1);
+        when(negativeCacheService.isEnabled(repo)).thenReturn(false);
+        when(blobStoreManager.get("default")).thenReturn(blobStore);
+        when(remoteHttpClient.fetch(anyString(), any())).thenAnswer(inv -> {
+            started.countDown();
+            assertTrue(upstreamAnswers.await(10, TimeUnit.SECONDS));
+            return new RemoteHttpClient.RemoteResponse(200, new ByteArrayInputStream(new byte[10]), 10, "text/plain");
+        });
+
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            Future<Optional<FormatResponse>> patient =
+                    executor.submit(() -> service.fetchAndCache(repo, "lib.jar", null));
+            assertTrue(started.await(10, TimeUnit.SECONDS));
+
+            var hurried = UpstreamPatience.limitedTo(
+                    Duration.ofMillis(50), () -> service.fetchAndCache(repo, "lib.jar", null).orElseThrow());
+
+            assertTrue(hurried.ranOut());
+            assertTrue(hurried.result().isServerError());
+
+            upstreamAnswers.countDown();
+            assertInstanceOf(ContentResponse.class, patient.get(10, TimeUnit.SECONDS).orElseThrow());
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void hurriedRequest_waitsForADownloadThatIsUnderWay() throws Exception {
+        RepositoryConfig repo = createProxyRepo();
+        byte[] content = "jar-content".getBytes();
+        var gate = new CountDownLatch(1);
+        givenUpstream(repo, "lib.jar", gated(gate, content), content.length);
+
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        try {
+            Future<?> first = executor.submit(() -> service.fetchAndCache(repo, "lib.jar", null));
+            verify(blobStoreManager, timeout(10_000)).get("default");
+            Future<UpstreamPatience.Attempt<FormatResponse>> hurried = executor.submit(() -> UpstreamPatience.limitedTo(
+                    Duration.ofMillis(50), () -> service.fetchAndCache(repo, "lib.jar", null).orElseThrow()));
+            Thread.sleep(300);
+            assertFalse(hurried.isDone(), "the upstream is answering, so patience does not run out");
+            gate.countDown();
+
+            assertInstanceOf(ContentResponse.class, hurried.get(10, TimeUnit.SECONDS).result());
+            assertFalse(hurried.get().ranOut());
+            first.get(10, TimeUnit.SECONDS);
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    /** The first request was in a hurry and gave up. The one that waited for it is not, and asks itself. */
+    @Test
+    void patientRequest_doesNotInheritThatAHurriedOneGaveUp() throws Exception {
+        RepositoryConfig repo = createProxyRepo();
+        var bothAreHere = new CountDownLatch(1);
+        when(negativeCacheService.isEnabled(repo)).thenReturn(false);
+        when(blobStoreManager.get("default")).thenReturn(blobStore);
+        when(remoteHttpClient.fetch(anyString(), any()))
+                .thenAnswer(inv -> {
+                    assertTrue(bothAreHere.await(10, TimeUnit.SECONDS));
+                    throw new UpstreamTooSlowException("No answer", null);
+                })
+                .thenAnswer(inv -> new RemoteHttpClient.RemoteResponse(
+                        200, new ByteArrayInputStream(new byte[10]), 10, "text/plain"));
+
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        try {
+            List<Thread> threads = new CopyOnWriteArrayList<>();
+            Future<UpstreamPatience.Attempt<FormatResponse>> hurried = executor.submit(() -> {
+                threads.add(Thread.currentThread());
+                return UpstreamPatience.limitedTo(
+                        Duration.ofSeconds(5), () -> service.fetchAndCache(repo, "lib.jar", null).orElseThrow());
+            });
+            verify(remoteHttpClient, timeout(10_000)).fetch(anyString(), any());
+            Future<Optional<FormatResponse>> patient = executor.submit(() -> {
+                threads.add(Thread.currentThread());
+                return service.fetchAndCache(repo, "lib.jar", null);
+            });
+            awaitCoalescingOfAllBut(1, threads, 2);
+            bothAreHere.countDown();
+
+            assertTrue(hurried.get(10, TimeUnit.SECONDS).ranOut());
+            assertInstanceOf(ContentResponse.class, patient.get(10, TimeUnit.SECONDS).orElseThrow());
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    private void givenUpstream(RepositoryConfig repo, String path, InputStream body, long contentLength)
+            throws IOException {
+        lenient().when(negativeCacheService.isEnabled(repo)).thenReturn(false);
+        lenient().when(blobStoreManager.get("default")).thenReturn(blobStore);
+        when(remoteHttpClient.fetch(eq(REMOTE_URL + "/" + path), any())).thenReturn(
+                new RemoteHttpClient.RemoteResponse(200, body, contentLength, "application/octet-stream"));
+    }
+
+    private static String sha1(String content) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-1").digest(content.getBytes()));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static InputStream brokenAfter(int bytes) {
+        return new SequenceInputStream(new ByteArrayInputStream(new byte[bytes]), new InputStream() {
+            @Override
+            public int read() throws IOException {
+                throw new EOFException("fixed content-length: 1000000, bytes received: " + bytes);
+            }
+        });
+    }
+
+    /** Delivers {@code content} once the gate opens. */
+    private static InputStream gated(CountDownLatch gate, byte[] content) {
+        return new FilterInputStream(new ByteArrayInputStream(content)) {
+            @Override
+            public int read(byte[] buffer, int offset, int length) throws IOException {
+                try {
+                    if (!gate.await(30, TimeUnit.SECONDS)) {
+                        throw new IOException("Gate was never opened");
+                    }
+                } catch (InterruptedException e) {
+                    throw new IOException(e);
+                }
+                return super.read(buffer, offset, length);
+            }
+        };
+    }
+
+    private static void awaitCoalescingOfAllBut(int fetching, List<Thread> threads, int total) throws Exception {
+        long deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos();
+        while (threads.stream().filter(ProxyFetchServiceTest::isCoalescing).count() < total - fetching) {
+            if (System.nanoTime() > deadline) {
+                throw new IllegalStateException("Not all requests are waiting");
+            }
+            Thread.sleep(1);
+        }
+    }
+
+    private static boolean isCoalescing(Thread thread) {
+        for (StackTraceElement frame : thread.getStackTrace()) {
+            if (ProxyFetchService.class.getName().equals(frame.getClassName())
+                    && COALESCING_METHOD.equals(frame.getMethodName())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** {@code size} zero bytes, without holding any of them. */
+    private static final class ZeroStream extends InputStream {
+        private long remaining;
+
+        ZeroStream(long size) {
+            this.remaining = size;
+        }
+
+        @Override
+        public int read() {
+            return remaining-- > 0 ? 0 : -1;
+        }
+
+        @Override
+        public int read(byte[] buffer, int offset, int length) {
+            if (remaining <= 0) {
+                return -1;
+            }
+            int count = (int) Math.min(length, remaining);
+            remaining -= count;
+            return count;
+        }
     }
 
     @Test
@@ -516,8 +959,6 @@ class ProxyFetchServiceTest {
                 .thenReturn(remoteResponse);
 
         when(blobStoreManager.get("default")).thenReturn(blobStore);
-        BlobRef blobRef = new BlobRef("default", "blob-xyz");
-        when(blobStore.store(any(InputStream.class), anyLong(), any())).thenReturn(blobRef);
         when(extractor.extractFromPath(path)).thenReturn(Optional.empty());
         when(assetRepository.findByRepositoryIdAndPath(REPO_ID, path)).thenReturn(Optional.empty());
         when(assetRepository.save(any(AssetEntity.class))).thenAnswer(inv -> inv.getArgument(0));
@@ -556,8 +997,6 @@ class ProxyFetchServiceTest {
                 .thenReturn(remoteResponse);
 
         when(blobStoreManager.get("default")).thenReturn(blobStore);
-        BlobRef blobRef = new BlobRef("default", "blob-xyz");
-        when(blobStore.store(any(InputStream.class), anyLong(), any())).thenReturn(blobRef);
         when(extractor.extractFromPath(path)).thenReturn(Optional.empty());
         when(assetRepository.findByRepositoryIdAndPath(REPO_ID, path)).thenReturn(Optional.empty());
         when(assetRepository.save(any(AssetEntity.class))).thenAnswer(inv -> inv.getArgument(0));
@@ -567,6 +1006,22 @@ class ProxyFetchServiceTest {
         assertTrue(result.isPresent());
         assertInstanceOf(ContentResponse.class, result.get());
         verify(remoteHttpClient).fetchWithAuth(anyString(), eq("nesteduser"), eq("nestedpass"), any());
+    }
+
+    /** A private PyPI index can link to files.pythonhosted.org, which is not to know its password. */
+    @Test
+    void fileOnAnotherServer_isFetchedWithoutTheLogin() throws IOException {
+        RepositoryConfig repo = new RepositoryConfig(
+                REPO_ID, "pypi-private", "pypi", RepositoryType.PROXY, true, "default",
+                Map.of("proxy", Map.of(
+                        "remoteUrl", "https://pypi.example.com/simple/", "username", "myuser", "password", "mypass")));
+        lenient().when(remoteHttpClient.fetch(anyString(), any())).thenReturn(
+                new RemoteHttpClient.RemoteResponse(404, InputStream.nullInputStream(), 0, "text/html"));
+
+        service.fetchFromUrl(repo, "packages/a.whl", "https://files.pythonhosted.org/packages/a.whl", null);
+
+        verify(remoteHttpClient).fetch(eq("https://files.pythonhosted.org/packages/a.whl"), any());
+        verify(remoteHttpClient, never()).fetchWithAuth(anyString(), anyString(), anyString(), any());
     }
 
     private RepositoryConfig createProxyRepo() {

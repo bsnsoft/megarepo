@@ -1,5 +1,6 @@
 package de.bsnsoft.megarepo.storage;
 
+import de.bsnsoft.megarepo.core.network.OutboundNetwork;
 import de.bsnsoft.megarepo.core.storage.BlobStore;
 import de.bsnsoft.megarepo.core.storage.BlobStoreMetrics;
 import de.bsnsoft.megarepo.core.storage.BlobStoreType;
@@ -18,9 +19,16 @@ public class BlobStoreManager {
 
     private final Map<String, BlobStore> stores = new ConcurrentHashMap<>();
     private final BlobStoreDirectories directories;
+    private final OutboundNetwork network;
 
+    /** Without settings for the network, for stores in directories. */
     public BlobStoreManager(BlobStoreDirectories directories) {
+        this(directories, new OutboundNetwork());
+    }
+
+    public BlobStoreManager(BlobStoreDirectories directories, OutboundNetwork network) {
         this.directories = directories;
+        this.network = network;
     }
 
     public BlobStore get(String name) {
@@ -34,7 +42,7 @@ public class BlobStoreManager {
     public BlobStore create(String name, BlobStoreType type, Map<String, Object> config) {
         BlobStore store = switch (type) {
             case FILE -> new FileBlobStore(name);
-            case S3 -> new S3BlobStore(name);
+            case S3 -> new S3BlobStore(name, network);
         };
         if (type == BlobStoreType.FILE) {
             config = new HashMap<>(config);

@@ -15,6 +15,7 @@ import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.database.repository.UserJpaRepository;
 import de.bsnsoft.megarepo.format.docker.DockerAssets;
 import de.bsnsoft.megarepo.format.docker.DockerComponents;
+import de.bsnsoft.megarepo.format.docker.DockerGroup;
 import de.bsnsoft.megarepo.format.docker.DockerProperties;
 import de.bsnsoft.megarepo.format.docker.DockerProxy;
 import de.bsnsoft.megarepo.format.docker.DockerRequestHandler;
@@ -29,15 +30,20 @@ import de.bsnsoft.megarepo.repository.firewall.FirewallDownloadObserver;
 import de.bsnsoft.megarepo.repository.firewall.FirewallEnforcementService;
 import de.bsnsoft.megarepo.repository.group.GroupHandler;
 import de.bsnsoft.megarepo.repository.nvd.NvdFirewallService;
+import de.bsnsoft.megarepo.repository.routing.RoutingRules;
 import de.bsnsoft.megarepo.rest.advice.GlobalExceptionHandler;
 import de.bsnsoft.megarepo.rest.controller.AuthController;
 import de.bsnsoft.megarepo.rest.controller.DockerV2Controller;
 import de.bsnsoft.megarepo.security.SecurityConfig;
+import de.bsnsoft.megarepo.security.auth.AccessTokens;
 import de.bsnsoft.megarepo.security.auth.AnonymousAccessFilter;
 import de.bsnsoft.megarepo.security.auth.JwtAuthenticationFilter;
 import de.bsnsoft.megarepo.security.auth.JwtTokenProvider;
 import de.bsnsoft.megarepo.security.auth.ratelimit.LoginRateLimitFilter;
 import de.bsnsoft.megarepo.security.auth.ratelimit.LoginRateLimiter;
+import de.bsnsoft.megarepo.security.rbac.AccessData;
+import de.bsnsoft.megarepo.security.rbac.Account;
+import de.bsnsoft.megarepo.security.rbac.RepositoryAuthorization;
 import de.bsnsoft.megarepo.storage.BlobStoreManager;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -159,7 +165,7 @@ class AnonymousAccessAuthorizationTest {
     @Autowired private UserJpaRepository userRepository;
     @Autowired private FormatRequestHandler rawHandler;
     @Autowired private BlobStoreManager blobStoreManager;
-    @Autowired private JwtTokenProvider tokenProvider;
+    @Autowired private AccessTokens accessTokens;
 
     private MockMvc mockMvc;
 
@@ -253,7 +259,7 @@ class AnonymousAccessAuthorizationTest {
     @DisplayName("an account reads and writes, whether anonymous access is on or off")
     void accountIsNotAffected(boolean anonymousAccess) throws Exception {
         anonymousAccess(anonymousAccess);
-        String token = tokenProvider.generateAccessToken("ci", Set.of("nx-anonymous"));
+        String token = accessTokenOf("ci");
 
         for (HttpHeaders headers : List.of(basic("ci", PASSWORD), bearer(token), nugetApiKey(token))) {
             for (Call read : READS) {
@@ -410,11 +416,17 @@ class AnonymousAccessAuthorizationTest {
             case GUEST_TOKEN -> bearer(guestToken());
             case GUEST_TOKEN_AS_NUGET_API_KEY -> nugetApiKey(guestToken());
             case ACCESS_TOKEN_OF_ANONYMOUS ->
-                bearer(tokenProvider.generateAccessToken("anonymous", Set.of("nx-anonymous")));
+                bearer(accessTokenOf("anonymous"));
             case ACCESS_TOKEN_OF_NOBODY ->
-                bearer(tokenProvider.generateAccessToken("anonymousUser", Set.of("ANONYMOUS")));
+                bearer(accessTokenOf("anonymousUser"));
             case PASSWORD_OF_ANONYMOUS -> basic("anonymous", PASSWORD);
         };
+    }
+
+    private String accessTokenOf(String userId) {
+        return accessTokens
+                .issueFor(new UsernamePasswordAuthenticationToken(userId, null, List.of()))
+                .orElseThrow();
     }
 
     /** Fetched with anonymous access on, whatever the test has set, like by a client that came earlier. */
@@ -511,8 +523,33 @@ class AnonymousAccessAuthorizationTest {
         }
 
         @Bean
-        JwtAuthenticationFilter jwtAuthenticationFilter(JwtTokenProvider tokenProvider) {
-            return new JwtAuthenticationFilter(tokenProvider);
+        AccessTokens accessTokens(JwtTokenProvider tokenProvider, AccessData accessData) {
+            return new AccessTokens(tokenProvider, accessData, Duration.ofDays(30));
+        }
+
+        /**
+         * Three accounts to have tokens for, and permissions per repository not enforced:
+         * RepositoryPermissionMatrixTest is about those.
+         */
+        @Bean
+        AccessData accessData() {
+            var accessData = mock(AccessData.class);
+            for (String userId : List.of("ci", "anonymous", "anonymousUser")) {
+                var account = Optional.of(new Account(userId, Set.of("nx-anonymous"), null));
+                when(accessData.account(userId)).thenReturn(account);
+                when(accessData.currentAccount(userId)).thenReturn(account);
+            }
+            return accessData;
+        }
+
+        @Bean
+        RepositoryAuthorization repositoryAuthorization(AccessData accessData) {
+            return new RepositoryAuthorization(accessData, null, null, null, null, null, "docker-hosted");
+        }
+
+        @Bean
+        JwtAuthenticationFilter jwtAuthenticationFilter(AccessTokens accessTokens) {
+            return new JwtAuthenticationFilter(accessTokens);
         }
 
         @Bean
@@ -553,8 +590,8 @@ class AnonymousAccessAuthorizationTest {
 
         @Bean
         AuthController authController(
-                AuthenticationProvider provider, JwtTokenProvider tokenProvider, LoginRateLimiter rateLimiter) {
-            return new AuthController(provider, tokenProvider, rateLimiter);
+                AuthenticationProvider provider, AccessTokens accessTokens) {
+            return new AuthController(provider, accessTokens);
         }
 
         @Bean
@@ -567,6 +604,7 @@ class AnonymousAccessAuthorizationTest {
                 FormatRequestHandler rawHandler,
                 BlobStoreManager blobStoreManager,
                 JwtTokenProvider tokenProvider,
+                AccessTokens accessTokens,
                 AuthenticationProvider provider) {
             // Every image exists and has no tags.
             var jdbc = mock(JdbcTemplate.class);
@@ -585,8 +623,10 @@ class AnonymousAccessAuthorizationTest {
                     mock(DockerProxy.class),
                     blobStoreManager,
                     tokenProvider,
+                    accessTokens,
                     provider,
-                    mock(DownloadTracker.class));
+                    mock(DownloadTracker.class),
+                    mock(DockerGroup.class));
             var formats = new FormatRegistry();
             formats.register(plugin("raw", rawHandler));
             formats.register(plugin("docker", dockerHandler));
@@ -609,7 +649,8 @@ class AnonymousAccessAuthorizationTest {
                     nvdFirewall,
                     mock(FirewallDownloadObserver.class),
                     mock(FirewallEnforcementService.class),
-                    mock(FirewallBlockProperties.class));
+                    mock(FirewallBlockProperties.class),
+                    mock(RoutingRules.class));
         }
 
         @Bean

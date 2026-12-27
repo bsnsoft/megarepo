@@ -1,5 +1,6 @@
 import { Checkbox, Field, Select, TextInput } from '../../components/Field';
 import MemberPicker from '../../components/MemberPicker';
+import RoutingRuleField from '../../components/RoutingRuleField';
 import WritePolicyField from '../../components/WritePolicyField';
 import { kindOf, type RepositoryKind } from '../../lib/formats';
 import type { Repository } from '../../types/api';
@@ -128,6 +129,7 @@ function ProxyFields({
           </Field>
         </div>
       </fieldset>
+      <RoutingRuleField value={settings.routingRule} onChange={(routingRule) => onChange({ routingRule })} />
       <fieldset className="max-w-xl">
         <legend className="mb-2 text-sm font-semibold text-gray-900">Cache</legend>
         <div className="grid gap-4 sm:grid-cols-2">

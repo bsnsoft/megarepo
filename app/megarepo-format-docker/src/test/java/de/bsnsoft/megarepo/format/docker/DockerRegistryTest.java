@@ -6,7 +6,9 @@ import de.bsnsoft.megarepo.core.format.FormatResponse.ContentResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.CreatedResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.EmptyResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.ErrorResponseWithHeaders;
+import de.bsnsoft.megarepo.core.network.OutboundNetwork;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
+import de.bsnsoft.megarepo.core.repository.RepositoryConfigService;
 import de.bsnsoft.megarepo.core.repository.RepositoryType;
 import de.bsnsoft.megarepo.core.storage.BlobRef;
 import de.bsnsoft.megarepo.core.storage.BlobStoreType;
@@ -16,15 +18,20 @@ import de.bsnsoft.megarepo.database.entity.RepositoryEntity;
 import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
 import de.bsnsoft.megarepo.database.repository.RepositoryJpaRepository;
+import de.bsnsoft.megarepo.database.repository.RoutingRuleJpaRepository;
 import de.bsnsoft.megarepo.repository.DownloadTracker;
 import de.bsnsoft.megarepo.repository.UnreferencedBlobs;
+import de.bsnsoft.megarepo.repository.group.GroupMemberResolver;
 import de.bsnsoft.megarepo.repository.proxy.OutboundProxyProperties;
 import de.bsnsoft.megarepo.repository.proxy.ProxyCacheChecker;
 import de.bsnsoft.megarepo.repository.proxy.RemoteHttpClient;
-import de.bsnsoft.megarepo.repository.proxy.UpstreamHealth;
+import de.bsnsoft.megarepo.repository.proxy.UpstreamAvailability;
+import de.bsnsoft.megarepo.repository.routing.RoutingRules;
+import de.bsnsoft.megarepo.security.rbac.RepositoryAccess;
 import de.bsnsoft.megarepo.storage.BlobStoreManager;
 import de.bsnsoft.megarepo.storage.file.BlobStoreDirectories;
 import de.bsnsoft.megarepo.tasks.TaskRunner;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -65,7 +72,9 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /**
  * A registry with a real database and a real blob store, and a client that pushes and pulls
@@ -153,7 +162,12 @@ abstract class DockerRegistryTest {
     DownloadTracker downloads;
     DockerAssets assets;
     DockerUploads uploads;
+    DockerProxy proxies;
     DockerRequestHandler registry;
+    final RepositoryConfigService repositories = mock(RepositoryConfigService.class);
+    final RoutingRuleJpaRepository rules = mock(RoutingRuleJpaRepository.class);
+    final RoutingRules routingRules = new RoutingRules(rules, mock(RepositoryJpaRepository.class));
+    final RepositoryAccess access = mock(RepositoryAccess.class);
     DockerGarbageCollector garbageCollector;
     RepositoryConfig hosted;
 
@@ -168,10 +182,12 @@ abstract class DockerRegistryTest {
         assets = new DockerAssets(jdbc, transactionManager, blobStores, unreferencedBlobs);
         uploads = new DockerUploads(properties);
         var components = new DockerComponents(componentRepository, new DockerCoordinateExtractor());
+        when(access.mayUse(any(), any(), any())).thenReturn(true);
+        proxies = new DockerProxy(proxyClient(), assets, components, assetRepository, new ProxyCacheChecker());
         registry = new DockerRequestHandler(
-                assetRepository, components, assets, uploads,
-                new DockerProxy(proxyClient(), assets, components, assetRepository, new ProxyCacheChecker()),
-                blobStores, null, null, downloads);
+                assetRepository, components, assets, uploads, proxies, blobStores, null, null, null, downloads,
+                new DockerGroup(new GroupMemberResolver(repositories), repositories, assetRepository, blobStores,
+                        assets, proxies, routingRules, access));
         garbageCollector = new DockerGarbageCollector(
                 assets, uploads, repositoryRepository, mock(TaskRunner.class), properties);
         hosted = repository("docker-hosted", RepositoryType.HOSTED, Map.of());
@@ -180,8 +196,8 @@ abstract class DockerRegistryTest {
     DockerProxyClient proxyClient() {
         return new DockerProxyClient(
                 new RemoteHttpClient(Duration.ofSeconds(5), Duration.ofSeconds(5), "MegaRepo", 0,
-                        OutboundProxyProperties.disabled()),
-                new UpstreamHealth(),
+                        OutboundProxyProperties.disabled(), new OutboundNetwork()),
+                new UpstreamAvailability(Duration.ofSeconds(30), new SimpleMeterRegistry()),
                 Duration.ofSeconds(5), "MegaRepo", properties);
     }
 

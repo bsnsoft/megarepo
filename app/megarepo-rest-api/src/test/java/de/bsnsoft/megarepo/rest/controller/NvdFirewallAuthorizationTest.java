@@ -9,6 +9,9 @@ import de.bsnsoft.megarepo.security.SecurityConfig;
 import de.bsnsoft.megarepo.security.auth.AnonymousAccessFilter;
 import de.bsnsoft.megarepo.security.auth.JwtAuthenticationFilter;
 import de.bsnsoft.megarepo.security.auth.ratelimit.LoginRateLimitFilter;
+import de.bsnsoft.megarepo.security.auth.ratelimit.LoginRateLimiter;
+import de.bsnsoft.megarepo.security.rbac.AccessData;
+import de.bsnsoft.megarepo.security.rbac.RepositoryAuthorization;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -204,6 +207,12 @@ class NvdFirewallAuthorizationTest {
             return mock(NvdSyncService.class);
         }
 
+        /** Permissions per repository are not enforced here; RepositoryPermissionMatrixTest is about them. */
+        @Bean
+        RepositoryAuthorization repositoryAuthorization() {
+            return new RepositoryAuthorization(mock(AccessData.class), null, null, null, null, null, "docker-hosted");
+        }
+
         @Bean
         JwtAuthenticationFilter jwtAuthenticationFilter() {
             return new JwtAuthenticationFilter(null);
@@ -216,7 +225,7 @@ class NvdFirewallAuthorizationTest {
 
         @Bean
         LoginRateLimitFilter loginRateLimitFilter() {
-            return new LoginRateLimitFilter(null);
+            return new LoginRateLimitFilter(mock(LoginRateLimiter.class));
         }
 
         /**

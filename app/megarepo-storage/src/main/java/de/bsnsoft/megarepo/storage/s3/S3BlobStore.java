@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import com.fasterxml.jackson.module.paramnames.ParameterNamesModule;
 import de.bsnsoft.megarepo.core.exception.MegaRepoException;
+import de.bsnsoft.megarepo.core.network.OutboundNetwork;
 import de.bsnsoft.megarepo.core.storage.Blob;
 import de.bsnsoft.megarepo.core.storage.BlobProperties;
 import de.bsnsoft.megarepo.core.storage.BlobRef;
@@ -12,23 +13,31 @@ import de.bsnsoft.megarepo.core.storage.BlobStore;
 import de.bsnsoft.megarepo.core.storage.BlobStoreMetrics;
 import de.bsnsoft.megarepo.core.storage.BlobStoreType;
 import de.bsnsoft.megarepo.storage.MultiDigestInputStream;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
+import software.amazon.awssdk.core.ResponseInputStream;
 import software.amazon.awssdk.core.sync.RequestBody;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.S3ClientBuilder;
 import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectRequest;
+import software.amazon.awssdk.services.s3.model.GetObjectResponse;
 import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
 import software.amazon.awssdk.services.s3.model.ListObjectsV2Request;
 import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 import software.amazon.awssdk.services.s3.model.S3Object;
 
+import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.URI;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.util.Map;
@@ -38,10 +47,13 @@ import java.util.concurrent.atomic.AtomicLong;
 
 public class S3BlobStore implements BlobStore {
 
+    private static final Logger log = LoggerFactory.getLogger(S3BlobStore.class);
+
     private static final String BYTES_SUFFIX = ".bytes";
     private static final String PROPERTIES_SUFFIX = ".properties";
 
     private final String name;
+    private final OutboundNetwork network;
     private final ObjectMapper objectMapper;
 
     private S3BlobStoreConfig config;
@@ -49,8 +61,9 @@ public class S3BlobStore implements BlobStore {
     private final AtomicLong cachedBlobCount = new AtomicLong(-1);
     private final AtomicLong cachedTotalSize = new AtomicLong(-1);
 
-    public S3BlobStore(String name) {
+    public S3BlobStore(String name, OutboundNetwork network) {
         this.name = name;
+        this.network = network;
         this.objectMapper = new ObjectMapper();
         this.objectMapper.registerModule(new JavaTimeModule());
         this.objectMapper.registerModule(new ParameterNamesModule());
@@ -59,7 +72,7 @@ public class S3BlobStore implements BlobStore {
 
     // Visible for testing
     S3BlobStore(String name, S3Client s3Client, S3BlobStoreConfig config) {
-        this(name);
+        this(name, new OutboundNetwork());
         this.s3Client = s3Client;
         this.config = config;
     }
@@ -79,6 +92,7 @@ public class S3BlobStore implements BlobStore {
         this.config = S3BlobStoreConfig.fromMap(config);
 
         S3ClientBuilder builder = S3Client.builder()
+                .httpClient(new OutboundS3HttpClient(network, this.config.useOutboundProxy()))
                 .region(Region.of(this.config.region()))
                 .credentialsProvider(StaticCredentialsProvider.create(
                         AwsBasicCredentials.create(this.config.accessKeyId(), this.config.secretAccessKey())));
@@ -105,11 +119,16 @@ public class S3BlobStore implements BlobStore {
         String bytesKey = config.resolveKey(uuid, BYTES_SUFFIX);
         String propsKey = config.resolveKey(uuid, PROPERTIES_SUFFIX);
 
+        // S3 wants to know the length before the first byte, and the checksums are only
+        // known after the last one. So the content goes through a local file: it may be
+        // larger than the heap, and a transfer that breaks off never reaches the bucket.
+        Path spoolFile = null;
         try {
+            spoolFile = Files.createTempFile("megarepo-s3-", ".tmp");
             MultiDigestInputStream digestStream = new MultiDigestInputStream(data);
-
-            // Read all bytes to compute digests and get size
-            byte[] content = digestStream.readAllBytes();
+            try (OutputStream spool = Files.newOutputStream(spoolFile)) {
+                digestStream.transferTo(spool);
+            }
             long size = digestStream.getBytesRead();
             Map<String, String> checksums = digestStream.getChecksums();
 
@@ -121,7 +140,7 @@ public class S3BlobStore implements BlobStore {
                     .key(bytesKey)
                     .contentType(contentType)
                     .build();
-            s3Client.putObject(bytesRequest, RequestBody.fromBytes(content));
+            s3Client.putObject(bytesRequest, RequestBody.fromFile(spoolFile));
 
             // Build and upload properties
             BlobProperties properties = new BlobProperties(size, contentType, checksums, Instant.now(), headers);
@@ -146,6 +165,19 @@ public class S3BlobStore implements BlobStore {
             throw new MegaRepoException("Missing digest algorithm", e);
         } catch (software.amazon.awssdk.core.exception.SdkException e) {
             throw new MegaRepoException("S3 error while storing blob: " + e.getMessage(), e);
+        } finally {
+            deleteSpoolFile(spoolFile);
+        }
+    }
+
+    private static void deleteSpoolFile(Path spoolFile) {
+        if (spoolFile == null) {
+            return;
+        }
+        try {
+            Files.deleteIfExists(spoolFile);
+        } catch (IOException e) {
+            log.warn("Could not delete temporary file {}: {}", spoolFile, e.getMessage());
         }
     }
 
@@ -171,7 +203,7 @@ public class S3BlobStore implements BlobStore {
                     .bucket(config.bucket())
                     .key(bytesKey)
                     .build();
-            InputStream blobStream = s3Client.getObject(bytesRequest);
+            InputStream blobStream = new ObjectStream(s3Client.getObject(bytesRequest));
 
             return Optional.of(new Blob(ref, blobStream, properties));
 
@@ -283,5 +315,46 @@ public class S3BlobStore implements BlobStore {
     @Override
     public void compact() {
         // No-op: S3 has no soft-delete mechanism
+    }
+
+    /**
+     * An object being read. Closing it before the end drops the connection.
+     *
+     * <p>By default the HTTP client reads the rest of the object on close, to be able
+     * to reuse the connection. For a HEAD request on a 1 GB artifact, where the stream
+     * is opened and closed without reading, that would download the whole gigabyte.
+     */
+    private static final class ObjectStream extends FilterInputStream {
+
+        private final ResponseInputStream<GetObjectResponse> object;
+        private boolean atEnd;
+
+        ObjectStream(ResponseInputStream<GetObjectResponse> object) {
+            super(object);
+            this.object = object;
+        }
+
+        @Override
+        public int read() throws IOException {
+            int value = super.read();
+            atEnd = value < 0;
+            return value;
+        }
+
+        @Override
+        public int read(byte[] buffer, int offset, int length) throws IOException {
+            int count = super.read(buffer, offset, length);
+            atEnd = count < 0;
+            return count;
+        }
+
+        @Override
+        public void close() throws IOException {
+            if (atEnd) {
+                super.close();
+            } else {
+                object.abort();
+            }
+        }
     }
 }

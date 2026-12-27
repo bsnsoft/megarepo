@@ -11,15 +11,16 @@ export interface RepositoryAccess {
 }
 
 /**
- * What the account may do with a repository, for the controls to offer. The server decides;
- * this only keeps the pages from offering what it would refuse. All of them ask here.
+ * What the account may do with a repository, for the controls to offer. The server decides, and
+ * says so with every repository; this only keeps the pages from offering what it would refuse.
+ * All of them ask here. Without an answer, deleting is not offered and the rest is.
  */
-export function useRepositoryAccess(): (repository: Pick<Repository, 'type'>) => RepositoryAccess {
+export function useRepositoryAccess(): (repository: Pick<Repository, 'type' | 'permissions'>) => RepositoryAccess {
   const { isAdmin } = useAuth();
-  return (repository) => ({
-    upload: kindOf(repository) === 'hosted',
-    deleteArtifacts: isAdmin,
-    edit: true,
-    delete: isAdmin,
+  return ({ type, permissions }) => ({
+    upload: kindOf({ type }) === 'hosted' && permissions?.upload !== false,
+    deleteArtifacts: isAdmin || permissions?.deleteArtifacts === true,
+    edit: permissions?.changeSettings !== false,
+    delete: isAdmin || permissions?.deleteRepository === true,
   });
 }

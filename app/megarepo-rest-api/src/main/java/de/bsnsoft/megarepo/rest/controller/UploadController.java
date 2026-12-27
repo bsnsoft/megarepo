@@ -2,24 +2,26 @@ package de.bsnsoft.megarepo.rest.controller;
 
 import de.bsnsoft.megarepo.core.exception.NotFoundException;
 import de.bsnsoft.megarepo.core.exception.ValidationException;
-import de.bsnsoft.megarepo.core.format.ComponentUpload;
 import de.bsnsoft.megarepo.core.format.ComponentUpload.UploadFile;
+import de.bsnsoft.megarepo.core.format.ComponentUpload;
 import de.bsnsoft.megarepo.core.format.ComponentUploadHandler;
 import de.bsnsoft.megarepo.core.format.FormatPlugin;
 import de.bsnsoft.megarepo.core.format.FormatRegistry;
-import de.bsnsoft.megarepo.core.format.FormatResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.CreatedResponse;
+import de.bsnsoft.megarepo.core.format.FormatResponse;
 import de.bsnsoft.megarepo.core.format.UnsupportedFormatException;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfigService;
 import de.bsnsoft.megarepo.core.repository.RepositoryType;
 import de.bsnsoft.megarepo.database.entity.AssetEntity;
 import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
+import de.bsnsoft.megarepo.core.security.UploadPermission;
 import de.bsnsoft.megarepo.repository.ActivityBroadcaster;
 import de.bsnsoft.megarepo.repository.ActivityEvent;
 import de.bsnsoft.megarepo.repository.AuditService;
 import de.bsnsoft.megarepo.repository.RepositoryMetrics;
-import jakarta.servlet.http.HttpServletRequest;
+import de.bsnsoft.megarepo.repository.RepositoryRouter;
+import de.bsnsoft.megarepo.security.rbac.RepositoryAccessDeniedException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -107,7 +109,7 @@ public class UploadController {
 
         ComponentUpload upload = buildUpload(request);
 
-        FormatResponse result = handler.handleUpload(repo, upload);
+        FormatResponse result = handler.handleUpload(UploadPermission.apply(request, repo), upload);
 
         return switch (result) {
             case CreatedResponse created -> {
@@ -127,6 +129,10 @@ public class UploadController {
                 }
                 throw new IllegalStateException("Upload failed: " + error.message());
             }
+            // The caller may publish, but not replace what is there
+            case FormatResponse.ErrorResponseWithHeaders refusal
+                    when refusal.statusCode() == HttpStatus.FORBIDDEN.value() ->
+                throw new RepositoryAccessDeniedException(refusal.message());
             // The write policy of the repository refused the upload
             case FormatResponse.ErrorResponseWithHeaders refusal
                     when refusal.statusCode() >= 400 && refusal.statusCode() < 500 ->
@@ -172,7 +178,7 @@ public class UploadController {
             throw new ValidationException("No file uploaded");
         }
 
-        return new ComponentUpload(fields, files, currentUser(), clientIp(request));
+        return new ComponentUpload(fields, files, currentUser(), RepositoryRouter.clientIp(request));
     }
 
     /** Strips any client-supplied directory part and rejects traversal tricks. */
@@ -209,13 +215,5 @@ public class UploadController {
     private static String currentUser() {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
         return auth != null ? auth.getName() : "anonymous";
-    }
-
-    private static String clientIp(HttpServletRequest request) {
-        String forwarded = request.getHeader("X-Forwarded-For");
-        if (forwarded != null && !forwarded.isBlank()) {
-            return forwarded.split(",")[0].trim();
-        }
-        return request.getRemoteAddr();
     }
 }

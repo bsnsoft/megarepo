@@ -55,7 +55,7 @@ class DockerMonolithicUploadTest {
         var properties = new DockerProperties(
                 new DockerProperties.Gc(Duration.ofHours(24)), new DockerProperties.Proxy(List.of()));
         handler = new DockerRequestHandler(
-                null, null, assets, new DockerUploads(properties), null, null, null, null, null);
+                null, null, assets, new DockerUploads(properties), null, null, null, null, null, null, null);
     }
 
     @Test

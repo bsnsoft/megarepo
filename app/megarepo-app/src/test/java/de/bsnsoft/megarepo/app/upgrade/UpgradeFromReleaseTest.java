@@ -133,13 +133,14 @@ class UpgradeFromReleaseTest {
                         .as("the firewall still refuses %s", refused).isEqualTo(403);
             }
             publishingWorks(old);
+            permissionsAreNotEnforced(admin, output);
         }
 
         Map<String, Long> rowsAfter = countRows(jdbcUrl);
         rowsBefore.forEach((table, rows) -> assertThat(rowsAfter)
                 .as("rows of table %s", table)
                 .hasEntrySatisfying(table, now -> assertThat(now).isGreaterThanOrEqualTo(rows)));
-        assertThat(output).doesNotContain("cannot be downloaded", "instead of");
+        assertThat(output).doesNotContain("cannot be downloaded", "are not in the data directory");
     }
 
     @Test
@@ -200,7 +201,10 @@ class UpgradeFromReleaseTest {
                     differences.add(at + " " + field.getKey() + " is gone, was " + field.getValue());
                 }
             });
-        } else if (before.isArray() && now.isArray() && !before.isEmpty() && before.get(0).isObject()) {
+        } else if (before.isArray() && now.isArray() && before.isEmpty()) {
+            // Whatever is in there now was not there before.
+            return;
+        } else if (before.isArray() && now.isArray() && before.get(0).isObject()) {
             String key = ENTRY_KEYS.stream().filter(before.get(0)::has).findFirst().orElseThrow();
             Map<String, JsonNode> byKey = new TreeMap<>();
             now.forEach(entry -> byKey.put(entry.path(key).asText(), entry));
@@ -233,6 +237,13 @@ class UpgradeFromReleaseTest {
         String deployer = basic("deployer", old.get("users").get("deployer").asText());
         assertThat(send("PUT", path, deployer, null, "new").statusCode()).isBetween(200, 201);
         assertThat(get(path, deployer, null).body()).isEqualTo("new".getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** Its roles were never tried out, so only an administrator may start to enforce them. */
+    private void permissionsAreNotEnforced(String admin, CapturedOutput output) throws Exception {
+        HttpResponse<byte[]> settings = get("/api/v1/security/repository-permissions", admin, null);
+        assertThat(JSON.readTree(settings.body()).get("enforced").asBoolean()).isFalse();
+        assertThat(output).contains("Repository permissions are not enforced");
     }
 
     private ConfigurableApplicationContext start(String jdbcUrl) {

@@ -2,10 +2,10 @@ import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { api } from '../../api/client';
 import { useAuth } from '../../auth/AuthContext';
-import Button, { LinkButton } from '../../components/Button';
+import Button from '../../components/Button';
 import CopyButton from '../../components/CopyButton';
+import CreateRepositoryButton, { NoRepositories } from '../../components/CreateRepositoryButton';
 import DataTable, { type Column } from '../../components/DataTable';
-import EmptyState from '../../components/EmptyState';
 import { Select } from '../../components/Field';
 import FormatBadge from '../../components/FormatBadge';
 import ImportPresetDialog from '../../components/ImportPresetDialog';
@@ -78,9 +78,8 @@ const COLUMNS: Column<Repository>[] = [
 ];
 
 /**
- * The page itself is open on purpose: `GET /api/v1/repositories` and
- * `POST /api/v1/repositories` are `authenticated()`, because the documented
- * provisioning recipes create repositories with a plain account. The migration,
+ * The page itself is open on purpose: the list contains what the account may see,
+ * and creating repositories is not reserved to administrators. The migration,
  * import and export buttons go to `/api/v1/admin/**` and are shown to
  * administrators only. Hiding them is presentation; the server refuses them on
  * its own.
@@ -125,12 +124,6 @@ export default function RepositoryListPage() {
     }
   }
 
-  const createButton = (
-    <LinkButton to="/admin/repositories/create" variant="primary">
-      Create Repository
-    </LinkButton>
-  );
-
   return (
     <Page
       title="Repositories"
@@ -146,7 +139,7 @@ export default function RepositoryListPage() {
               </Button>
             </>
           )}
-          {createButton}
+          <CreateRepositoryButton />
         </>
       }
     >
@@ -190,13 +183,7 @@ export default function RepositoryListPage() {
                   </Select>
                 </>
               }
-              emptyMessage={
-                <EmptyState
-                  title="No repositories configured yet"
-                  description="A hosted repository stores your own artifacts, a proxy caches those of others, and a group makes several available at one address."
-                  action={createButton}
-                />
-              }
+              emptyMessage={<NoRepositories />}
             />
           )}
         </Loadable>

@@ -4,6 +4,7 @@ import { kindOf } from '../lib/formats';
 import Button, { IconButton } from './Button';
 import Icon from './Icon';
 import { Select } from './Field';
+import GroupOrderHint from './GroupOrderHint';
 import TypeBadge from './TypeBadge';
 
 /**
@@ -47,8 +48,7 @@ export default function MemberPicker({
         Group Members
       </h3>
       <p id={`${id}-hint`} className="mb-2 mt-0.5 text-xs text-gray-500">
-        A group searches its members from top to bottom. If several have the same file, the first one delivers it, so
-        your own repositories belong above proxies.
+        A group searches its members from top to bottom. If several have the same file, the first one delivers it.
       </p>
 
       {members.length > 0 ? (
@@ -86,6 +86,8 @@ export default function MemberPicker({
           No members yet. An empty group delivers nothing.
         </p>
       )}
+
+      <GroupOrderHint members={members} repositories={repositories} onReorder={onChange} />
 
       {available.length > 0 ? (
         <div className="flex flex-wrap gap-2">

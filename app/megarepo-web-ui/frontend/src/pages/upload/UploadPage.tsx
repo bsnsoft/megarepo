@@ -3,6 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { api } from '../../api/client';
 import { LinkButton } from '../../components/Button';
 import ClientSetup from '../../components/ClientSetup';
+import CreateRepositoryButton from '../../components/CreateRepositoryButton';
 import EmptyState from '../../components/EmptyState';
 import { Field, Select } from '../../components/Field';
 import Loadable from '../../components/Loadable';
@@ -10,7 +11,7 @@ import Notice from '../../components/Notice';
 import Page, { Card } from '../../components/Page';
 import { useRepositoryAccess } from '../../lib/access';
 import { publishGuides } from '../../lib/clientSetup';
-import { FORMATS, formatLabel } from '../../lib/formats';
+import { FORMATS, formatLabel, kindOf } from '../../lib/formats';
 import { useLoad } from '../../lib/useLoad';
 import { useSetupContext } from '../../lib/useSetupContext';
 import type { Repository } from '../../types/api';
@@ -44,15 +45,18 @@ export default function UploadPage() {
             <Upload targets={targets} />
           ) : (
             <Card>
-              <EmptyState
-                title="No Hosted Repositories"
-                description="Files can only be uploaded to hosted repositories, and there is none yet."
-                action={
-                  <LinkButton to="/admin/repositories/create" variant="primary">
-                    Create Repository
-                  </LinkButton>
-                }
-              />
+              {all.some((repository) => kindOf(repository) === 'hosted') ? (
+                <EmptyState
+                  title="No repository to upload to"
+                  description="None of your roles allows you to upload. Ask an administrator for the permission “Add”."
+                />
+              ) : (
+                <EmptyState
+                  title="No hosted repositories"
+                  description="Files can only be uploaded to hosted repositories, and there is none yet."
+                  action={<CreateRepositoryButton />}
+                />
+              )}
             </Card>
           );
         }}
@@ -82,8 +86,8 @@ function Upload({ targets }: { targets: Repository[] }) {
     <div className="space-y-4">
       {requested && !find(requested) && (
         <Notice tone="warning">
-          {requested} takes no uploads: it is not a hosted repository, or it does not exist. {repository.name} is
-          selected instead.
+          {requested} takes no uploads from you: it is not a hosted repository, your roles do not allow it, or it does
+          not exist. {repository.name} is selected instead.
         </Notice>
       )}
       {uploaded.length > 0 && (

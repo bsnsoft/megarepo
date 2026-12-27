@@ -19,7 +19,7 @@ interface Props {
  * out; see {@link PasswordChangeGate}.
  */
 export default function ChangePasswordPage({ onChanged }: Props) {
-  const { user, logout } = useAuth();
+  const { user, login, logout } = useAuth();
   const { showToast } = useToast();
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -48,6 +48,9 @@ export default function ChangePasswordPage({ onChanged }: Props) {
       setSaving(false);
       return;
     }
+    // The change has ended every session of the account, this one included. If the new one
+    // cannot be started, the next request leads to the login page.
+    await login(user?.username ?? '', newPassword).catch(() => undefined);
     showToast('success', 'Password changed successfully');
     onChanged();
   }

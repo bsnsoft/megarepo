@@ -64,14 +64,14 @@ export default function RepositoryDetailPage() {
       }
     >
       <Loadable source={repository} what="the repository">
-        {(loaded) => <Details repository={loaded} />}
+        {(loaded) => <Details repository={loaded} canEdit={accessTo(loaded).edit} />}
       </Loadable>
       {data && confirmDelete && <DeleteDialog repository={data} onCancel={() => setConfirmDelete(false)} />}
     </Page>
   );
 }
 
-function Details({ repository }: { repository: Repository }) {
+function Details({ repository, canEdit }: { repository: Repository; canEdit: boolean }) {
   const { isAdmin } = useAuth();
   const context = useSetupContext(repository.format === 'docker');
   const kind = kindOf(repository);
@@ -89,7 +89,7 @@ function Details({ repository }: { repository: Repository }) {
         <Notice
           tone="warning"
           title="This repository is offline"
-          action={<LinkButton to={`/admin/repositories/${repository.name}/edit`}>Edit</LinkButton>}
+          action={canEdit && <LinkButton to={`/admin/repositories/${repository.name}/edit`}>Edit</LinkButton>}
         >
           It answers no requests, neither at its own address nor through a group.
         </Notice>
@@ -144,9 +144,11 @@ function Details({ repository }: { repository: Repository }) {
               description="Searched from top to bottom."
               padded={false}
               actions={
-                <LinkButton size="sm" to={`/admin/repositories/${repository.name}/edit`}>
-                  Edit members
-                </LinkButton>
+                canEdit && (
+                  <LinkButton size="sm" to={`/admin/repositories/${repository.name}/edit`}>
+                    Edit members
+                  </LinkButton>
+                )
               }
             >
               {members.length === 0 ? (
@@ -240,10 +242,17 @@ function UpstreamCard({ repository, canCheck }: { repository: Repository; canChe
     >
       <div className="space-y-3">
         {failure && <Notice tone="danger">{failure}</Notice>}
-        {upstream.data?.state === 'FAILING' && (
-          <Notice tone="danger" title={`The upstream ${upstream.data.problem ?? 'does not work'}`}>
-            What is in the cache is still delivered.
+        {repository.upstreamOutage && upstream.data?.state !== 'OK' ? (
+          <Notice tone="warning" title={`Upstream unavailable: ${repository.upstreamOutage}.`}>
+            What is in the cache is still delivered, everything else fails. After a short pause the next request tries
+            the upstream again.
           </Notice>
+        ) : (
+          upstream.data?.state === 'FAILING' && (
+            <Notice tone="danger" title={`The upstream ${upstream.data.problem ?? 'does not work'}`}>
+              What is in the cache is still delivered.
+            </Notice>
+          )
         )}
         <Facts>
           <Fact label="Remote URL">
@@ -259,6 +268,7 @@ function UpstreamCard({ repository, canCheck }: { repository: Repository; canChe
               ? `As ${settings.username}${storedCredentialsOf(repository).passwordStored ? '' : ', without a password'}`
               : 'None'}
           </Fact>
+          {settings.routingRule && <Fact label="Routing rule">{settings.routingRule}</Fact>}
           <Fact label="Cache">
             Artifacts {settings.cacheTtlMinutes} min, metadata {settings.metadataCacheTtlMinutes} min
           </Fact>

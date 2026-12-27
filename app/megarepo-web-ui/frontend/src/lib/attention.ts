@@ -1,7 +1,7 @@
 import { api } from '../api/client';
 import { exemptionApi, quarantineApi } from '../api/firewall';
 import { ADMIN_ROLE } from '../auth/AuthContext';
-import type { ApiUser, BlobStore, LicenseStatus, TaskXO, Upstream } from '../types/api';
+import type { ApiUser, BlobStore, LicenseStatus, RepositoryPermissionSettings, TaskXO, Upstream } from '../types/api';
 import { disksOf, levelOf } from './disks';
 import { formatBytes, formatCount, formatRelative } from './format';
 import { fetchHealth } from './health';
@@ -60,6 +60,22 @@ export const CHECKS: Check[] = [
           detail: 'Whoever knows it can take over the account. The next login with it has to choose a new one.',
           action: { label: 'Show users', to: '/admin/users' },
         })),
+  },
+  {
+    id: 'permissions',
+    subject: 'permissions',
+    run: async () =>
+      (await api.get<RepositoryPermissionSettings>('/security/repository-permissions')).enforced === false
+        ? [
+            {
+              id: 'permissions',
+              severity: 'warning',
+              title: 'Repository permissions are not enforced',
+              detail: 'Every account can read, publish and delete in every repository, whatever its roles say.',
+              action: { label: 'See who would lose access', to: '/admin/repository-permissions' },
+            },
+          ]
+        : [],
   },
   {
     id: 'upstreams',

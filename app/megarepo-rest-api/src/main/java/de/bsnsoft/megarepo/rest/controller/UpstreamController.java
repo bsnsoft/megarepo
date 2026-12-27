@@ -6,6 +6,7 @@ import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfigService;
 import de.bsnsoft.megarepo.core.repository.RepositoryType;
 import de.bsnsoft.megarepo.repository.proxy.ProxyFetchService;
+import de.bsnsoft.megarepo.repository.proxy.UpstreamAvailability;
 import de.bsnsoft.megarepo.repository.proxy.UpstreamHealth;
 import de.bsnsoft.megarepo.rest.dto.system.UpstreamXO;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -24,15 +25,15 @@ public class UpstreamController {
 
     private final RepositoryConfigService repositoryConfigService;
     private final ProxyFetchService proxyFetchService;
-    private final UpstreamHealth upstreamHealth;
+    private final UpstreamAvailability upstreamAvailability;
 
     public UpstreamController(
             RepositoryConfigService repositoryConfigService,
             ProxyFetchService proxyFetchService,
-            UpstreamHealth upstreamHealth) {
+            UpstreamAvailability upstreamAvailability) {
         this.repositoryConfigService = repositoryConfigService;
         this.proxyFetchService = proxyFetchService;
-        this.upstreamHealth = upstreamHealth;
+        this.upstreamAvailability = upstreamAvailability;
     }
 
     @GetMapping
@@ -58,7 +59,7 @@ public class UpstreamController {
     }
 
     private UpstreamXO toXO(RepositoryConfig repository) {
-        UpstreamHealth.Status status = upstreamHealth.of(repository.id());
+        UpstreamHealth.Status status = upstreamAvailability.health().of(repository.id());
         String state = !status.isKnown() ? "UNKNOWN" : status.isFailing() ? "FAILING" : "OK";
         return new UpstreamXO(
                 repository.name(),

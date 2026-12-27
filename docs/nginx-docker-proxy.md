@@ -91,6 +91,11 @@ map $http_upgrade $connection_upgrade {
 }
 ```
 
+MegaRepo believes the `X-Forwarded-*` headers of an nginx on the same machine or in the same
+Compose file. If nginx runs on another server, add its address to
+`megarepo.network.trusted-proxies` or under *System → HTTP*, see
+[Behind a Reverse Proxy](admin-guide.md#behind-a-reverse-proxy).
+
 ## Docker Compose (Full Stack with nginx + certbot)
 
 Save as `docker-compose.prod.yml`:
@@ -104,7 +109,6 @@ services:
       SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/megarepo?stringtype=unspecified
       SPRING_DATASOURCE_USERNAME: megarepo
       SPRING_DATASOURCE_PASSWORD: ${DB_PASSWORD}
-      SERVER_FORWARD_HEADERS_STRATEGY: native
     volumes:
       - megarepo-data:/opt/megarepo/data
     depends_on:
@@ -150,7 +154,7 @@ services:
     volumes:
       - certbot-etc:/etc/letsencrypt
       - certbot-var:/var/www/certbot
-    # Run once to obtain cert, then use cron for renewal
+    # Renews twice a day if necessary. See "Initial Setup" for the first certificate.
     entrypoint: "/bin/sh -c 'trap exit TERM; while :; do certbot renew --quiet; sleep 12h & wait $${!}; done'"
 
 volumes:
@@ -162,6 +166,9 @@ volumes:
 networks:
   internal:
 ```
+
+Without Docker Compose, publish the port of MegaRepo on `127.0.0.1` only, for example
+`-p 127.0.0.1:8080:8080`. Otherwise it can be reached past nginx, without TLS.
 
 When using docker-compose, change the nginx upstream to:
 
@@ -184,26 +191,37 @@ EOF
 
 ### 2. Obtain initial Let's Encrypt certificate
 
+nginx does not start while the certificate is missing. For this step, leave only the `server` block
+for port 80 in `nginx.conf` and set the one for port 443 aside.
+
 ```bash
-# Start nginx temporarily without SSL for the ACME challenge
 docker compose -f docker-compose.prod.yml up -d nginx
 
-# Obtain certificate
-docker compose -f docker-compose.prod.yml run --rm certbot \
+# --entrypoint, because the service runs a loop for renewals instead of certbot itself
+docker compose -f docker-compose.prod.yml run --rm --entrypoint certbot certbot \
   certonly --webroot --webroot-path=/var/www/certbot \
   --email admin@example.com --agree-tos --no-eff-email \
   -d megarepo.example.com
+```
 
-# Restart with full config
+Put the `server` block for port 443 back and restart everything:
+
+```bash
 docker compose -f docker-compose.prod.yml down
-docker compose -f docker-compose.prod.yml up -d
+docker compose -f docker-compose.prod.yml up -d --wait
+
+# Initial password of "admin"
+docker compose -f docker-compose.prod.yml exec megarepo cat /opt/megarepo/data/admin.password
 ```
 
 ### 3. Set up automatic certificate renewal
 
+The service `certbot` renews the certificate by itself. nginx has to read it again, for example
+every morning. Replace `/opt/megarepo` by the directory of the Compose file:
+
 ```bash
-# Add to crontab
-echo "0 5 * * * cd /opt/megarepo && docker compose -f docker-compose.prod.yml run --rm certbot renew --quiet && docker compose -f docker-compose.prod.yml exec nginx nginx -s reload" | sudo tee /etc/cron.d/megarepo-certbot
+echo "0 5 * * * root cd /opt/megarepo && docker compose -f docker-compose.prod.yml exec -T nginx nginx -s reload" \
+  | sudo tee /etc/cron.d/megarepo-certbot
 ```
 
 ## Docker Daemon Configuration
@@ -220,13 +238,12 @@ Docker daemon trust configuration.
 # Test HTTPS
 curl https://megarepo.example.com/api/v1/status
 
-# Test Docker
+# Test Docker with an image of your own
 docker login megarepo.example.com
+docker pull alpine
 docker tag alpine megarepo.example.com/alpine:test
 docker push megarepo.example.com/alpine:test
-docker pull megarepo.example.com/alpine:test
 ```
 
-The name of the repository is not part of the image name: Docker clients always ask for
-`/v2/` at the root of the host, and there they reach the repository set as
-`megarepo.docker.default-repository` (default `docker-hosted`).
+The address leads to the repository `docker-hosted`. To pull images of Docker Hub through it as
+well, see [One address for all images](admin-guide.md#one-address-for-all-images).

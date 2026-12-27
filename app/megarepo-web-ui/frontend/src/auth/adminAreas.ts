@@ -22,6 +22,7 @@
  * |------------------------|--------------------------------------|
  * | /admin/users           | /api/v1/security/users/**            |
  * | /admin/roles           | /api/v1/security/roles/**            |
+ * | /admin/repository-permissions | /api/v1/security/repository-permissions/** |
  * | /admin/ldap            | /api/v1/security/ldap/**             |
  * | /admin/ssl             | /api/v1/security/ssl/**              |
  * | /admin/anonymous       | /api/v1/security/anonymous/**        |
@@ -48,13 +49,10 @@
  * Deliberately *not* listed, and each for a reason:
  *
  *   * `/admin/repositories`, `/admin/repositories/create`,
- *     `/admin/repositories/:name` and `.../edit`. Only `DELETE` on a
- *     repository is administrator-only; creating, updating and reading are
- *     open on purpose, because the documented provisioning recipes
- *     (admin-guide.md §5, migration-from-nexus.md §2.2, test-projects/setup.sh)
- *     do exactly that with a non-administrative account. Taking those screens
- *     away would remove a workflow the server still serves. What is gated
- *     there is gated per element instead — see below.
+ *     `/admin/repositories/:name` and `.../edit`. Which account may create,
+ *     change or delete a repository depends on its roles, or on nothing at all
+ *     while repository permissions are not enforced. What is gated there is
+ *     gated per element instead — see below.
  *   * `/admin/status`, `/browse/**`, `/search`, `/upload`, `/account`. Their
  *     endpoints are `authenticated()`; every logged-in account may use them.
  *
@@ -64,17 +62,23 @@
  *
  * ## Element-level gating
  *
- * Where a page is open but one control on it is not, the control is hidden
- * with `useAuth().isAdmin` at the call site rather than listed here. Those
- * places, all of them tied to a verb-precise rule in the chain:
+ * Where a page is open but one control on it is not, the control is hidden at
+ * the call site rather than listed here. What depends on a repository follows
+ * the `permissions` the server sends with it (or `useOwnPermissions` for creating
+ * one), which already take into account whether they are enforced. The rest asks
+ * `useAuth().isAdmin`. Those places:
  *
  * | control                                    | server rule                        |
  * |--------------------------------------------|------------------------------------|
  * | Delete component (ComponentDetailPage)     | DELETE /api/v1/components/*        |
  * | Delete asset (ComponentDetailPage)         | DELETE /api/v1/assets/*            |
  * | Delete repository (list + detail page)     | DELETE /api/v1/repositories/*      |
+ * | Edit repository (detail page)              | PUT /api/v1/repositories/*         |
+ * | Create repository (every page with it)     | POST /api/v1/repositories          |
+ * | Repositories to choose from (UploadPage)   | POST /api/v1/components/upload     |
  * | Bootstrap from Nexus / Import Preset / Export YAML | /api/v1/admin/**           |
  * | Blob store picker (RepositoryCreatePage)   | GET /api/v1/blobstores/**          |
+ * | Routing rule picker (RoutingRuleField)     | GET /api/v1/routing-rules/**       |
  *
  * The first two sit under `/browse`, which every logged-in account opens for
  * its actual purpose. Gating the route there would take browsing away to hide
@@ -83,6 +87,7 @@
 export const ADMIN_ONLY_ROUTES = [
   '/admin/users',
   '/admin/roles',
+  '/admin/repository-permissions',
   '/admin/ldap',
   '/admin/ssl',
   '/admin/anonymous',
