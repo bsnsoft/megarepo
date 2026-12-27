@@ -22,6 +22,7 @@ import de.bsnsoft.megarepo.format.maven.metadata.MavenMetadataMerger;
 import de.bsnsoft.megarepo.format.maven.policy.LayoutValidator;
 import de.bsnsoft.megarepo.format.maven.policy.ValidationException;
 import de.bsnsoft.megarepo.format.maven.policy.VersionPolicyEnforcer;
+import de.bsnsoft.megarepo.repository.RepositoryMetrics;
 import de.bsnsoft.megarepo.repository.proxy.ProxyCacheChecker;
 import de.bsnsoft.megarepo.repository.proxy.ProxyFetchService;
 import de.bsnsoft.megarepo.storage.BlobStoreManager;
@@ -202,6 +203,7 @@ public class MavenRequestHandler implements FormatRequestHandler {
             }
             if (!expired) {
                 log.debug("Maven proxy cache hit for repo={} path={}", repo.name(), path);
+                RepositoryMetrics.countCacheHit();
                 return serveCachedAsset(repo, asset);
             }
             log.debug("Maven proxy cache expired for repo={} path={}", repo.name(), path);

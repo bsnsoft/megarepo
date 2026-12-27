@@ -15,6 +15,7 @@ import de.bsnsoft.megarepo.format.pypi.simple.PypiProxyUrlRewriter;
 import de.bsnsoft.megarepo.format.pypi.simple.SimpleIndexGenerator;
 import de.bsnsoft.megarepo.format.pypi.simple.SimplePackagePageGenerator;
 import de.bsnsoft.megarepo.format.pypi.upload.PypiUploadHandler;
+import de.bsnsoft.megarepo.repository.RepositoryMetrics;
 import de.bsnsoft.megarepo.repository.proxy.ProxyCacheChecker;
 import de.bsnsoft.megarepo.repository.proxy.ProxyFetchService;
 import de.bsnsoft.megarepo.storage.BlobStoreManager;
@@ -125,6 +126,7 @@ public class PypiRequestHandler implements FormatRequestHandler {
             }
             if (!expired) {
                 log.debug("PyPI proxy cache hit for repo={} path={}", repo.name(), path);
+                RepositoryMetrics.countCacheHit();
                 if (isMetadataPath(path)) {
                     return serveCachedMetadata(repo, asset);
                 }
@@ -321,6 +323,7 @@ public class PypiRequestHandler implements FormatRequestHandler {
                 boolean expired = proxyCacheChecker != null && proxyCacheChecker.isExpired(asset, repo);
                 if (!expired) {
                     log.debug("PyPI proxy package cache hit for repo={} path={}", repo.name(), path);
+                    RepositoryMetrics.countCacheHit();
                     return serveCachedAsset(repo, asset);
                 }
             }

@@ -14,6 +14,7 @@ import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.format.npm.proxy.NpmProxyUrlRewriter;
 import de.bsnsoft.megarepo.format.npm.publish.NpmPublishHandler;
 import de.bsnsoft.megarepo.format.npm.registry.NpmPackageMetadataBuilder;
+import de.bsnsoft.megarepo.repository.RepositoryMetrics;
 import de.bsnsoft.megarepo.repository.proxy.ProxyCacheChecker;
 import de.bsnsoft.megarepo.repository.proxy.ProxyFetchService;
 import de.bsnsoft.megarepo.storage.BlobStoreManager;
@@ -135,6 +136,7 @@ public class NpmRequestHandler implements FormatRequestHandler {
                 boolean expired = proxyCacheChecker != null && proxyCacheChecker.isExpired(asset, repo);
                 if (!expired) {
                     log.debug("npm proxy cache hit for repo={} path={}", repo.name(), path);
+                    RepositoryMetrics.countCacheHit();
                     return serveCachedAsset(repo, asset);
                 }
             }
@@ -180,6 +182,7 @@ public class NpmRequestHandler implements FormatRequestHandler {
             boolean expired = proxyCacheChecker != null && proxyCacheChecker.isMetadataExpired(asset, repo);
             if (!expired) {
                 log.debug("npm proxy metadata cache hit for repo={} path={}", repo.name(), path);
+                RepositoryMetrics.countCacheHit();
                 return serveRewrittenMetadata(repo, asset, request);
             }
         }

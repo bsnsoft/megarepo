@@ -27,6 +27,7 @@ import de.bsnsoft.megarepo.format.nuget.push.NugetPushHandler;
 import de.bsnsoft.megarepo.format.nuget.search.NugetSearchService;
 import de.bsnsoft.megarepo.format.nuget.index.ServiceIndexGenerator;
 import de.bsnsoft.megarepo.format.nuget.v2.NugetV2FeedGenerator;
+import de.bsnsoft.megarepo.repository.RepositoryMetrics;
 import de.bsnsoft.megarepo.repository.proxy.ProxyCacheChecker;
 import de.bsnsoft.megarepo.repository.proxy.ProxyFetchService;
 import de.bsnsoft.megarepo.repository.proxy.RemoteHttpClient;
@@ -381,6 +382,7 @@ public class NugetRequestHandler implements FormatRequestHandler {
                             : proxyCacheChecker.isExpired(asset, repo));
             if (!expired) {
                 log.debug("NuGet proxy cache hit for repo={} path={}", repo.name(), path);
+                RepositoryMetrics.countCacheHit();
                 return serveCachedAsset(repo, asset);
             }
         }
@@ -411,6 +413,7 @@ public class NugetRequestHandler implements FormatRequestHandler {
             boolean expired = proxyCacheChecker != null && proxyCacheChecker.isMetadataExpired(asset, repo);
             if (!expired) {
                 log.debug("NuGet proxy registration cache hit for repo={} path={}", repo.name(), path);
+                RepositoryMetrics.countCacheHit();
                 return serveCachedAsset(repo, asset);
             }
         }

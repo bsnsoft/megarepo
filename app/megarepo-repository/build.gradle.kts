@@ -13,6 +13,8 @@ dependencies {
     api(libs.packageurl.java)
     implementation(libs.spring.boot.starter.webmvc)
     implementation(libs.spring.boot.starter.security)
+    // RepositoryMetrics
+    implementation(libs.micrometer.core)
     // ComparableVersion for the firewall's Maven version scheme. The class is
     // self-contained, so the plexus-utils transitive is excluded to keep the
     // dependency surface of a security component minimal.

@@ -13,6 +13,7 @@ import de.bsnsoft.megarepo.database.entity.ComponentEntity;
 import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
 import de.bsnsoft.megarepo.repository.AuditService;
+import de.bsnsoft.megarepo.repository.RepositoryMetrics;
 import de.bsnsoft.megarepo.repository.RepositoryRouter;
 import de.bsnsoft.megarepo.storage.BlobStoreManager;
 import de.bsnsoft.megarepo.storage.MultiDigestInputStream;
@@ -304,6 +305,7 @@ public class ProxyFetchService {
             long fetchDuration = System.currentTimeMillis() - fetchStart;
 
             if (cached instanceof ContentResponse content) {
+                RepositoryMetrics.countCacheMiss();
                 HttpServletRequest currentRequest = resolveCurrentRequest();
                 String ip = currentRequest != null ? RepositoryRouter.clientIp(currentRequest) : null;
                 String user = currentRequest != null ? RepositoryRouter.currentUser(currentRequest) : "anonymous";
@@ -625,6 +627,7 @@ public class ProxyFetchService {
             long fetchDuration = System.currentTimeMillis() - fetchStart;
 
             if (cached instanceof ContentResponse content) {
+                RepositoryMetrics.countCacheMiss();
                 HttpServletRequest currentRequest = resolveCurrentRequest();
                 String ip = currentRequest != null ? RepositoryRouter.clientIp(currentRequest) : null;
                 String user = currentRequest != null ? RepositoryRouter.currentUser(currentRequest) : "anonymous";

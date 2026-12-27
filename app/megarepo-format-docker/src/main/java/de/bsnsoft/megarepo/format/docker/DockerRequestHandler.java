@@ -19,6 +19,7 @@ import de.bsnsoft.megarepo.database.entity.ComponentEntity;
 import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
 import de.bsnsoft.megarepo.format.docker.model.DockerManifestList;
+import de.bsnsoft.megarepo.repository.RepositoryMetrics;
 import de.bsnsoft.megarepo.repository.proxy.ProxyCacheChecker;
 import de.bsnsoft.megarepo.security.auth.JwtTokenProvider;
 import de.bsnsoft.megarepo.storage.BlobStoreManager;
@@ -1010,11 +1011,13 @@ public class DockerRequestHandler implements FormatRequestHandler {
             // Tag references need revalidation based on TTL
             if (isDigestRef) {
                 log.debug("Docker proxy cache hit (digest ref) for repo={} path={}", repo.name(), path);
+                RepositoryMetrics.countCacheHit();
                 return serveDockerCachedManifest(repo, asset, headOnly);
             }
             boolean expired = proxyCacheChecker != null && proxyCacheChecker.isMetadataExpired(asset, repo);
             if (!expired) {
                 log.debug("Docker proxy cache hit for repo={} path={}", repo.name(), path);
+                RepositoryMetrics.countCacheHit();
                 return serveDockerCachedManifest(repo, asset, headOnly);
             }
             log.debug("Docker proxy cache expired for repo={} path={}", repo.name(), path);
@@ -1086,6 +1089,7 @@ public class DockerRequestHandler implements FormatRequestHandler {
                 findOrCreateComponent(repo, coords.get());
             }
 
+            RepositoryMetrics.countCacheMiss();
             log.info("Docker proxy cached manifest: repo={} image={} ref={} size={}",
                     repo.name(), imageName, reference, manifestBytes.length);
 
@@ -1135,6 +1139,7 @@ public class DockerRequestHandler implements FormatRequestHandler {
 
         if (cachedAsset.isPresent() && cachedAsset.get().getBlobRef() != null) {
             log.debug("Docker proxy cache hit for blob repo={} digest={}", repo.name(), digest);
+            RepositoryMetrics.countCacheHit();
             return getBlob(repo, imageName, digest, headOnly);
         }
 
@@ -1206,6 +1211,7 @@ public class DockerRequestHandler implements FormatRequestHandler {
                 asset.setCreatedBy("proxy");
                 assetRepository.save(asset);
 
+                RepositoryMetrics.countCacheMiss();
                 log.info("Docker proxy cached blob: repo={} image={} digest={} size={}",
                         repo.name(), imageName, digest, totalSize);
             } finally {

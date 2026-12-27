@@ -16,6 +16,7 @@ import de.bsnsoft.megarepo.core.repository.RepositoryType;
 import de.bsnsoft.megarepo.repository.ActivityBroadcaster;
 import de.bsnsoft.megarepo.repository.ActivityEvent;
 import de.bsnsoft.megarepo.repository.AuditService;
+import de.bsnsoft.megarepo.repository.RepositoryMetrics;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -103,6 +104,7 @@ public class UploadController {
 
         return switch (result) {
             case CreatedResponse created -> {
+                RepositoryMetrics.countUpload();
                 long totalSize = upload.files().stream().mapToLong(UploadFile::size).sum();
                 auditService.logUpload(
                         upload.username(), repo.name(), created.path(), repo.format(), totalSize, upload.clientIp());
