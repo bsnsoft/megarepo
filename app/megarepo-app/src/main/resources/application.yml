@@ -103,6 +103,13 @@ megarepo:
     # generated and written to <data-directory>/admin.password. Applied only while
     # nobody has chosen a password; never overwrites one.
     default-admin-password: ""
+  audit:
+    # Days to keep entries of the audit log. A daily task deletes older ones.
+    # 0 keeps them forever.
+    retention-days: 180
+    # Entries are written in the background. This many may wait before requests
+    # write theirs themselves; none is dropped.
+    queue-capacity: 10000
   tasks:
     # How long a background task stays locked after its instance has died. A task
     # that is alive extends this itself, so it does not limit how long one may run.
