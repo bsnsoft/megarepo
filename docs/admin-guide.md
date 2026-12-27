@@ -1251,6 +1251,10 @@ all members. A push goes to the writable member; without one it is refused with 
 base image that only another member has are copied into that repository, so an image is always
 complete where it was pushed.
 
+With [permissions per repository](#roles-and-permissions), those on the group count, also for
+`/v2/`: give accounts that push `read`, `add` and `edit` for `docker-public`. Permissions for
+`docker-hosted` alone are no longer enough after step 2.
+
 #### Finding damaged images
 
 ```bash

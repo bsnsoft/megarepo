@@ -27,6 +27,7 @@ import de.bsnsoft.megarepo.repository.proxy.ProxyCacheChecker;
 import de.bsnsoft.megarepo.repository.proxy.RemoteHttpClient;
 import de.bsnsoft.megarepo.repository.proxy.UpstreamAvailability;
 import de.bsnsoft.megarepo.repository.routing.RoutingRules;
+import de.bsnsoft.megarepo.security.rbac.RepositoryAccess;
 import de.bsnsoft.megarepo.storage.BlobStoreManager;
 import de.bsnsoft.megarepo.storage.file.BlobStoreDirectories;
 import de.bsnsoft.megarepo.tasks.TaskRunner;
@@ -71,7 +72,9 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /**
  * A registry with a real database and a real blob store, and a client that pushes and pulls
@@ -164,6 +167,7 @@ abstract class DockerRegistryTest {
     final RepositoryConfigService repositories = mock(RepositoryConfigService.class);
     final RoutingRuleJpaRepository rules = mock(RoutingRuleJpaRepository.class);
     final RoutingRules routingRules = new RoutingRules(rules, mock(RepositoryJpaRepository.class));
+    final RepositoryAccess access = mock(RepositoryAccess.class);
     DockerGarbageCollector garbageCollector;
     RepositoryConfig hosted;
 
@@ -178,11 +182,12 @@ abstract class DockerRegistryTest {
         assets = new DockerAssets(jdbc, transactionManager, blobStores, unreferencedBlobs);
         uploads = new DockerUploads(properties);
         var components = new DockerComponents(componentRepository, new DockerCoordinateExtractor());
+        when(access.mayUse(any(), any(), any())).thenReturn(true);
         proxies = new DockerProxy(proxyClient(), assets, components, assetRepository, new ProxyCacheChecker());
         registry = new DockerRequestHandler(
                 assetRepository, components, assets, uploads, proxies, blobStores, null, null, null, downloads,
                 new DockerGroup(new GroupMemberResolver(repositories), repositories, assetRepository, blobStores,
-                        assets, proxies, routingRules));
+                        assets, proxies, routingRules, access));
         garbageCollector = new DockerGarbageCollector(
                 assets, uploads, repositoryRepository, mock(TaskRunner.class), properties);
         hosted = repository("docker-hosted", RepositoryType.HOSTED, Map.of());

@@ -7,6 +7,7 @@ import de.bsnsoft.megarepo.core.format.FormatResponse.ContentResponse;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfigService;
 import de.bsnsoft.megarepo.core.repository.RepositoryType;
+import de.bsnsoft.megarepo.core.security.RepositoryAction;
 import de.bsnsoft.megarepo.core.storage.Blob;
 import de.bsnsoft.megarepo.core.storage.BlobRef;
 import de.bsnsoft.megarepo.database.entity.AssetEntity;
@@ -14,6 +15,7 @@ import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.format.docker.DockerAssets.Origin;
 import de.bsnsoft.megarepo.repository.group.GroupMemberResolver;
 import de.bsnsoft.megarepo.repository.routing.RoutingRules;
+import de.bsnsoft.megarepo.security.rbac.RepositoryAccess;
 import de.bsnsoft.megarepo.storage.BlobStoreManager;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -50,6 +52,7 @@ public class DockerGroup {
     private final DockerAssets assets;
     private final DockerProxy proxy;
     private final RoutingRules routingRules;
+    private final RepositoryAccess access;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     public DockerGroup(
@@ -59,7 +62,8 @@ public class DockerGroup {
             BlobStoreManager blobStoreManager,
             DockerAssets assets,
             DockerProxy proxy,
-            RoutingRules routingRules) {
+            RoutingRules routingRules,
+            RepositoryAccess access) {
         this.groupMemberResolver = groupMemberResolver;
         this.repositories = repositories;
         this.assetRepository = assetRepository;
@@ -67,6 +71,7 @@ public class DockerGroup {
         this.assets = assets;
         this.proxy = proxy;
         this.routingRules = routingRules;
+        this.access = access;
     }
 
     // ---- Lists ----
@@ -151,6 +156,10 @@ public class DockerGroup {
      * the proxy the base image was pulled through. The image has to be complete in its own
      * repository nevertheless: the other member may delete its copy at any time.
      *
+     * <p>That reads from the group, so it takes the permission to. The filter chain has only asked
+     * for the one to push, and whoever knows the digest of a layer could otherwise have it copied
+     * to where they may read it.
+     *
      * @param group   the name of the group the client has pushed to
      * @param member  the member that stores the image
      * @param digests the layers it does not have
@@ -160,7 +169,7 @@ public class DockerGroup {
         RepositoryConfig config = repositories.getRepository(group)
                 .filter(repository -> repository.type() == RepositoryType.GROUP)
                 .orElse(null);
-        if (config == null) {
+        if (config == null || !access.mayUse(RepositoryAction.READ, config.format(), group)) {
             return;
         }
         List<RepositoryConfig> others = groupMemberResolver.resolveMembers(config).stream()

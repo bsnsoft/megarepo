@@ -10,6 +10,7 @@ import de.bsnsoft.megarepo.core.format.FormatResponse.ErrorResponseWithHeaders;
 import de.bsnsoft.megarepo.core.network.OutboundNetwork;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.core.repository.RepositoryType;
+import de.bsnsoft.megarepo.core.security.RepositoryAction;
 import de.bsnsoft.megarepo.repository.group.GroupHandler;
 import de.bsnsoft.megarepo.repository.group.GroupHandler.GroupResponse;
 import de.bsnsoft.megarepo.repository.group.GroupMemberResolver;
@@ -216,7 +217,7 @@ class DockerGroupTest extends DockerRegistryTest {
     @Test
     @DisplayName("a page of one member hides what the others have behind its end")
     void pagesOfMembers() throws IOException {
-        var group = new DockerGroup(null, null, null, null, null, null, null);
+        var group = new DockerGroup(null, null, null, null, null, null, null, null);
         FormatResponse all = list("a", "z");
         FormatResponse page = new ContentResponse(
                 ((ContentResponse) list("b", "c")).content(), "application/json", -1, Map.of("Link", "<more>"), Map.of());
@@ -276,6 +277,26 @@ class DockerGroupTest extends DockerRegistryTest {
         jdbc.update("DELETE FROM assets WHERE repository_id = ?", hub.id());
         internet.clear();
         assertThat(pullThroughGroup("team/app", "1.0")).isEqualTo("docker-second");
+    }
+
+    @Test
+    @DisplayName("whoever may only push to the group cannot have a layer copied to where they may read it")
+    void pushWithoutPermissionToRead() {
+        pushTo(hosted, "secret/app", "1.0", "secret config", "secret layer");
+        byte[] config = bytes("our config");
+        assertThat(status(put("POST", "v2/team/app/blobs/uploads?digest=" + digest(config), config))).isEqualTo(201);
+        byte[] manifest = json(image(config, bytes("secret layer")));
+        when(access.mayUse(RepositoryAction.READ, "docker", "docker-all")).thenReturn(false);
+
+        FormatResponse refused = put("PUT", "v2/team/app/manifests/1.0", manifest);
+
+        assertThat(status(refused)).isEqualTo(400);
+        assertThat(errorCode(refused)).isEqualTo("MANIFEST_BLOB_UNKNOWN");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM assets WHERE repository_id = ? AND checksum_sha256 = ?",
+                Integer.class, second.id(), digest(bytes("secret layer")).substring("sha256:".length()))).isZero();
+
+        when(access.mayUse(RepositoryAction.READ, "docker", "docker-all")).thenReturn(true);
+        assertThat(status(put("PUT", "v2/team/app/manifests/1.0", manifest))).isEqualTo(201);
     }
 
     @Test
