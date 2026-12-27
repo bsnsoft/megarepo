@@ -3,6 +3,15 @@
 ## Unreleased
 
 ### Fixed
+- **npm packages from hosted repositories bring their dependencies** — the package
+  document contained only name, version and checksums, so `npm install` left out
+  `dependencies`, `bin`, `engines`, `os`, `cpu`, peer dependencies and install scripts.
+  It now carries the complete manifest, also in the abbreviated form npm and pnpm
+  install from. Packages published before are completed from their stored tarballs in
+  the background after the start; nothing has to be published again.
+- **npm dist-tags** — `npm publish --tag` was ignored and `latest` was whatever had been
+  published last, prereleases included. Tags are stored now, `latest` follows the rules
+  of npm, and `npm dist-tag add|rm|ls`, `npm deprecate` and `npm unpublish` work.
 - **Docker health check** — the image checked port 8081, but MegaRepo listens on
   8080, so Docker reported every container as `unhealthy`. The check now asks
   `/actuator/health` on port 8080, which also turns the container unhealthy when

@@ -425,7 +425,9 @@ public class RepositoryRouter {
         FormatResponse formatResponse = handler.handleHostedDelete(repo, path, request);
         writeResponse(formatResponse, request, response);
 
-        if (!(formatResponse instanceof ErrorResponse) && !(formatResponse instanceof NotFoundResponse)) {
+        if (!(formatResponse instanceof ErrorResponse)
+                && !(formatResponse instanceof ErrorResponseWithHeaders)
+                && !(formatResponse instanceof NotFoundResponse)) {
             String user = currentUser(request);
             auditService.logDelete(user, repoName, path, repo.format(), clientIp(request));
             activityBroadcaster.broadcast(new ActivityEvent(

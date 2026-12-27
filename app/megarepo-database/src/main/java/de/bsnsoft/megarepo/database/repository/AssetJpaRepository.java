@@ -9,6 +9,7 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -17,6 +18,8 @@ import java.util.UUID;
 public interface AssetJpaRepository extends JpaRepository<AssetEntity, UUID> {
 
     Optional<AssetEntity> findByRepositoryIdAndPath(UUID repositoryId, String path);
+
+    List<AssetEntity> findByRepositoryIdAndPathIn(UUID repositoryId, Collection<String> paths);
 
     Page<AssetEntity> findByRepositoryId(UUID repositoryId, Pageable pageable);
 

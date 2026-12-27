@@ -493,6 +493,15 @@ curl -X POST "http://localhost:8080/api/v1/components/upload?repository=nuget-ho
 
 Per-file attributes for Maven use the `<field>.<attribute>` convention, e.g. `-F "asset1=@my-lib-1.0.0-sources.jar" -F "asset1.classifier=sources" -F "asset1.extension=jar"`.
 
+### npm Tags, Deprecation and Unpublishing
+
+Hosted npm repositories answer `npm dist-tag add|rm|ls`, `npm deprecate` and `npm unpublish`.
+`latest` follows npm: a publish moves it unless you pass `--tag`, and the first version of a
+package always gets it. It can be moved (`npm dist-tag add pkg@1.2.3 latest`) but not removed.
+A tarball uploaded through the web UI or REST carries no tag; it moves `latest` only to a higher
+release version. When the version tagged `latest` is deleted, the highest remaining release
+takes its place.
+
 ### Creating a Repository via API
 
 ```bash

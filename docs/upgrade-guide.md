@@ -110,6 +110,7 @@ undefined behavior. Always restore the backup first.
 | V4 | Audit log table with indexes on timestamp, repository, user, action | 0.1 |
 | V5 | LDAP server configuration table | 0.2 |
 | V6 | SSL/TLS certificate store | 0.2 |
+| V23 | npm dist-tags; write policy of existing hosted repositories set to what they do today | 0.11.0 |
 
 All migrations are additive (new tables, new columns, data fixes). No migration
 drops tables or removes columns.
@@ -137,6 +138,27 @@ No breaking changes have been introduced so far. All migrations are additive.
 
 If a future release introduces breaking changes, they will be documented here
 and flagged in the release notes.
+
+### npm Packages Are Served With Their Dependencies
+
+*Since 0.11.0.* Packages in hosted npm repositories were served without `dependencies`, `bin`,
+`engines` and the rest of their manifest, so `npm install` left the dependencies out. Nothing has
+to be published again: after the start MegaRepo reads the manifests from the stored tarballs in
+the background and writes one line to the log when it is done:
+
+```
+Read the manifests of npm versions published before this release from their tarballs: 411 stored, 2 with an unreadable tarball, 0 with a tarball that could not be loaded
+```
+
+A version whose tarball is damaged is named in a warning and served as before.
+
+What you may notice:
+
+- `npm install` brings in dependencies that were missing until now. A lock file written with an
+  earlier version does not list them; run `npm install <package>` again to update it.
+- `latest` is no longer the version published last. For packages that already exist it is the
+  highest version that is not a prerelease, until the next publish or `npm dist-tag add` sets it.
+- Deleting the tarball of a version also removes the version from **Browse**.
 
 ## Tips
 
