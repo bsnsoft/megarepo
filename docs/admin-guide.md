@@ -447,6 +447,33 @@ Anonymous access is enabled by default. The `anonymous` user has browse/read acc
 - **Proxy**: caches artifacts fetched from a remote repository (Maven Central, npmjs.org, etc.). Subsequent requests are served from the local cache.
 - **Group**: merges multiple hosted and proxy repositories under one URL. Clients configure one URL; MegaRepo searches member repos in order.
 
+### How a Group Resolves a Request
+
+Members are asked in their configured order, and the first one that has the artifact
+answers. What happens at the others depends on why they do not:
+
+| A member … | The group … |
+|---|---|
+| does not have the artifact (404) | asks the next member |
+| is a proxy whose upstream fails, times out or is unreachable | asks the next member |
+| refuses it (repository firewall, proxy blacklist: 403) | stops and answers 403 |
+
+If no member has the artifact, the answer is **404** when every member could be asked and
+**502** when one could not. Build tools remember a 404, some of them for a day, so a group
+only sends it when it is certain.
+
+- **Order hosted repositories before proxies.** Internal artifacts are then found without
+  asking the upstream, which is faster, works while the upstream is down, and keeps the
+  names of internal packages from being sent to a public registry. While an upstream does
+  not respond at all, every artifact *behind* its proxy waits for the timeouts below.
+- **Metadata.** `maven-metadata.xml` and NuGet version lists are merged from all members. npm
+  packuments, PyPI index pages, NuGet registrations and NuGet search come from the first
+  member that has them. If a proxy could not be asked, the document is still served, with
+  the header `X-MegaRepo-Incomplete: <members>` and `Cache-Control: no-store`, and MegaRepo
+  logs a warning: it may be missing versions.
+- **Groups in groups** are resolved. An inner group stands for its members at its position,
+  a repository reachable twice is asked once, and groups that contain each other do no harm.
+
 ### Format-Native Endpoints
 
 Clients access repositories at their native protocol endpoints:
@@ -589,7 +616,7 @@ Notes:
 
 - All flat-container paths are **lowercase** (`v3-flatcontainer/{id}/{version}/…`), matching the dotnet client's URL construction. Mixed-case requests are tolerated and normalized.
 - Proxy repositories are configured with the upstream **service index URL** as remote URL (default `https://api.nuget.org/v3/index.json`). The upstream resource map is cached using the repository's metadata TTL; packages and version lists are cached like every other proxy format.
-- Group repositories serve their own service index and merge member version lists; package downloads are answered by the first member that has the package.
+- Group repositories serve their own service index and merge member version lists; package downloads, registrations and search are answered by the first member that has the package.
 
 #### Legacy NuGet V2 (OData) clients
 

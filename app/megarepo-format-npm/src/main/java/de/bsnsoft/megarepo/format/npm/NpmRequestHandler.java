@@ -306,6 +306,15 @@ public class NpmRequestHandler implements FormatRequestHandler {
         return !isTarballPath(path);
     }
 
+    /**
+     * Packuments are not merged: the first member that has the package answers. With the
+     * hosted member first, the public registry is not even asked for an internal package.
+     */
+    @Override
+    public boolean isFirstHitMetadata(String path) {
+        return true;
+    }
+
     @Override
     public Optional<FormatResponse> mergeMetadata(
             RepositoryConfig groupRepo, String path, List<FormatResponse> memberResponses) {

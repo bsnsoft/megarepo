@@ -415,6 +415,10 @@ Client           RepositoryRouter     GroupHandler       GroupMemberResolver    
   |<------------------|                   |                     |                       |
 ```
 
+`resolveMembers()` replaces nested groups by their members. The search also passes over
+proxies that cannot answer (`FormatResponse.isServerError()`); if nobody has the artifact
+then, the group answers 502 instead of 404. A 403 ends the search.
+
 ### 7.5 Search
 
 ```

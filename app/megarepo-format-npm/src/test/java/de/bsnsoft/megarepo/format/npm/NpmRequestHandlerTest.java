@@ -159,6 +159,12 @@ class NpmRequestHandlerTest {
     }
 
     @Test
+    void packumentsAreAnsweredByTheFirstMemberOfAGroup() {
+        assertTrue(handler.isFirstHitMetadata("lodash"));
+        assertTrue(handler.isFirstHitMetadata("@scope/pkg"));
+    }
+
+    @Test
     void isMetadataPath_packageName_returnsTrue() {
         assertTrue(handler.isMetadataPath("lodash"));
         assertTrue(handler.isMetadataPath("@scope/package"));

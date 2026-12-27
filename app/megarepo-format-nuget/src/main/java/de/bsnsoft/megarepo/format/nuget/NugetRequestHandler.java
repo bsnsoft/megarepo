@@ -526,6 +526,13 @@ public class NugetRequestHandler implements FormatRequestHandler {
         return normalized.startsWith(FLAT_CONTAINER_PREFIX) && normalized.endsWith("/index.json");
     }
 
+    /** The service index and the version lists are merged; registrations and search are not. */
+    @Override
+    public boolean isFirstHitMetadata(String path) {
+        String normalized = normalize(path);
+        return normalized.startsWith(REGISTRATIONS_PREFIX) || normalized.equals(SEARCH_PATH);
+    }
+
     @Override
     public Optional<FormatResponse> mergeMetadata(
             RepositoryConfig groupRepo, String path, List<FormatResponse> memberResponses) {

@@ -192,6 +192,12 @@ public class PypiRequestHandler implements FormatRequestHandler {
                 || normalized.startsWith("simple/");
     }
 
+    /** Simple index pages are not merged: the first member that has the page answers. */
+    @Override
+    public boolean isFirstHitMetadata(String path) {
+        return true;
+    }
+
     @Override
     public Optional<FormatResponse> mergeMetadata(
             RepositoryConfig groupRepo, String path, List<FormatResponse> memberResponses) {

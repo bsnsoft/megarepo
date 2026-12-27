@@ -32,6 +32,7 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
@@ -105,6 +106,11 @@ class PypiProxyRequestTest {
                 new BlobProperties(3, "application/zip", Map.of(), Instant.now(), Map.of()))));
 
         assertInstanceOf(ContentResponse.class, handler.handleProxyGet(PROXY, WHEEL, null));
+    }
+
+    @Test
+    void indexPagesAreAnsweredByTheFirstMemberOfAGroup() {
+        assertTrue(handler.isFirstHitMetadata("simple/numpy"));
     }
 
     /** Lets the handler ask for the page and runs the rewriter it passes along. */

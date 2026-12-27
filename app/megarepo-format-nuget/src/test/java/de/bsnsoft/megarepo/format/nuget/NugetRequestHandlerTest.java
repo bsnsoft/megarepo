@@ -44,6 +44,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -137,6 +138,14 @@ class NugetRequestHandlerTest {
                 HOSTED, "v3-flatcontainer/My.Pkg/1.0.0/My.Pkg.1.0.0.nupkg", request);
 
         assertInstanceOf(ContentResponse.class, response);
+    }
+
+    @Test
+    void onlyTheServiceIndexAndVersionListsAreMergedInAGroup() {
+        assertFalse(handler.isFirstHitMetadata("index.json"));
+        assertFalse(handler.isFirstHitMetadata("v3-flatcontainer/my.pkg/index.json"));
+        assertTrue(handler.isFirstHitMetadata("v3/registrations/my.pkg/index.json"));
+        assertTrue(handler.isFirstHitMetadata("v3/search"));
     }
 
     /**

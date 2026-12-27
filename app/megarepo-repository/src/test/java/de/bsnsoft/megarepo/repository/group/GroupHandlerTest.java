@@ -13,19 +13,27 @@ import jakarta.servlet.http.HttpServletRequest;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.io.ByteArrayInputStream;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
@@ -198,6 +206,213 @@ class GroupHandlerTest {
 
         // Falls back to first non-404 response
         assertInstanceOf(ContentResponse.class, result.response());
+    }
+
+    // ── Members that cannot answer ──────────────────────────────────────────
+
+    private static final String JAR = "com/example/lib.jar";
+    private static final String METADATA = "com/example/maven-metadata.xml";
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("answersOfAFailingProxy")
+    void handleGet_artifact_searchesOnWhenAProxyFails(FormatResponse failure) {
+        givenMembers(proxyMember, hostedMember1);
+        when(formatRequestHandler.handleProxyGet(proxyMember, JAR, request)).thenReturn(failure);
+        var content = content("internal");
+        when(formatRequestHandler.handleHostedGet(hostedMember1, JAR, request)).thenReturn(content);
+
+        GroupHandler.GroupResponse result = groupHandler.handleGet(groupRepo, JAR, request);
+
+        assertSame(content, result.response());
+        assertEquals(hostedMember1, result.servedBy());
+    }
+
+    static Stream<FormatResponse> answersOfAFailingProxy() {
+        return Stream.of(
+                new NotFoundResponse("not found on upstream"),
+                new ErrorResponse(404, "not found on upstream"),
+                new ErrorResponse(502, "upstream timeout"),
+                new FormatResponse.ErrorResponseWithHeaders(
+                        503, "still being fetched", Map.of("Retry-After", "30"), null));
+    }
+
+    @Test
+    void handleGet_artifact_searchesOnWhenAProxyThrows() {
+        givenMembers(proxyMember, hostedMember1);
+        when(formatRequestHandler.handleProxyGet(proxyMember, JAR, request))
+                .thenThrow(new IllegalStateException("blob store is full"));
+        when(formatRequestHandler.handleHostedGet(hostedMember1, JAR, request)).thenReturn(content("internal"));
+
+        assertInstanceOf(ContentResponse.class, groupHandler.handleGet(groupRepo, JAR, request).response());
+    }
+
+    @Test
+    void handleGet_artifact_nobodyHasIt_butAProxyFailed_returns502() {
+        givenMembers(proxyMember, hostedMember1);
+        when(formatRequestHandler.handleProxyGet(proxyMember, JAR, request))
+                .thenReturn(new ErrorResponse(502, "upstream timeout"));
+        when(formatRequestHandler.handleHostedGet(hostedMember1, JAR, request))
+                .thenReturn(new NotFoundResponse("not here"));
+
+        GroupHandler.GroupResponse result = groupHandler.handleGet(groupRepo, JAR, request);
+
+        var error = assertInstanceOf(ErrorResponse.class, result.response());
+        assertEquals(502, error.statusCode());
+        assertTrue(error.message().contains("proxy-central"), error.message());
+        assertNull(result.servedBy());
+    }
+
+    /** The blacklist of a proxy is a decision, not a failure. Going on would be the bypass it must not be. */
+    @Test
+    void handleGet_artifact_blockedByAMember_endsTheSearch() {
+        givenMembers(proxyMember, hostedMember1);
+        when(formatRequestHandler.handleProxyGet(proxyMember, JAR, request))
+                .thenReturn(new ErrorResponse(403, "Artifact is blacklisted"));
+
+        GroupHandler.GroupResponse result = groupHandler.handleGet(groupRepo, JAR, request);
+
+        assertEquals(403, assertInstanceOf(ErrorResponse.class, result.response()).statusCode());
+        verify(formatRequestHandler, never()).handleHostedGet(any(), any(), any());
+    }
+
+    /** A hosted member that fails has the artifact. A public registry must not step in for it. */
+    @Test
+    void handleGet_artifact_failingHostedMember_isNotReplacedByAProxy() {
+        givenMembers(hostedMember1, proxyMember);
+        when(formatRequestHandler.handleHostedGet(hostedMember1, JAR, request))
+                .thenThrow(new IllegalStateException("blob store unreachable"));
+
+        assertThrows(IllegalStateException.class, () -> groupHandler.handleGet(groupRepo, JAR, request));
+
+        verify(formatRequestHandler, never()).handleProxyGet(any(), any(), any());
+    }
+
+    @Test
+    void handleGet_mergedMetadata_withAFailedMember_isMarkedIncomplete() {
+        givenMembers(proxyMember, hostedMember1);
+        when(formatRequestHandler.isMetadataPath(METADATA)).thenReturn(true);
+        when(formatRequestHandler.handleProxyGet(proxyMember, METADATA, request))
+                .thenReturn(new ErrorResponse(502, "upstream timeout"));
+        when(formatRequestHandler.handleHostedGet(hostedMember1, METADATA, request)).thenReturn(content("internal"));
+        when(formatRequestHandler.mergeMetadata(eq(groupRepo), eq(METADATA), any()))
+                .thenReturn(Optional.of(content("merged")));
+
+        var result = assertInstanceOf(ContentResponse.class,
+                groupHandler.handleGet(groupRepo, METADATA, request).response());
+
+        assertEquals("no-store", result.headers().get("Cache-Control"));
+        assertEquals("proxy-central", result.headers().get("X-MegaRepo-Incomplete"));
+    }
+
+    @Test
+    void handleGet_mergedMetadata_complete_carriesNoMark() {
+        givenMembers(proxyMember, hostedMember1);
+        when(formatRequestHandler.isMetadataPath(METADATA)).thenReturn(true);
+        when(formatRequestHandler.handleProxyGet(proxyMember, METADATA, request))
+                .thenReturn(new NotFoundResponse("not on upstream"));
+        when(formatRequestHandler.handleHostedGet(hostedMember1, METADATA, request)).thenReturn(content("internal"));
+        when(formatRequestHandler.mergeMetadata(eq(groupRepo), eq(METADATA), any()))
+                .thenReturn(Optional.of(content("merged")));
+
+        var result = assertInstanceOf(ContentResponse.class,
+                groupHandler.handleGet(groupRepo, METADATA, request).response());
+
+        assertTrue(result.headers().isEmpty());
+    }
+
+    @Test
+    void handleGet_metadataAndItsChecksum_nobodyHasIt_butAProxyFailed_return502() {
+        givenMembers(proxyMember, hostedMember1);
+        when(formatRequestHandler.isMetadataPath(METADATA)).thenReturn(true);
+        when(formatRequestHandler.handleProxyGet(proxyMember, METADATA, request))
+                .thenReturn(new ErrorResponse(502, "upstream timeout"));
+        when(formatRequestHandler.handleHostedGet(hostedMember1, METADATA, request))
+                .thenReturn(new NotFoundResponse("not here"));
+
+        assertEquals(502, assertInstanceOf(ErrorResponse.class,
+                groupHandler.handleGet(groupRepo, METADATA, request).response()).statusCode());
+        assertEquals(502, assertInstanceOf(ErrorResponse.class,
+                groupHandler.handleGet(groupRepo, METADATA + ".sha1", request).response()).statusCode());
+    }
+
+    @Test
+    void handleGet_firstHitMetadata_doesNotAskTheMembersBehindTheHit() {
+        givenMembers(hostedMember1, proxyMember);
+        when(formatRequestHandler.isMetadataPath("internal-lib")).thenReturn(true);
+        when(formatRequestHandler.isFirstHitMetadata("internal-lib")).thenReturn(true);
+        when(formatRequestHandler.handleHostedGet(hostedMember1, "internal-lib", request))
+                .thenReturn(content("packument"));
+
+        var result = assertInstanceOf(ContentResponse.class,
+                groupHandler.handleGet(groupRepo, "internal-lib", request).response());
+
+        assertTrue(result.headers().isEmpty());
+        verify(formatRequestHandler, never()).handleProxyGet(any(), any(), any());
+    }
+
+    @Test
+    void handleGet_firstHitMetadata_afterAFailedMember_isMarkedIncomplete() {
+        givenMembers(proxyMember, hostedMember1);
+        when(formatRequestHandler.isMetadataPath("lib")).thenReturn(true);
+        when(formatRequestHandler.isFirstHitMetadata("lib")).thenReturn(true);
+        when(formatRequestHandler.handleProxyGet(proxyMember, "lib", request))
+                .thenReturn(new ErrorResponse(502, "upstream timeout"));
+        when(formatRequestHandler.handleHostedGet(hostedMember1, "lib", request)).thenReturn(content("packument"));
+
+        var result = assertInstanceOf(ContentResponse.class,
+                groupHandler.handleGet(groupRepo, "lib", request).response());
+
+        assertEquals("proxy-central", result.headers().get("X-MegaRepo-Incomplete"));
+    }
+
+    @Test
+    void handleGet_metadata_closesEveryMemberStreamItDoesNotReturn() {
+        givenMembers(hostedMember1, hostedMember2);
+        when(formatRequestHandler.isMetadataPath(METADATA)).thenReturn(true);
+        var first = new CloseTrackingStream();
+        var second = new CloseTrackingStream();
+        when(formatRequestHandler.handleHostedGet(hostedMember1, METADATA, request)).thenReturn(content(first));
+        when(formatRequestHandler.handleHostedGet(hostedMember2, METADATA, request)).thenReturn(content(second));
+        when(formatRequestHandler.mergeMetadata(eq(groupRepo), eq(METADATA), any())).thenReturn(Optional.empty());
+
+        groupHandler.handleGet(groupRepo, METADATA, request);
+
+        assertFalse(first.closed, "this one is the answer; the router closes it after writing");
+        assertTrue(second.closed);
+
+        when(formatRequestHandler.mergeMetadata(eq(groupRepo), eq(METADATA), any()))
+                .thenReturn(Optional.of(content("merged")));
+
+        groupHandler.handleGet(groupRepo, METADATA, request);
+
+        assertTrue(first.closed);
+    }
+
+    private void givenMembers(RepositoryConfig... members) {
+        when(groupMemberResolver.resolveMembers(groupRepo)).thenReturn(List.of(members));
+        when(formatRegistry.getPlugin("maven2")).thenReturn(formatPlugin);
+        when(formatPlugin.getRequestHandler()).thenReturn(formatRequestHandler);
+    }
+
+    private static ContentResponse content(String text) {
+        return content(new ByteArrayInputStream(text.getBytes(StandardCharsets.UTF_8)));
+    }
+
+    private static ContentResponse content(InputStream stream) {
+        return new ContentResponse(stream, "application/xml", -1, Map.of(), Map.of());
+    }
+
+    private static final class CloseTrackingStream extends ByteArrayInputStream {
+        private boolean closed;
+
+        CloseTrackingStream() {
+            super(new byte[0]);
+        }
+
+        @Override
+        public void close() {
+            closed = true;
+        }
     }
 
     @Test

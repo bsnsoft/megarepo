@@ -3,6 +3,20 @@
 ## Unreleased
 
 ### Fixed
+- **Groups find an artifact behind a proxy that does not have it or cannot answer** —
+  the first request for an internal artifact got a 404 if a proxy stood before the
+  hosted repository in the group, and a 502 (or no answer at all) as long as that
+  proxy's upstream was down. The search now goes on to the next member. If nobody has
+  the artifact, the answer is 404 only when every member could be asked and 502
+  otherwise, so that build tools do not remember a "not found" that nobody verified. A
+  403 from the repository firewall or a proxy blacklist still ends the search.
+- **Metadata from a group says when it is incomplete** — if a proxy could not be asked,
+  `maven-metadata.xml` and the npm, PyPI and NuGet documents carry
+  `X-MegaRepo-Incomplete` and `Cache-Control: no-store`, and a warning is logged. npm,
+  PyPI and NuGet documents that are not merged come from the first member that has
+  them, without asking the members behind it.
+- **Groups inside groups** are resolved; they used to answer 404. Groups that contain
+  each other are safe.
 - **Concurrent first downloads of one version** — pip or NuGet fetching several files of
   a new version at once could create the component more than once, after which every
   further file of that version failed with a 500; Maven got a 409. There is one row per
