@@ -52,13 +52,15 @@ export interface PageResponse<T> {
   continuationToken: string | null;
 }
 
+export type UserStatus = 'ACTIVE' | 'CHANGE_PASSWORD' | 'LOCKED' | 'DISABLED';
+
 export interface ApiUser {
   userId: string;
   firstName: string;
   lastName: string;
   emailAddress: string;
   source: string;
-  status: string;
+  status: UserStatus;
   readOnly: boolean;
   roles: string[];
 }
