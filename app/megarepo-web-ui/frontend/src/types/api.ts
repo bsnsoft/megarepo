@@ -163,15 +163,29 @@ export interface AnonymousAccessSettings {
 
 export interface SslCertificateXO {
   id: string;
-  subjectCommonName: string;
-  subjectOrganization: string;
-  issuerCommonName: string;
-  issuerOrganization: string;
+  pem: string;
+  subjectCn: string;
+  issuerCn: string;
+  issuerOrg: string | null;
   fingerprint: string;
-  serialNumber: string;
   issuedOn: string;
   expiresOn: string;
-  pem: string;
+  createdAt: string;
+  /** Whether connections rely on it. Not the case for certificates from before 0.12.0 until somebody confirms them. */
+  trusted: boolean;
+  expired: boolean;
+}
+
+/** Networks MegaRepo may fetch from, and reverse proxies it believes (System → HTTP). */
+export interface NetworkSettings {
+  allowedPrivateNetworks: string[];
+  approvedHttpProxies: string[];
+  trustedProxies: string[];
+  /** Set for the deployment, read-only here. */
+  configuredPrivateNetworks: string[];
+  configuredTrustedProxies: string[];
+  /** Addresses that sent X-Forwarded-* headers and were not believed. */
+  ignoredProxies: string[];
 }
 
 export interface LdapServerXO {
@@ -255,7 +269,10 @@ export interface LicenseStatus {
 
 export interface NvdFirewallSettings {
   enabled: boolean;
+  /** Write-only: never returned. Empty keeps the stored key. */
   apiKey: string | null;
+  apiKeySet: boolean;
+  removeApiKey: boolean;
   cvssThreshold: number;
 }
 
