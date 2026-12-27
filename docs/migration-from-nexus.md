@@ -261,6 +261,8 @@ The privilege naming convention matches Nexus: `nx-repository-view-{format}-{rep
 
 If your Nexus uses LDAP, configure MegaRepo's LDAP integration via the API (`/api/v1/security/ldap`) or the admin UI. The LDAP-authenticated users will be mapped to MegaRepo roles.
 
+MegaRepo keeps local and LDAP accounts apart. An account that exists locally signs in with its local password only, even if the directory has an entry of the same name; LDAP is used for accounts that came from LDAP and for user names MegaRepo does not know yet. So do not create local accounts (section 4.2) for users who are meant to sign in through LDAP: MegaRepo creates those at their first login.
+
 ---
 
 ## 5. Client Reconfiguration

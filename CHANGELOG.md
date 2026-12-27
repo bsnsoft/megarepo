@@ -26,6 +26,22 @@
   JVM stays PID 1 and still shuts down gracefully on `docker stop`.
 
 ### Security
+- **LDAP: an empty password is never accepted** — a login with an empty password
+  (possible over HTTP Basic and the Docker token endpoint) was passed on to the
+  directory as a bind. Directories such as Active Directory answer a bind with a DN
+  and no password with success, so every LDAP user could be impersonated. MegaRepo
+  now rejects an empty password before it contacts a server.
+- **LDAP: a directory entry can no longer take over a local account** — when the
+  local password did not match, MegaRepo asked the directory as well. An LDAP entry
+  named `admin` could sign in as the local administrator, keep its roles and turn
+  the account into an LDAP account, which also locked the local password out. Local
+  accounts are now checked against their local password only; LDAP is used for
+  accounts that came from LDAP and for names MegaRepo does not know yet. Existing
+  LDAP accounts keep working. If you created a local account for someone who was
+  meant to sign in through LDAP, delete it; the next LDAP login creates it again.
+  Check **Security → Users** for accounts with source `ldap` that should be local:
+  they were converted by the old behaviour, and the update does not change them
+  back.
 - **Fix for CVE-2026-114938 ("Java2Shell")** — the Docker image runs on Temurin
   21.0.13.1, which fixes the flaw together with the other CVEs of the OpenJDK
   advisory of 2026-11-17 (CVE-2026-114939 to CVE-2026-114947). The flaw is a heap
