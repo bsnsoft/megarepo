@@ -148,7 +148,7 @@ public class GroupHandler {
             FormatRequestHandler handler) {
         for (RepositoryConfig member : members) {
             FormatResponse memberResponse = dispatchGet(handler, member, path, request);
-            if (!(memberResponse instanceof NotFoundResponse)) {
+            if (!isNotFound(memberResponse)) {
                 log.debug(
                         "Group '{}': artifact '{}' found in member '{}'",
                         groupRepo.name(),
@@ -159,6 +159,15 @@ public class GroupHandler {
         }
         return GroupResponse.ofGroup(new NotFoundResponse(
                 "Artifact '%s' not found in any member of group '%s'".formatted(path, groupRepo.name())));
+    }
+
+    /**
+     * Whether the member does not have the file. A proxy answers with an error of its own the first
+     * time its upstream says so, and only from then on, while it remembers, with a NotFoundResponse.
+     */
+    private static boolean isNotFound(FormatResponse response) {
+        return response instanceof NotFoundResponse
+                || (response instanceof ErrorResponse error && error.statusCode() == 404);
     }
 
     private FormatResponse handleMetadataGet(
@@ -180,7 +189,7 @@ public class GroupHandler {
 
         // Fallback: return first non-404 response
         return memberResponses.stream()
-                .filter(r -> !(r instanceof NotFoundResponse))
+                .filter(r -> !isNotFound(r))
                 .findFirst()
                 .orElse(new NotFoundResponse(
                         "Metadata '%s' not found in any member of group '%s'".formatted(path, groupRepo.name())));

@@ -119,6 +119,32 @@ class GroupHandlerTest {
         assertEquals(proxyMember, result.servedBy());
     }
 
+    /**
+     * The first time an upstream does not have a file, the proxy says so with an ErrorResponse. That
+     * counted as an answer, so with a proxy before it, a hosted artifact was missing at the first
+     * request for it and there at the second.
+     */
+    @Test
+    void handleGet_artifact_skipsA404OfTheUpstream() {
+        byte[] data = "jar content".getBytes(StandardCharsets.UTF_8);
+        var content = new ContentResponse(
+                new ByteArrayInputStream(data), "application/java-archive", data.length, Map.of(), Map.of());
+
+        when(groupMemberResolver.resolveMembers(groupRepo)).thenReturn(List.of(proxyMember, hostedMember1));
+        when(formatRegistry.getPlugin("maven2")).thenReturn(formatPlugin);
+        when(formatPlugin.getRequestHandler()).thenReturn(formatRequestHandler);
+        when(formatRequestHandler.isMetadataPath("com/example/lib.jar")).thenReturn(false);
+        when(formatRequestHandler.handleProxyGet(eq(proxyMember), eq("com/example/lib.jar"), eq(request)))
+                .thenReturn(new ErrorResponse(404, "Not found on upstream: com/example/lib.jar"));
+        when(formatRequestHandler.handleHostedGet(eq(hostedMember1), eq("com/example/lib.jar"), eq(request)))
+                .thenReturn(content);
+
+        GroupHandler.GroupResponse result = groupHandler.handleGet(groupRepo, "com/example/lib.jar", request);
+
+        assertInstanceOf(ContentResponse.class, result.response());
+        assertEquals(hostedMember1, result.servedBy());
+    }
+
     @Test
     void handleGet_artifact_allMembers404_returnsNotFound() {
         var notFound1 = new NotFoundResponse("Not found in hosted-1");
