@@ -115,7 +115,7 @@ class DockerSharedBlobsTest extends DockerRegistryTest {
         })).hasMessage("rolled back");
         assertThat(pull("app", "1.0")).isEmpty();
 
-        new CacheService(assetRepository, mock(NegativeCacheJpaRepository.class), unreferencedBlobs)
+        new CacheService(assetRepository, mock(NegativeCacheJpaRepository.class), assetStore)
                 .invalidateAsset(hosted, "v2/app/manifests/1.0");
         assertThat(pull("app", digest(manifestOf("config", "layer")))).isEmpty();
         assertConsistent();

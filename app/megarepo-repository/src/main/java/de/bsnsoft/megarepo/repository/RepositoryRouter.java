@@ -22,7 +22,7 @@ import de.bsnsoft.megarepo.repository.firewall.FirewallEvaluation;
 import de.bsnsoft.megarepo.repository.firewall.FirewallRequestContext;
 import de.bsnsoft.megarepo.repository.firewall.UploadBlockedException;
 import de.bsnsoft.megarepo.repository.group.GroupHandler;
-import de.bsnsoft.megarepo.repository.hosted.WritePolicyGuard;
+import de.bsnsoft.megarepo.repository.assets.WritePolicyGuard;
 import de.bsnsoft.megarepo.repository.nvd.NvdFirewallService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;

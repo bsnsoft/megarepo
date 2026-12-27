@@ -10,32 +10,25 @@ import de.bsnsoft.megarepo.core.format.FormatResponse.NotFoundResponse;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.core.security.SecretAttributes;
 import de.bsnsoft.megarepo.core.storage.Blob;
-import de.bsnsoft.megarepo.core.storage.BlobProperties;
-import de.bsnsoft.megarepo.core.storage.BlobRef;
-import de.bsnsoft.megarepo.core.storage.BlobStore;
-import de.bsnsoft.megarepo.database.entity.AssetEntity;
-import de.bsnsoft.megarepo.database.entity.ComponentEntity;
-import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
-import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
+import de.bsnsoft.megarepo.core.storage.BlobContent;
 import de.bsnsoft.megarepo.repository.AuditService;
 import de.bsnsoft.megarepo.repository.RepositoryMetrics;
 import de.bsnsoft.megarepo.repository.RepositoryRouter;
-import de.bsnsoft.megarepo.storage.BlobStoreManager;
+import de.bsnsoft.megarepo.repository.assets.AssetStore;
+import de.bsnsoft.megarepo.repository.assets.AssetUpload;
+import de.bsnsoft.megarepo.repository.assets.StagedBlob;
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 
-import java.io.ByteArrayInputStream;
 import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.time.Duration;
-import java.time.Instant;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
@@ -66,9 +59,7 @@ public class ProxyFetchService {
 
     private final RemoteHttpClient remoteHttpClient;
     private final UpstreamAvailability upstreamAvailability;
-    private final AssetJpaRepository assetRepository;
-    private final ComponentJpaRepository componentRepository;
-    private final BlobStoreManager blobStoreManager;
+    private final AssetStore assetStore;
     private final NegativeCacheService negativeCacheService;
     private final BlacklistService blacklistService;
     private final AuditService auditService;
@@ -85,18 +76,14 @@ public class ProxyFetchService {
     public ProxyFetchService(
             RemoteHttpClient remoteHttpClient,
             UpstreamAvailability upstreamAvailability,
-            AssetJpaRepository assetRepository,
-            ComponentJpaRepository componentRepository,
-            BlobStoreManager blobStoreManager,
+            AssetStore assetStore,
             NegativeCacheService negativeCacheService,
             BlacklistService blacklistService,
             AuditService auditService,
             @Value("${megarepo.proxy.coalesced-wait-timeout:5m}") Duration coalescedWaitTimeout) {
         this.remoteHttpClient = remoteHttpClient;
         this.upstreamAvailability = upstreamAvailability;
-        this.assetRepository = assetRepository;
-        this.componentRepository = componentRepository;
-        this.blobStoreManager = blobStoreManager;
+        this.assetStore = assetStore;
         this.negativeCacheService = negativeCacheService;
         this.blacklistService = blacklistService;
         this.auditService = auditService;
@@ -174,7 +161,8 @@ public class ProxyFetchService {
     private sealed interface Outcome {
 
         /** The artifact is in the blob store. */
-        record Stored(BlobRef blobRef, String contentType, BlobProperties properties) implements Outcome {}
+        record Stored(String blobRef, String contentType, long size, Map<String, String> checksums)
+                implements Outcome {}
 
         /** There is no artifact, and this is what to answer: a 404, a block, an upstream error. */
         record Refused(FormatResponse response) implements Outcome {}
@@ -198,8 +186,8 @@ public class ProxyFetchService {
         }
     }
 
-    /** An outcome together with the blob the fetching request already has open, if there is one. */
-    private record Fetched(Outcome outcome, Blob blob) {
+    /** An outcome together with the content the fetching request already has open, if there is any. */
+    private record Fetched(Outcome outcome, InputStream content) {
 
         static Fetched refused(FormatResponse response) {
             return new Fetched(new Outcome.Refused(response), null);
@@ -280,9 +268,9 @@ public class ProxyFetchService {
                     }
                 }
                 case Outcome.Stored stored -> {
-                    Optional<Blob> blob = open(stored.blobRef());
+                    Optional<Blob> blob = assetStore.open(stored.blobRef());
                     if (blob.isPresent()) {
-                        return Optional.of(contentOf(stored, blob.get()));
+                        return Optional.of(contentOf(stored, blob.get().inputStream()));
                     }
                     log.debug("Blob {} was replaced before a waiting request could open it", stored.blobRef());
                 }
@@ -302,7 +290,7 @@ public class ProxyFetchService {
                 case Outcome.Refused refused -> Optional.of(refused.response());
                 case Outcome.GaveUp gaveUp -> Optional.of(gaveUp.response());
                 case Outcome.KnownMissing ignored -> Optional.empty();
-                case Outcome.Stored stored -> Optional.of(contentOf(stored, fetched.blob()));
+                case Outcome.Stored stored -> Optional.of(contentOf(stored, fetched.content()));
             };
         } catch (RuntimeException | Error e) {
             inFlightRequests.remove(fetch.key(), own);
@@ -456,21 +444,33 @@ public class ProxyFetchService {
     private Fetched store(Fetch fetch, RemoteHttpClient.RemoteResponse response) throws IOException {
         RepositoryConfig repo = fetch.repo();
         long start = System.currentTimeMillis();
-        BlobStore blobStore;
-        BlobRef blobRef;
-        String contentType = response.contentType();
+        try (StagedBlob content = receive(fetch, response)) {
+            String blobRef = assetStore.record(new AssetUpload(repo, "proxy", null)
+                    .component(fetch.extractor() == null
+                            ? null
+                            : fetch.extractor().extractFromPath(fetch.cachePath()).orElse(null))
+                    .file(fetch.cachePath(), content));
 
+            log.debug("Cached remote asset for repo={} path={} size={}",
+                    repo.name(), fetch.cachePath(), content.size());
+            logFetch(fetch, content.size(), System.currentTimeMillis() - start);
+            return new Fetched(
+                    new Outcome.Stored(blobRef, content.contentType(), content.size(), content.checksums()),
+                    assetStore.open(blobRef).map(Blob::inputStream).orElseThrow(() -> new MegaRepoException(
+                            "Blob store '%s' lost a blob it just stored".formatted(repo.blobStoreName()))));
+        }
+    }
+
+    private StagedBlob receive(Fetch fetch, RemoteHttpClient.RemoteResponse response) throws IOException {
+        String contentType = response.contentType();
         try (var upstream = new FailureRecordingStream(response.body())) {
-            blobStore = blobStoreManager.get(repo.blobStoreName());
             try {
-                if (fetch.options().rewriter() != null) {
-                    RewrittenDocument document = rewrite(fetch, upstream.readAllBytes(), contentType);
-                    contentType = document.contentType();
-                    blobRef = write(blobStore, new ByteArrayInputStream(document.content()),
-                            document.content().length, contentType);
-                } else {
-                    blobRef = write(blobStore, upstream, response.contentLength(), contentType);
+                if (fetch.options().rewriter() == null) {
+                    return assetStore.receive(fetch.repo(), contentType, BlobContent.of(upstream));
                 }
+                RewrittenDocument document = rewrite(fetch, upstream.readAllBytes(), contentType);
+                return assetStore.receive(
+                        fetch.repo(), document.contentType(), BlobContent.of(document.content()));
             } catch (RuntimeException e) {
                 // The blob stores wrap whatever goes wrong while they copy. If it was the
                 // upstream that broke off, say so; otherwise storing failed on our side.
@@ -480,30 +480,6 @@ public class ProxyFetchService {
                 throw e;
             }
         }
-
-        Blob blob = null;
-        boolean recorded = false;
-        try {
-            blob = blobStore.get(blobRef).orElseThrow(() -> new MegaRepoException(
-                    "Blob store '%s' lost a blob it just stored".formatted(repo.blobStoreName())));
-            BlobProperties properties = blob.properties();
-            recordAsset(fetch, blobRef, contentType, properties);
-            recorded = true;
-
-            log.debug("Cached remote asset for repo={} path={} size={}",
-                    repo.name(), fetch.cachePath(), properties.size());
-            logFetch(fetch, properties.size(), System.currentTimeMillis() - start);
-            return new Fetched(new Outcome.Stored(blobRef, contentType, properties), blob);
-        } finally {
-            if (!recorded) {
-                discard(blobStore, blobRef, blob);
-            }
-        }
-    }
-
-    private static BlobRef write(BlobStore blobStore, InputStream content, long length, String contentType) {
-        Map<String, String> headers = Map.of("Content-Type", contentType);
-        return length >= 0 ? blobStore.store(content, length, headers) : blobStore.store(content, headers);
     }
 
     private static RewrittenDocument rewrite(Fetch fetch, byte[] document, String contentType) {
@@ -514,66 +490,6 @@ public class ProxyFetchService {
                     fetch.repo().name(), fetch.path(), e.getMessage());
             return new RewrittenDocument(document, contentType);
         }
-    }
-
-    private static void discard(BlobStore blobStore, BlobRef blobRef, Blob openBlob) {
-        try {
-            if (openBlob != null) {
-                openBlob.close();
-            }
-            blobStore.delete(blobRef);
-        } catch (IOException | RuntimeException e) {
-            log.warn("Could not remove blob {} after its asset could not be recorded: {}", blobRef, e.getMessage());
-        }
-    }
-
-    private void recordAsset(Fetch fetch, BlobRef blobRef, String contentType, BlobProperties properties) {
-        RepositoryConfig repo = fetch.repo();
-        ComponentEntity component = fetch.extractor() == null
-                ? null
-                : fetch.extractor().extractFromPath(fetch.cachePath())
-                        .map(coords -> componentRepository.findOrCreate(
-                                repo.id(), repo.format(), coords.namespace(), coords.name(), coords.version()))
-                        .orElse(null);
-        try {
-            saveAsset(fetch, component, blobRef, contentType, properties);
-        } catch (DataIntegrityViolationException e) {
-            // The row appeared between looking it up and inserting it. It is there now,
-            // so the second pass updates it.
-            saveAsset(fetch, component, blobRef, contentType, properties);
-        }
-    }
-
-    private void saveAsset(
-            Fetch fetch, ComponentEntity component, BlobRef blobRef, String contentType, BlobProperties properties) {
-        RepositoryConfig repo = fetch.repo();
-        Instant now = Instant.now();
-        AssetEntity asset = assetRepository
-                .findByRepositoryIdAndPath(repo.id(), fetch.cachePath())
-                .orElseGet(() -> {
-                    var newAsset = new AssetEntity();
-                    newAsset.setRepositoryId(repo.id());
-                    newAsset.setPath(fetch.cachePath());
-                    newAsset.setFormat(repo.format());
-                    newAsset.setCreatedAt(now);
-                    return newAsset;
-                });
-
-        if (component != null) {
-            asset.setComponentId(component.getId());
-        }
-        Map<String, String> checksums = properties.checksums();
-        asset.setBlobRef(blobRef.toExternalForm());
-        asset.setContentType(contentType);
-        asset.setSize(properties.size());
-        asset.setChecksumMd5(checksums.get("md5"));
-        asset.setChecksumSha1(checksums.get("sha1"));
-        asset.setChecksumSha256(checksums.get("sha256"));
-        asset.setChecksumSha512(checksums.get("sha512"));
-        asset.setCreatedBy("proxy");
-        asset.setLastModified(now);
-        asset.setUpdatedAt(now);
-        assetRepository.save(asset);
     }
 
     /** An artifact that is stored and recorded is served, whether or not the audit log takes the entry. */
@@ -591,17 +507,8 @@ public class ProxyFetchService {
         }
     }
 
-    private Optional<Blob> open(BlobRef blobRef) {
-        return blobStoreManager.get(blobRef.blobStoreName()).get(blobRef);
-    }
-
-    private static ContentResponse contentOf(Outcome.Stored stored, Blob blob) {
-        return new ContentResponse(
-                blob.inputStream(),
-                stored.contentType(),
-                stored.properties().size(),
-                Map.of(),
-                stored.properties().checksums());
+    private static ContentResponse contentOf(Outcome.Stored stored, InputStream content) {
+        return new ContentResponse(content, stored.contentType(), stored.size(), Map.of(), stored.checksums());
     }
 
     /**

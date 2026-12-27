@@ -130,6 +130,15 @@ megarepo:
     # Entries are written in the background. This many may wait before requests
     # write theirs themselves; none is dropped.
     queue-capacity: 10000
+  storage:
+    # When an artifact is deleted or replaced, its file stays for this long. A download that is
+    # running can finish, and a backup of the database still finds the files it refers to: make
+    # it longer than a backup takes. The task "Compact blob store" deletes the file after that.
+    deletion-grace-period: 24h
+    # The task "Check blob stores" counts files that no artifact uses. Earlier versions left them
+    # behind whenever an artifact was replaced. true also deletes them, after the grace period.
+    # Look at the numbers first: GET /api/v1/admin/blob-store-checks, or the log of the task.
+    remove-orphaned-files: false
   tasks:
     # How long a background task stays locked after its instance has died. A task
     # that is alive extends this itself, so it does not limit how long one may run.

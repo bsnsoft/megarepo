@@ -41,8 +41,6 @@ public interface BlobStore {
     /** @return whether there was such a blob */
     boolean delete(BlobRef ref);
 
-    default void compact() {}
-
     /** Empty if the store has no such limit, or does not know it. */
     Optional<Long> availableSpace();
 

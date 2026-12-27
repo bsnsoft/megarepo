@@ -6,7 +6,7 @@ import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.database.repository.CleanupPolicyJpaRepository;
 import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
 import de.bsnsoft.megarepo.database.repository.RepositoryJpaRepository;
-import de.bsnsoft.megarepo.repository.UnreferencedBlobs;
+import de.bsnsoft.megarepo.repository.assets.AssetStore;
 import de.bsnsoft.megarepo.tasks.TaskRunner;
 import jakarta.annotation.PostConstruct;
 import org.slf4j.Logger;
@@ -14,7 +14,6 @@ import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.Limit;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
-import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.List;
 import java.util.UUID;
@@ -32,8 +31,7 @@ public class CleanupTask {
     private final AssetJpaRepository assetRepository;
     private final ComponentJpaRepository componentRepository;
     private final RepositoryJpaRepository repositoryRepository;
-    private final UnreferencedBlobs unreferencedBlobs;
-    private final TransactionTemplate transactionTemplate;
+    private final AssetStore assetStore;
     private final JdbcTemplate jdbcTemplate;
     private final TaskRunner taskRunner;
 
@@ -43,8 +41,7 @@ public class CleanupTask {
             AssetJpaRepository assetRepository,
             ComponentJpaRepository componentRepository,
             RepositoryJpaRepository repositoryRepository,
-            UnreferencedBlobs unreferencedBlobs,
-            TransactionTemplate transactionTemplate,
+            AssetStore assetStore,
             JdbcTemplate jdbcTemplate,
             TaskRunner taskRunner) {
         this.evaluator = evaluator;
@@ -52,8 +49,7 @@ public class CleanupTask {
         this.assetRepository = assetRepository;
         this.componentRepository = componentRepository;
         this.repositoryRepository = repositoryRepository;
-        this.unreferencedBlobs = unreferencedBlobs;
-        this.transactionTemplate = transactionTemplate;
+        this.assetStore = assetStore;
         this.jdbcTemplate = jdbcTemplate;
         this.taskRunner = taskRunner;
     }
@@ -109,21 +105,12 @@ public class CleanupTask {
         return deleted;
     }
 
-    /**
-     * Deletes the rows in one transaction, and the content once that is committed. The other
-     * way round, a crash in between would leave assets without their content.
-     */
     private int deleteAssets(List<AssetEntity> assets) {
         if (assets.isEmpty()) {
             return 0;
         }
-        var deleted = transactionTemplate.execute(status -> assets.stream()
-                .filter(asset -> assetRepository.deleteIfUnchanged(
-                                asset.getId(), asset.getBlobRef(), asset.getUpdatedAt()) == 1)
-                .toList());
-
+        var deleted = assetStore.deleteUnchanged(assets);
         for (var asset : deleted) {
-            unreferencedBlobs.delete(asset.getBlobRef());
             log.debug("Deleted asset: {} (repo={})", asset.getPath(), asset.getRepositoryId());
         }
         return deleted.size();
