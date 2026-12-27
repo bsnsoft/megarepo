@@ -56,8 +56,8 @@ public class SearchService {
         }
         // The id completes the order. Without it, pages could repeat components or leave some out.
         cq.orderBy(
-                cb.asc(root.get("name")),
                 cb.asc(root.get("namespace")),
+                cb.asc(root.get("name")),
                 cb.desc(root.get("createdAt")),
                 cb.asc(root.get("id")));
 
