@@ -54,8 +54,10 @@ If your Compose file still uses that tag, replace it with a
 [released version](https://hub.docker.com/r/bsnsoft/megarepo/tags), or take the
 current `docker-compose.prod.yml`.
 
-A fixed version does not change any more, and that includes the Alpine packages in the
-image. Follow the releases to get security fixes.
+MegaRepo itself does not change within a fixed version. The image of the current release is
+rebuilt every week, though, with the latest packages of its base image, so `docker compose pull`
+brings their security fixes without another version. Older releases are not rebuilt, and fixes in
+MegaRepo come with a new one: please follow the releases.
 
 ### 4. Verify
 
