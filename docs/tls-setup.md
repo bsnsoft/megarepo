@@ -150,6 +150,6 @@ curl -k https://megarepo.example.com/api/v1/status
 docker login megarepo.example.com
 
 # Test Docker push
-docker tag alpine megarepo.example.com/docker-hosted/alpine:test
-docker push megarepo.example.com/docker-hosted/alpine:test
+docker tag alpine megarepo.example.com/alpine:test
+docker push megarepo.example.com/alpine:test
 ```

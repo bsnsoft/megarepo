@@ -222,5 +222,11 @@ curl https://megarepo.example.com/api/v1/status
 
 # Test Docker
 docker login megarepo.example.com
-docker pull megarepo.example.com/docker-hosted/alpine:latest
+docker tag alpine megarepo.example.com/alpine:test
+docker push megarepo.example.com/alpine:test
+docker pull megarepo.example.com/alpine:test
 ```
+
+The name of the repository is not part of the image name: Docker clients always ask for
+`/v2/` at the root of the host, and there they reach the repository set as
+`megarepo.docker.default-repository` (default `docker-hosted`).
