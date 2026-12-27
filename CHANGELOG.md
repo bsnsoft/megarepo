@@ -9,6 +9,17 @@
   they are assigned** to a proxy repository, see the
   [upgrade guide](docs/upgrade-guide.md#routing-rules-take-effect-where-they-are-assigned).
 
+### Security
+- **Leaving an LDAP group takes its role away** — an account that had left all mapped groups
+  kept its old roles, `nx-admin` included. Roles assigned by hand are now told apart and
+  stay; a login used to delete them. Roles from before the upgrade are kept if in doubt,
+  and the log names them, see the
+  [upgrade guide](docs/upgrade-guide.md#ldap-groups-also-take-roles-away).
+
+### Fixed
+- **LDAP groups without a role no longer prevent the login** — if one group of an account
+  had no role of the same name in MegaRepo, its login was answered with 409.
+
 ## 0.11.0 (2026-12-27)
 
 Before upgrading, read [Breaking Changes](docs/upgrade-guide.md#breaking-changes) in the upgrade guide.

@@ -664,6 +664,27 @@ For scripts: `POST` and `PUT /api/v1/routing-rules` now refuse such patterns wit
 `DELETE` answers 409 while a repository uses the rule. See
 [Routing rules](admin-guide.md#routing-rules) in the admin guide.
 
+### LDAP Groups Also Take Roles Away
+
+*Since 0.12.0*, and only if LDAP groups are mapped to roles. A login used to replace all roles of an
+account by those of its groups, including the ones assigned by hand, unless it had left all
+groups: then it kept everything. If one of its groups had no role of that name, the login failed.
+Now a role goes with the group it came from, roles assigned by hand stay, and other groups are
+ignored. See [Roles From LDAP Groups](admin-guide.md#roles-from-ldap-groups).
+
+Nobody has recorded where the roles of your existing LDAP accounts came from. So the first login
+of each account after the upgrade sorts them: a role that one of its groups gives comes from the
+group from now on. **All others are kept as if assigned by hand, so nobody loses a right by the
+upgrade.** That includes roles left over from a group the account has left long ago. The log names
+them, once per account:
+
+```
+'jdoe' has the roles [nx-admin], which its groups in the directory do not give. They are kept, ...
+```
+
+Look for these lines during the first days, or go through the LDAP accounts under *Security →
+Users* and take away what is not marked with *(LDAP)* and not wanted. Start with `nx-admin`.
+
 ## Tips
 
 - **Always test upgrades in staging first.** Deploy the new image against a copy

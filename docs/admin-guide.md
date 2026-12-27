@@ -525,6 +525,24 @@ Built-in (read-only) roles:
 | `nx-admin` | `nx-all` (full access to everything) |
 | `nx-anonymous` | Browse and read all repositories |
 
+### Roles From LDAP Groups
+
+With *Map LDAP Groups as Roles* (*Security → LDAP*), every login gives an account the roles that
+have the same name as one of its groups in the directory. Groups without a role of their name are
+ignored. An account whose groups give no role gets `nx-viewer`.
+
+Roles you assign in MegaRepo are kept beside those:
+
+| The role was … | The account leaves the group |
+|---|---|
+| given by the group | the next login takes the role away |
+| assigned by hand | nothing changes |
+| assigned by hand, and the group gives it as well | the account keeps it |
+
+*Security → Users* marks the roles that come from a group with *(LDAP)*, and the API lists them in
+`externalRoles`. Taking such a role away in MegaRepo lasts until the next login; remove the
+account from the group instead. While the mapping is switched off, logins change no roles.
+
 ### Creating Users via API
 
 ```bash

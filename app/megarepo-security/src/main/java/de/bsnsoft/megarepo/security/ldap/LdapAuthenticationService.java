@@ -198,10 +198,9 @@ public class LdapAuthenticationService {
         String displayName = getAttributeValue(attrs, server.getUserNameAttribute(), username);
         String email = getAttributeValue(attrs, server.getUserEmailAttribute(), "");
 
-        Set<String> groups = new HashSet<>();
-        if (server.isLdapGroupsAsRoles()) {
-            groups = extractGroups(ctx, server, username, userDn, attrs);
-        }
+        Set<String> groups = server.isLdapGroupsAsRoles()
+                ? extractGroups(ctx, server, username, userDn, attrs)
+                : null;
 
         return new LdapUserInfo(username, displayName, email, groups);
     }
@@ -228,6 +227,8 @@ public class LdapAuthenticationService {
             }
         } else if ("static".equals(server.getGroupType())) {
             groups.addAll(searchStaticGroups(ctx, server, username, userDn));
+        } else {
+            return null; // Nobody has looked, so nothing is known.
         }
 
         return groups;

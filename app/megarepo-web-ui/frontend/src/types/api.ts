@@ -65,6 +65,8 @@ export interface ApiUser {
   status: UserStatus;
   readOnly: boolean;
   roles: string[];
+  /** Those of the roles that come from LDAP groups, and go with them. */
+  externalRoles?: string[];
 }
 
 export interface RoleXO {

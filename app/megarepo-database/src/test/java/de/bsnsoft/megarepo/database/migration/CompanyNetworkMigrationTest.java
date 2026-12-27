@@ -37,6 +37,12 @@ class CompanyNetworkMigrationTest {
         execute("INSERT INTO repositories (name, format, type, blob_store_name, attributes) VALUES"
                 + " ('hosted', 'raw', 'HOSTED', 'files', '{}')");
         execute("INSERT INTO ssl_certificates (pem, fingerprint) VALUES ('old', 'AA')");
+        proxy("assigned", "{\"remoteUrl\": \"https://repo1.maven.org/x\", \"routingRule\": \"old\"}");
+        execute("INSERT INTO routing_rules (name, mode, matchers) VALUES ('old', 'BLOCK', '{\"patterns\": [\".*\"]}')");
+        execute("INSERT INTO users (user_id, first_name, last_name, email, password_hash, source) VALUES"
+                + " ('jdoe', 'J', 'D', 'j@example.com', 'x', 'ldap'), ('local', 'L', 'D', 'l@example.com', 'x', 'default')");
+        execute("INSERT INTO user_roles (user_id, role_id) VALUES"
+                + " ('jdoe', 'nx-admin'), ('jdoe', 'nx-viewer'), ('local', 'nx-admin')");
         migrate(existing, null);
 
         fresh = PostgresTestSupport.freshDatabase("company_network_new");
@@ -80,6 +86,23 @@ class CompanyNetworkMigrationTest {
                 + " WHERE config ? 'useOutboundProxy'")).containsExactly("bucket false");
         assertThat(query(existing, "SELECT config ->> 'bucket' FROM blob_stores WHERE name = 'bucket'"))
                 .containsExactly("b");
+    }
+
+    @Test
+    @DisplayName("an existing routing rule stays, and no repository uses it")
+    void routingRules() throws SQLException {
+        assertThat(query(existing, "SELECT name FROM routing_rules")).containsExactly("old");
+        assertThat(query(existing, "SELECT attributes::text FROM repositories WHERE name = 'assigned'"))
+                .containsExactly("{\"proxy\": {\"remoteUrl\": \"https://repo1.maven.org/x\"}}");
+    }
+
+    @Test
+    @DisplayName("LDAP accounts keep their roles, of which nobody knows yet where they came from")
+    void directoryRoles() throws SQLException {
+        assertThat(query(existing, "SELECT role_id FROM user_roles WHERE user_id = 'jdoe' ORDER BY 1"))
+                .containsExactly("nx-admin", "nx-viewer");
+        assertThat(query(existing, "SELECT user_id || ' ' || role_id || ' ' || confirmed FROM directory_roles ORDER BY 1"))
+                .containsExactly("jdoe nx-admin false", "jdoe nx-viewer false");
     }
 
     private static void proxy(String name, String settings) throws SQLException {

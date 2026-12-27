@@ -34,7 +34,8 @@ public class SecurityUserController {
 
     @GetMapping
     public ResponseEntity<List<ApiUser>> list() {
-        var users = userService.findAll().stream().map(this::toXO).toList();
+        var external = userService.rolesFromDirectory();
+        var users = userService.findAll().stream().map(user -> toXO(user, external)).toList();
         return ResponseEntity.ok(users);
     }
 
@@ -144,6 +145,10 @@ public class SecurityUserController {
     }
 
     private ApiUser toXO(UserEntity entity) {
+        return toXO(entity, userService.rolesFromDirectory());
+    }
+
+    private static ApiUser toXO(UserEntity entity, Map<String, List<String>> external) {
         return new ApiUser(
                 entity.getUserId(),
                 entity.getFirstName(),
@@ -152,6 +157,7 @@ public class SecurityUserController {
                 entity.getSource(),
                 entity.getStatus(),
                 false,
-                List.copyOf(entity.getRoles()));
+                List.copyOf(entity.getRoles()),
+                external.getOrDefault(entity.getUserId(), List.of()));
     }
 }

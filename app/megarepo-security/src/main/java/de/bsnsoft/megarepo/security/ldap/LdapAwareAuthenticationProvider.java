@@ -14,9 +14,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 
 import java.time.Instant;
-import java.util.HashSet;
 import java.util.Optional;
-import java.util.Set;
 
 /**
  * Authentication provider for local and LDAP accounts.
@@ -34,16 +32,19 @@ public class LdapAwareAuthenticationProvider implements AuthenticationProvider {
     private final UserJpaRepository userJpaRepository;
     private final PasswordEncoder passwordEncoder;
     private final LdapAuthenticationService ldapAuthenticationService;
+    private final DirectoryRoles directoryRoles;
     private final LoginRateLimiter rateLimiter;
 
     public LdapAwareAuthenticationProvider(
             UserJpaRepository userJpaRepository,
             PasswordEncoder passwordEncoder,
             LdapAuthenticationService ldapAuthenticationService,
+            DirectoryRoles directoryRoles,
             LoginRateLimiter rateLimiter) {
         this.userJpaRepository = userJpaRepository;
         this.passwordEncoder = passwordEncoder;
         this.ldapAuthenticationService = ldapAuthenticationService;
+        this.directoryRoles = directoryRoles;
         this.rateLimiter = rateLimiter;
     }
 
@@ -127,9 +128,6 @@ public class LdapAwareAuthenticationProvider implements AuthenticationProvider {
             entity.setEmail(ldapUser.email());
             updateNameFromDisplayName(entity, ldapUser.displayName());
             entity.setStatus(UserStatus.ACTIVE.name());
-            if (!ldapUser.groups().isEmpty()) {
-                entity.setRoles(new HashSet<>(ldapUser.groups()));
-            }
             entity.setUpdatedAt(now);
         } else {
             entity = new UserEntity();
@@ -141,13 +139,11 @@ public class LdapAwareAuthenticationProvider implements AuthenticationProvider {
             entity.setPasswordHash(passwordEncoder.encode(java.util.UUID.randomUUID().toString()));
             entity.setSource(SOURCE_LDAP);
             entity.setStatus(UserStatus.ACTIVE.name());
-            entity.setRoles(
-                    ldapUser.groups().isEmpty() ? Set.of("nx-viewer") : new HashSet<>(ldapUser.groups()));
             entity.setCreatedAt(now);
             entity.setUpdatedAt(now);
         }
 
-        return userJpaRepository.save(entity);
+        return directoryRoles.save(entity, existing.isEmpty(), ldapUser.groups());
     }
 
     private void updateNameFromDisplayName(UserEntity entity, String displayName) {

@@ -3,6 +3,7 @@ package de.bsnsoft.megarepo.security.service;
 import de.bsnsoft.megarepo.core.security.UserStatus;
 import de.bsnsoft.megarepo.database.entity.UserEntity;
 import de.bsnsoft.megarepo.database.repository.UserJpaRepository;
+import de.bsnsoft.megarepo.database.repository.UserJpaRepository.DirectoryRole;
 import de.bsnsoft.megarepo.security.PublishedCredentials;
 import de.bsnsoft.megarepo.security.auth.ratelimit.LoginRateLimiter;
 import org.springframework.context.ApplicationEventPublisher;
@@ -16,8 +17,10 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 @Service
 public class UserService {
@@ -146,7 +149,10 @@ public class UserService {
         entity.setRoles(roles);
         entity.setUpdatedAt(Instant.now());
 
-        return userJpaRepository.save(entity);
+        UserEntity saved = userJpaRepository.save(entity);
+        // A role that is taken away here and given again later is one assigned by hand.
+        userJpaRepository.forgetDirectoryRolesNotHeld(userId);
+        return saved;
     }
 
     @Transactional
@@ -253,6 +259,12 @@ public class UserService {
         }
         attempt.succeeded(userId);
         return true;
+    }
+
+    /** The roles accounts have from their groups in a directory, by the name of the account. */
+    public Map<String, List<String>> rolesFromDirectory() {
+        return userJpaRepository.findDirectoryRoles().stream().collect(Collectors.groupingBy(
+                DirectoryRole::getUserId, Collectors.mapping(DirectoryRole::getRoleId, Collectors.toList())));
     }
 
     public List<UserEntity> findAll() {

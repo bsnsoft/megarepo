@@ -12,6 +12,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
@@ -44,13 +45,15 @@ class LdapAwareAuthenticationProviderTest {
 
     @Mock private UserJpaRepository users;
     @Mock private LdapAuthenticationService directory;
+    @Mock private JdbcTemplate database;
 
     private LdapAwareAuthenticationProvider provider;
 
     @BeforeEach
     void setUp() {
         provider = new LdapAwareAuthenticationProvider(
-                users, passwordEncoder, directory, new LoginRateLimiter(mock(KnownLogins.class)));
+                users, passwordEncoder, directory, new DirectoryRoles(users, database),
+                new LoginRateLimiter(mock(KnownLogins.class)));
         lenient().when(users.save(any())).thenAnswer(call -> call.getArgument(0));
         lenient().when(users.findById(any())).thenReturn(Optional.empty());
         lenient().when(directory.authenticate(any(), any())).thenReturn(Optional.empty());

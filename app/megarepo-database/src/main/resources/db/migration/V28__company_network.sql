@@ -101,3 +101,24 @@ CREATE INDEX idx_known_logins_last_login ON known_logins (last_login);
 UPDATE repositories
 SET attributes = attributes #- '{proxy,routingRule}'
 WHERE attributes #> '{proxy,routingRule}' IS NOT NULL;
+
+-- ---------------------------------------------------------------------------
+-- 6. Roles from the groups of a directory
+-- ---------------------------------------------------------------------------
+--
+-- user_roles still has all roles of an account. This table says which of them came from its LDAP
+-- groups, so that these, and only these, go when the account leaves the group.
+--
+-- For the roles that LDAP accounts have today, nobody has recorded where they came from. They
+-- start as not confirmed: the next login of the account finds out which ones its groups give.
+-- The others are kept, since an administrator may have assigned them.
+CREATE TABLE directory_roles (
+    user_id   VARCHAR(200) NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+    role_id   VARCHAR(200) NOT NULL REFERENCES roles(id) ON DELETE CASCADE,
+    confirmed BOOLEAN      NOT NULL,
+    PRIMARY KEY (user_id, role_id)
+);
+INSERT INTO directory_roles (user_id, role_id, confirmed)
+SELECT user_id, role_id, FALSE
+FROM user_roles JOIN users USING (user_id)
+WHERE users.source = 'ldap';
