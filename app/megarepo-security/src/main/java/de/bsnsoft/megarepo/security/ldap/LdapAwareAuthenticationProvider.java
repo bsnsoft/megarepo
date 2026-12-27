@@ -18,11 +18,17 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * Authentication provider that first tries local DB auth, then falls back to LDAP.
- * When LDAP succeeds, the user is synced to the local database with source="ldap".
+ * Authentication provider for local and LDAP accounts.
+ *
+ * <p>The two are kept apart by {@code users.source}: a local account is checked against
+ * its local password and nothing else. LDAP is asked only for accounts with
+ * {@code source="ldap"} and for user names that do not exist yet; on success the user is
+ * synced to the local database with that source.
  */
 @Component
 public class LdapAwareAuthenticationProvider implements AuthenticationProvider {
+
+    private static final String SOURCE_LDAP = "ldap";
 
     private final UserJpaRepository userJpaRepository;
     private final PasswordEncoder passwordEncoder;
@@ -42,7 +48,7 @@ public class LdapAwareAuthenticationProvider implements AuthenticationProvider {
         String username = authentication.getName();
         String password = authentication.getCredentials().toString();
 
-        // 1. Try local DB authentication first
+        // 1. A local account is authenticated against the local database only
         Optional<UserEntity> localUser = userJpaRepository.findById(username);
         if (localUser.isPresent()) {
             UserEntity entity = localUser.get();
@@ -52,19 +58,18 @@ public class LdapAwareAuthenticationProvider implements AuthenticationProvider {
                 throw new BadCredentialsException("User account is locked: " + username);
             }
 
-            if ((status == UserStatus.ACTIVE || status == UserStatus.CHANGE_PASSWORD)
-                    && !"ldap".equals(entity.getSource())
-                    && passwordEncoder.matches(password, entity.getPasswordHash())) {
-                return buildAuthentication(entity);
-            }
-
-            // If user source is "ldap", skip local password check and fall through to LDAP
-            if (!"ldap".equals(entity.getSource())) {
-                // Local user with wrong password - still try LDAP in case they were migrated
+            if (!isLdapAccount(entity)) {
+                // The local password decides alone. Asking the directory as well would let
+                // whoever owns an entry of the same name sign in as this account.
+                if ((status == UserStatus.ACTIVE || status == UserStatus.CHANGE_PASSWORD)
+                        && passwordEncoder.matches(password, entity.getPasswordHash())) {
+                    return buildAuthentication(entity);
+                }
+                throw new BadCredentialsException("Invalid credentials");
             }
         }
 
-        // 2. Try LDAP authentication as fallback
+        // 2. LDAP, for accounts that came from there and for names not known here yet
         Optional<LdapUserInfo> ldapResult = ldapAuthenticationService.authenticate(username, password);
         if (ldapResult.isPresent()) {
             UserEntity syncedUser = syncLdapUser(ldapResult.get());
@@ -86,8 +91,16 @@ public class LdapAwareAuthenticationProvider implements AuthenticationProvider {
         return new UsernamePasswordAuthenticationToken(entity.getUserId(), null, authorities);
     }
 
+    private static boolean isLdapAccount(UserEntity entity) {
+        return SOURCE_LDAP.equals(entity.getSource());
+    }
+
     UserEntity syncLdapUser(LdapUserInfo ldapUser) {
         Optional<UserEntity> existing = userJpaRepository.findById(ldapUser.username());
+        if (existing.isPresent() && !isLdapAccount(existing.get())) {
+            // Created locally while the directory was being asked.
+            throw new BadCredentialsException("Invalid credentials");
+        }
         Instant now = Instant.now();
 
         UserEntity entity;
@@ -95,7 +108,6 @@ public class LdapAwareAuthenticationProvider implements AuthenticationProvider {
             entity = existing.get();
             entity.setEmail(ldapUser.email());
             updateNameFromDisplayName(entity, ldapUser.displayName());
-            entity.setSource("ldap");
             entity.setStatus(UserStatus.ACTIVE.name());
             if (!ldapUser.groups().isEmpty()) {
                 entity.setRoles(new HashSet<>(ldapUser.groups()));
@@ -109,7 +121,7 @@ public class LdapAwareAuthenticationProvider implements AuthenticationProvider {
                     : ldapUser.username() + "@ldap");
             updateNameFromDisplayName(entity, ldapUser.displayName());
             entity.setPasswordHash(passwordEncoder.encode(java.util.UUID.randomUUID().toString()));
-            entity.setSource("ldap");
+            entity.setSource(SOURCE_LDAP);
             entity.setStatus(UserStatus.ACTIVE.name());
             entity.setRoles(
                     ldapUser.groups().isEmpty() ? Set.of("nx-viewer") : new HashSet<>(ldapUser.groups()));

@@ -38,6 +38,9 @@ dependencies {
     // megarepo-rest-api — it does not see this module — so the authorization
     // proof for them has to live here, next to the controllers it covers.
     testImplementation(libs.spring.security.test)
+    // AnonymousAccessAuthorizationTest drives the token exchange of a Docker client,
+    // which is half in the filter chain and half in this format's request handler.
+    testImplementation(project(":megarepo-format-docker"))
     // The CPE/purl comparison report is proven here rather than in
     // megarepo-repository, because it needs the per-format PurlMapper beans and
     // those live in the format modules, which depend on megarepo-repository and

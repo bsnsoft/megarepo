@@ -25,6 +25,8 @@ services:
       SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/megarepo
       SPRING_DATASOURCE_USERNAME: megarepo
       SPRING_DATASOURCE_PASSWORD: megarepo
+    volumes:
+      - megarepo-data:/opt/megarepo/data
     depends_on:
       - db
   db:
@@ -37,8 +39,12 @@ services:
       - pgdata:/var/lib/postgresql/data
 
 volumes:
+  megarepo-data:
   pgdata:
 ```
+
+The first start writes the initial password of `admin` to
+`/opt/megarepo/data/admin.password`.
 
 ## Docker Hub Publishing
 

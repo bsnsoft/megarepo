@@ -509,7 +509,7 @@ Helm chart: `app/helm/megarepo/` with support for:
 | **Authorization** | RBAC with privileges per repository (read/write/admin). `PrivilegeEvaluator` port in core, implemented in megarepo-security. |
 | **Anonymous access** | Configurable per-instance (allow/deny read for unauthenticated users) |
 | **LDAP** | Optional external authentication source, configured via admin API |
-| **Secrets** | JWT secret via environment variable `MEGAREPO_SECURITY_JWT_SECRET` |
+| **Secrets** | JWT secret generated on first start and kept in the database (`instance_secrets`), so that all instances share it; `MEGAREPO_SECURITY_JWT_SECRET` overrides it. Initial admin password generated into `<data-directory>/admin.password` or set via `MEGAREPO_SECURITY_DEFAULT_ADMIN_PASSWORD` |
 | **Path traversal** | `RepositoryRouter.containsPathTraversal()` rejects `..` segments, URL-encoded variants, null bytes |
 | **Redirect safety** | Blocks `javascript:`, `data:`, and protocol-relative URLs in redirect responses |
 

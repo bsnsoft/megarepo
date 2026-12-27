@@ -7,6 +7,15 @@ import FormatBadge from '../../components/FormatBadge';
 import TypeBadge from '../../components/TypeBadge';
 import type { Repository } from '../../types/api';
 
+/** Scheme, host and port; the backend accepts a stored password only for the server it was entered for. */
+function serverOf(url: string): string {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return url;
+  }
+}
+
 export default function RepositoryEditPage() {
   const { name } = useParams<{ name: string }>();
   const navigate = useNavigate();
@@ -25,7 +34,12 @@ export default function RepositoryEditPage() {
   const [cacheTtlMinutes, setCacheTtlMinutes] = useState('1440');
   const [metadataCacheTtlMinutes, setMetadataCacheTtlMinutes] = useState('5');
   const [proxyUsername, setProxyUsername] = useState('');
+  // Write-only: the API never returns the password, blank means "keep the stored one".
   const [proxyPassword, setProxyPassword] = useState('');
+  const [passwordStored, setPasswordStored] = useState(false);
+  const [storedRemoteUrl, setStoredRemoteUrl] = useState('');
+  // Older repositories keep their credentials in proxy.authentication instead of proxy.
+  const [credentialsInBlock, setCredentialsInBlock] = useState(false);
 
   // Group member picker state
   const [availableRepos, setAvailableRepos] = useState<Repository[]>([]);
@@ -45,6 +59,7 @@ export default function RepositoryEditPage() {
           const proxy = r.attributes?.proxy as Record<string, unknown> | undefined;
           if (proxy?.remoteUrl) {
             setRemoteUrl(proxy.remoteUrl as string);
+            setStoredRemoteUrl(proxy.remoteUrl as string);
           }
           if (proxy?.cacheTtlMinutes != null) {
             setCacheTtlMinutes(String(proxy.cacheTtlMinutes));
@@ -56,12 +71,12 @@ export default function RepositoryEditPage() {
           } else if (proxy?.metadataMaxAge != null) {
             setMetadataCacheTtlMinutes(String(proxy.metadataMaxAge));
           }
-          if (proxy?.username) {
-            setProxyUsername(proxy.username as string);
-          }
-          if (proxy?.password) {
-            setProxyPassword(proxy.password as string);
-          }
+          const block = proxy?.authentication as Record<string, unknown> | undefined;
+          const inBlock = !proxy?.username && !!block?.username;
+          const credentials = inBlock ? block : proxy;
+          setCredentialsInBlock(inBlock);
+          setProxyUsername((credentials?.username as string | undefined) ?? '');
+          setPasswordStored(credentials?.passwordSet === true);
         }
 
         // Extract group members
@@ -111,12 +126,14 @@ export default function RepositoryEditPage() {
         cacheTtlMinutes: parseInt(cacheTtlMinutes, 10) || 1440,
         metadataCacheTtlMinutes: parseInt(metadataCacheTtlMinutes, 10) || 5,
       };
-      if (proxyUsername.trim()) {
-        proxyAttrs.username = proxyUsername.trim();
-        proxyAttrs.password = proxyPassword;
+      const username = proxyUsername.trim();
+      if (username && credentialsInBlock) {
+        proxyAttrs.authentication = { username, password: proxyPassword };
       } else {
-        delete proxyAttrs.username;
-        delete proxyAttrs.password;
+        // An empty username is what removes stored credentials.
+        proxyAttrs.username = username;
+        proxyAttrs.password = proxyPassword;
+        delete proxyAttrs.authentication;
       }
       updatedAttributes['proxy'] = proxyAttrs;
     }
@@ -154,6 +171,10 @@ export default function RepositoryEditPage() {
   }
 
   if (!repo) return null;
+
+  const hasUsername = proxyUsername.trim() !== '';
+  const serverChanged = serverOf(remoteUrl) !== serverOf(storedRemoteUrl);
+  const passwordNeeded = passwordStored && hasUsername && serverChanged;
 
   return (
     <div className="p-6 sm:p-8 max-w-7xl">
@@ -307,12 +328,28 @@ export default function RepositoryEditPage() {
                         type="password"
                         value={proxyPassword}
                         onChange={(e) => setProxyPassword(e.target.value)}
-                        placeholder="Optional"
+                        placeholder={
+                          passwordNeeded ? '' : passwordStored && hasUsername ? '•••••••• (unchanged)' : 'Optional'
+                        }
+                        required={passwordNeeded}
+                        aria-describedby={passwordStored ? 'proxy-password-hint' : undefined}
                         autoComplete="new-password"
                         className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm text-gray-700 bg-white placeholder:text-gray-400 focus:outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600 transition-colors"
                       />
                     </div>
                   </div>
+                  {passwordStored && (
+                    <p
+                      id="proxy-password-hint"
+                      className={`text-xs mt-2 ${passwordNeeded ? 'font-medium text-gray-700' : 'text-gray-500'}`}
+                    >
+                      {!hasUsername
+                        ? 'The stored credentials will be removed when you save.'
+                        : passwordNeeded
+                          ? 'The server in the remote URL has changed. Enter its password: the stored one is only sent to the server it was entered for.'
+                          : 'A password is stored. Leave the field blank to keep it, or clear the username to remove the credentials.'}
+                    </p>
+                  )}
                 </div>
               </>
             )}

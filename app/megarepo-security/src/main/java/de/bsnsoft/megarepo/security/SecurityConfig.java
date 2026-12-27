@@ -1,6 +1,8 @@
 package de.bsnsoft.megarepo.security;
 
 import de.bsnsoft.megarepo.security.auth.AnonymousAccessFilter;
+import de.bsnsoft.megarepo.security.auth.DockerTokenChallenge;
+import de.bsnsoft.megarepo.security.auth.GuestAuthenticationToken;
 import de.bsnsoft.megarepo.security.auth.JwtAuthenticationFilter;
 import de.bsnsoft.megarepo.security.auth.UiAuthenticationEntryPoint;
 import de.bsnsoft.megarepo.security.auth.ratelimit.LoginRateLimitFilter;
@@ -8,6 +10,10 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.authentication.AuthenticationProvider;
 import org.springframework.http.HttpMethod;
+import org.springframework.security.authorization.AuthenticatedAuthorizationManager;
+import org.springframework.security.authorization.AuthorityAuthorizationManager;
+import org.springframework.security.authorization.AuthorizationManager;
+import org.springframework.security.authorization.AuthorizationManagers;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
@@ -16,12 +22,17 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.AuthenticationEntryPoint;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.access.intercept.RequestAuthorizationContext;
 import org.springframework.security.web.authentication.DelegatingAuthenticationEntryPoint;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 import org.springframework.security.web.authentication.www.BasicAuthenticationEntryPoint;
+import org.springframework.security.web.authentication.www.BasicAuthenticationFilter;
 import org.springframework.security.config.annotation.web.configuration.WebSecurityCustomizer;
 import org.springframework.security.web.firewall.StrictHttpFirewall;
+import org.springframework.security.web.header.writers.ContentSecurityPolicyHeaderWriter;
+import org.springframework.security.web.header.writers.DelegatingRequestMatcherHeaderWriter;
 import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
+import org.springframework.security.web.util.matcher.NegatedRequestMatcher;
 import org.springframework.security.web.util.matcher.OrRequestMatcher;
 import org.springframework.security.web.util.matcher.RequestHeaderRequestMatcher;
 import org.springframework.security.web.util.matcher.RequestMatcher;
@@ -165,9 +176,9 @@ public class SecurityConfig {
     public static final String ROLE_ADMIN_PATH_PATTERN = "/api/v1/security/roles/**";
 
     /**
-     * Anonymous-access settings: whether unauthenticated repository access is on
-     * at all, and which account it borrows. Pointing it at a privileged account
-     * hands that account's rights to the whole internet.
+     * Anonymous-access settings: whether the repositories can be read without an
+     * account. Switching it on opens every one of them to whoever can reach the
+     * instance.
      */
     public static final String ANONYMOUS_ADMIN_PATH_PATTERN = "/api/v1/security/anonymous/**";
 
@@ -232,8 +243,8 @@ public class SecurityConfig {
     //     doing: format-native publish under /repository/**, the documented
     //     POST /api/v1/components/upload, and the browse and search reads.
     //   * every administrative recipe in docs/ and test-projects/ authenticates
-    //     as admin/admin123 (setup.sh, test-all.sh, test-docker-api.sh,
-    //     test-upgrade.sh, the k6 scripts, admin-guide.md, migration-from-nexus.md).
+    //     as admin (setup.sh, test-all.sh, test-docker-api.sh, test-upgrade.sh,
+    //     the k6 scripts, admin-guide.md, migration-from-nexus.md).
     //     Nothing scripted reaches the paths closed here with a lesser account.
     //
     // What is NOT listed here is as deliberate as what is; see the chain.
@@ -355,6 +366,45 @@ public class SecurityConfig {
      */
     public static final String ASSET_ITEM_PATH_PATTERN = "/api/v1/assets/*";
 
+    /**
+     * Issues a new token for the caller. Carved out of the public
+     * {@code /api/v1/security/auth/**}, where it does not belong: unlike login and
+     * refresh, which check a credential themselves, it takes the caller from the
+     * security context and has none to check when there is no caller.
+     */
+    public static final String REGENERATE_TOKEN_PATH = "/api/v1/security/auth/regenerate-token";
+
+    /** Where artifacts are served: content that somebody uploaded or an upstream delivered. */
+    private static final RequestMatcher ARTIFACT_PATHS = new OrRequestMatcher(
+            PathPatternRequestMatcher.withDefaults().matcher("/repository/**"),
+            PathPatternRequestMatcher.withDefaults().matcher("/v2/**"));
+
+    private static final String CONTENT_SECURITY_POLICY =
+            "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
+                    + "img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'";
+
+    /**
+     * An artifact can be an HTML page, and it comes from the same origin as the web UI,
+     * whose session token is in {@code localStorage}. Without the sandbox a script in an
+     * uploaded page could take over the session of whoever opens it, an administrator's
+     * included. {@code sandbox} without {@code allow-same-origin} gives the page an origin
+     * of its own; hosted documentation keeps working, scripts included.
+     */
+    private static final String ARTIFACT_CONTENT_SECURITY_POLICY = CONTENT_SECURITY_POLICY
+            + "; sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads";
+
+    /**
+     * Reading from a repository: any account, or the guest. There is a guest only
+     * while anonymous access is switched on, see {@link AnonymousAccessFilter}.
+     *
+     * <p>Everything else on the repository paths is {@code authenticated()}, which the
+     * guest never satisfies.
+     */
+    private static final AuthorizationManager<RequestAuthorizationContext> ACCOUNT_OR_GUEST =
+            AuthorizationManagers.anyOf(
+                    AuthenticatedAuthorizationManager.authenticated(),
+                    AuthorityAuthorizationManager.hasAuthority(GuestAuthenticationToken.READ_AUTHORITY));
+
     @Bean
     public SecurityFilterChain filterChain(
             HttpSecurity http,
@@ -373,10 +423,12 @@ public class SecurityConfig {
                             .maxAgeInSeconds(31536000)); // Strict-Transport-Security: 1 year
                     headers.permissionsPolicy(permissions -> permissions
                             .policy("camera=(), microphone=(), geolocation=()"));
-                    headers.contentSecurityPolicy(csp -> csp
-                            .policyDirectives(
-                                    "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
-                                            + "img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'"));
+                    headers.addHeaderWriter(new DelegatingRequestMatcherHeaderWriter(
+                            new NegatedRequestMatcher(ARTIFACT_PATHS),
+                            new ContentSecurityPolicyHeaderWriter(CONTENT_SECURITY_POLICY)));
+                    headers.addHeaderWriter(new DelegatingRequestMatcherHeaderWriter(
+                            ARTIFACT_PATHS,
+                            new ContentSecurityPolicyHeaderWriter(ARTIFACT_CONTENT_SECURITY_POLICY)));
                     headers.referrerPolicy(referrer -> referrer
                             .policy(org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter
                                     .ReferrerPolicy.STRICT_ORIGIN_WHEN_CROSS_ORIGIN));
@@ -392,6 +444,8 @@ public class SecurityConfig {
                                 "/api/v1/api-docs/**",
                                 "/api/v1/api-docs.yaml")
                         .permitAll()
+                        .requestMatchers(HttpMethod.POST, REGENERATE_TOKEN_PATH)
+                        .authenticated()
                         .requestMatchers("/api/v1/security/auth/**")
                         .permitAll()
                         .requestMatchers("/api/v1/status")
@@ -572,18 +626,28 @@ public class SecurityConfig {
                         .permitAll()
                         .requestMatchers("/actuator/**")
                         .authenticated()
+                        // Repositories: reading is open to the guest, everything
+                        // else needs an account, whatever the format.
                         .requestMatchers(HttpMethod.GET, "/repository/**")
-                        .permitAll()
+                        .access(ACCOUNT_OR_GUEST)
                         .requestMatchers(HttpMethod.HEAD, "/repository/**")
-                        .permitAll()
+                        .access(ACCOUNT_OR_GUEST)
                         .requestMatchers("/repository/**")
                         .authenticated()
+                        // The same split for Docker. The version check and the
+                        // token endpoint are what a client calls to find out how to
+                        // log in, so they are open and answer 401 themselves; see
+                        // DockerTokenChallenge.
                         .requestMatchers(HttpMethod.GET, "/v2/")
                         .permitAll()
                         .requestMatchers(HttpMethod.GET, "/v2/token")
                         .permitAll()
                         .requestMatchers(HttpMethod.POST, "/v2/token")
                         .permitAll()
+                        .requestMatchers(HttpMethod.GET, "/v2/**")
+                        .access(ACCOUNT_OR_GUEST)
+                        .requestMatchers(HttpMethod.HEAD, "/v2/**")
+                        .access(ACCOUNT_OR_GUEST)
                         .requestMatchers("/v2/**")
                         .authenticated()
                         .requestMatchers("/api/v1/**")
@@ -592,7 +656,9 @@ public class SecurityConfig {
                         .permitAll())
                 .addFilterBefore(rateLimitFilter, UsernamePasswordAuthenticationFilter.class)
                 .addFilterBefore(jwtFilter, UsernamePasswordAuthenticationFilter.class)
-                .addFilterAfter(anonFilter, UsernamePasswordAuthenticationFilter.class)
+                // After Basic, the last filter that reads credentials: the guest is
+                // whoever is left without an account.
+                .addFilterAfter(anonFilter, BasicAuthenticationFilter.class)
                 .sessionManagement(sm -> sm.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .httpBasic(basic -> basic.authenticationEntryPoint(entryPoint))
                 .exceptionHandling(ex -> ex.authenticationEntryPoint(entryPoint));
@@ -610,7 +676,8 @@ public class SecurityConfig {
      *
      * <p>All other endpoints — notably {@code /repository/**} (Maven, npm, pip)
      * and {@code /v2/**} (Docker) — keep the standard Basic challenge, which
-     * tooling clients rely on to know they must send credentials.
+     * tooling clients rely on to know they must send credentials. The one exception
+     * is the registry root of a single repository, see {@link DockerTokenChallenge}.
      */
     private static AuthenticationEntryPoint authenticationEntryPoint() {
         RequestMatcher uiRequestMatcher = new OrRequestMatcher(
@@ -622,6 +689,7 @@ public class SecurityConfig {
 
         LinkedHashMap<RequestMatcher, AuthenticationEntryPoint> entryPoints = new LinkedHashMap<>();
         entryPoints.put(uiRequestMatcher, new UiAuthenticationEntryPoint());
+        entryPoints.put(DockerTokenChallenge.REGISTRY_ROOT, new DockerTokenChallenge());
 
         DelegatingAuthenticationEntryPoint entryPoint = new DelegatingAuthenticationEntryPoint(entryPoints);
         entryPoint.setDefaultEntryPoint(basicEntryPoint);

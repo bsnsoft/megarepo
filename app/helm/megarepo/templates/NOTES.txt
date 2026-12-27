@@ -29,9 +29,25 @@ Then open http://localhost:8080 in your browser.
 
 {{- end }}
 
-Default credentials:
-  Username: admin
-  Password: Check application logs for the generated password on first startup.
+Log in as "admin".
+
+{{- if .Values.env.MEGAREPO_SECURITY_DEFAULT_ADMIN_PASSWORD }}
+
+On a new installation the password is the one you set in
+env.MEGAREPO_SECURITY_DEFAULT_ADMIN_PASSWORD. It never replaces a password that
+somebody has chosen since.
+
+{{- else }}
+
+On a new installation the first start generates a random password. Read it with:
+  kubectl exec --namespace {{ .Release.Namespace }} deploy/{{ include "megarepo.fullname" . }} -- cat {{ .Values.env.MEGAREPO_DATA_DIRECTORY | default "/opt/megarepo/data" }}/admin.password
+
+Do this now and choose your own password in the web UI; the file is deleted then.
+With several replicas only the pod that generated the password has the file.
+If the file is gone before that, for instance because the pod was replaced, set
+env.MEGAREPO_SECURITY_DEFAULT_ADMIN_PASSWORD and run "helm upgrade".
+
+{{- end }}
 
 {{- if .Values.postgresql.enabled }}
 
@@ -40,6 +56,17 @@ PostgreSQL is running as a subchart.
   Port: 5432
   Database: {{ .Values.postgresql.auth.database }}
   Username: {{ .Values.postgresql.auth.username }}
+{{- end }}
+
+{{- if and .Values.persistence.enabled (ne (.Values.persistence.mountPath | trimSuffix "/") "/opt/megarepo/data") }}
+
+WARNING: The volume is mounted at {{ .Values.persistence.mountPath }}, but MegaRepo stores its
+artifacts in /opt/megarepo/data. Unless you have created all blob stores under
+{{ .Values.persistence.mountPath }} yourself, they are NOT on the volume and are lost with the pod.
+If you did not choose this path, it comes from an earlier version of the chart,
+carried over by "helm upgrade --reuse-values". Before you change it, save what is in
+the running pod: see "Helm: Artifacts Were Not Stored on the Volume" in
+docs/upgrade-guide.md.
 {{- end }}
 
 For more information, visit: https://github.com/bsnsoft/megarepo

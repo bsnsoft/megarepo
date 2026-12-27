@@ -115,7 +115,7 @@ class FirewallUploadEndToEndTest {
     private static final String DB_PASSWORD = "megarepo";
 
     private static final String ADMIN = "admin";
-    private static final String ADMIN_PASSWORD = "admin123";
+    private static final String ADMIN_PASSWORD = "end-to-end-admin-password";
 
     /** The hosted repository releases are published into. */
     private static final String HOSTED = "maven-upload-e2e";
@@ -173,6 +173,7 @@ class FirewallUploadEndToEndTest {
         registry.add("spring.jpa.hibernate.ddl-auto", () -> "validate");
         registry.add("spring.jpa.open-in-view", () -> "false");
         registry.add("megarepo.security.jwt.secret", () -> "firewall-upload-end-to-end-test-secret");
+        registry.add("megarepo.security.default-admin-password", () -> ADMIN_PASSWORD);
         registry.add("megarepo.data-directory", () -> directory(WORK_DIR.resolve("data")));
         registry.add("megarepo.blob-stores.default-path", () -> directory(WORK_DIR.resolve("blobs")));
         // Longer than this class can run: an assertion about a publish being

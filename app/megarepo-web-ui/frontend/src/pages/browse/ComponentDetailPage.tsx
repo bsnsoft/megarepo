@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { api } from '../../api/client';
+import { authorizeDownload } from '../../api/download';
 import LoadingSpinner from '../../components/LoadingSpinner';
 import FormatBadge from '../../components/FormatBadge';
 import ConfirmDialog from '../../components/ConfirmDialog';
@@ -85,6 +86,7 @@ function AssetCard({
           </div>
           <a
             href={asset.downloadUrl}
+            onClick={authorizeDownload}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium rounded-md transition-colors"
             title="Download"
           >

@@ -16,10 +16,16 @@ import javax.naming.directory.BasicAttributes;
 import javax.naming.directory.SearchControls;
 import javax.naming.directory.SearchResult;
 import javax.naming.ldap.LdapContext;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
 import java.time.Instant;
 import java.util.Hashtable;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -30,6 +36,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.when;
@@ -80,6 +87,46 @@ class LdapAuthenticationServiceTest {
         Optional<LdapUserInfo> result = service.authenticate("testuser", "password");
 
         assertTrue(result.isEmpty());
+    }
+
+    /**
+     * The directory here behaves like Active Directory does by default: it answers a
+     * bind with a DN and an empty password with success.
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void authenticate_rejectsEmptyPassword_evenIfTheDirectoryAcceptsIt() throws Exception {
+        try (AcceptingDirectory directory = new AcceptingDirectory()) {
+            LdapServerEntity server = createTestServer("test-ldap");
+            server.setHostname("127.0.0.1");
+            server.setPort(directory.port());
+            server.setLdapGroupsAsRoles(false);
+            lenient().when(ldapServerRepository.findAllByEnabledTrueOrderBySortOrder()).thenReturn(List.of(server));
+
+            // The search runs on a mocked context, the password bind over the socket.
+            SearchResult entry = mock(SearchResult.class);
+            lenient().when(entry.getNameInNamespace()).thenReturn("uid=jdoe,ou=users,dc=example,dc=com");
+            LdapContext searchContext = mock(LdapContext.class);
+            lenient().when(searchContext.search(anyString(), anyString(), any(SearchControls.class)))
+                    .thenAnswer(call -> {
+                        NamingEnumeration<SearchResult> results = mock(NamingEnumeration.class);
+                        when(results.hasMore()).thenReturn(true);
+                        when(results.next()).thenReturn(entry);
+                        return results;
+                    });
+            lenient().when(searchContext.getAttributes(anyString(), any(String[].class)))
+                    .thenReturn(new BasicAttributes());
+            LdapAuthenticationService spied = spy(service);
+            lenient().doReturn(searchContext).when(spied).createContext(server);
+
+            assertTrue(spied.authenticate("jdoe", "").isEmpty());
+            assertTrue(spied.authenticate("jdoe", null).isEmpty());
+            assertEquals(0, directory.binds());
+
+            // Same directory, same user, a real password: the setup does authenticate.
+            assertTrue(spied.authenticate("jdoe", "secret").isPresent());
+            assertEquals(1, directory.binds());
+        }
     }
 
     @Test
@@ -236,5 +283,53 @@ class LdapAuthenticationServiceTest {
         entity.setCreatedAt(Instant.parse("2026-01-01T00:00:00Z"));
         entity.setUpdatedAt(Instant.parse("2026-01-01T00:00:00Z"));
         return entity;
+    }
+
+    /** Answers every LDAP bind with success, whatever DN and password it carries. */
+    private static final class AcceptingDirectory implements AutoCloseable {
+
+        private final ServerSocket socket = new ServerSocket(0, 5, InetAddress.getLoopbackAddress());
+        private final AtomicInteger binds = new AtomicInteger();
+
+        AcceptingDirectory() throws IOException {
+            Thread.ofVirtual().start(() -> {
+                while (!socket.isClosed()) {
+                    try (Socket client = socket.accept()) {
+                        serve(client);
+                    } catch (IOException e) {
+                        // The client hung up, or the test is over.
+                    }
+                }
+            });
+        }
+
+        private void serve(Socket client) throws IOException {
+            InputStream in = client.getInputStream();
+            // LDAPMessage ::= SEQUENCE { messageID INTEGER, protocolOp … }, short lengths only.
+            while (in.read() == 0x30) {
+                byte[] message = in.readNBytes(in.read());
+                byte messageId = message[2];
+                if (message[3] != 0x60) { // anything but a BindRequest: the client says goodbye
+                    return;
+                }
+                binds.incrementAndGet();
+                client.getOutputStream().write(new byte[] {
+                    0x30, 0x0c, 0x02, 0x01, messageId, 0x61, 0x07, 0x0a, 0x01, 0x00, 0x04, 0x00, 0x04, 0x00
+                });
+            }
+        }
+
+        int port() {
+            return socket.getLocalPort();
+        }
+
+        int binds() {
+            return binds.get();
+        }
+
+        @Override
+        public void close() throws IOException {
+            socket.close();
+        }
     }
 }

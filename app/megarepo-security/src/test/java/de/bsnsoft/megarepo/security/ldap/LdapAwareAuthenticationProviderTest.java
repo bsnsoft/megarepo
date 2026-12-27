@@ -1,0 +1,135 @@
+package de.bsnsoft.megarepo.security.ldap;
+
+import de.bsnsoft.megarepo.database.entity.UserEntity;
+import de.bsnsoft.megarepo.database.repository.UserJpaRepository;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.security.authentication.BadCredentialsException;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.GrantedAuthority;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.crypto.password.PasswordEncoder;
+
+import java.util.HashSet;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+
+@ExtendWith(MockitoExtension.class)
+class LdapAwareAuthenticationProviderTest {
+
+    private static final String LOCAL_PASSWORD = "local-secret";
+    private static final String DIRECTORY_PASSWORD = "directory-secret";
+
+    private final PasswordEncoder passwordEncoder = new BCryptPasswordEncoder(4);
+
+    @Mock private UserJpaRepository users;
+    @Mock private LdapAuthenticationService directory;
+
+    private LdapAwareAuthenticationProvider provider;
+
+    @BeforeEach
+    void setUp() {
+        provider = new LdapAwareAuthenticationProvider(users, passwordEncoder, directory);
+        lenient().when(users.save(any())).thenAnswer(call -> call.getArgument(0));
+        lenient().when(users.findById(any())).thenReturn(Optional.empty());
+        lenient().when(directory.authenticate(any(), any())).thenReturn(Optional.empty());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"ACTIVE", "CHANGE_PASSWORD", "DISABLED"})
+    void aDirectoryEntryNeverSignsInAsTheLocalAccountOfTheSameName(String status) {
+        UserEntity admin = account("admin", "default", status, "nx-admin");
+        directoryKnows("admin", Set.of());
+
+        assertThatThrownBy(() -> authenticate("admin", DIRECTORY_PASSWORD))
+                .isInstanceOf(BadCredentialsException.class);
+
+        verifyNoInteractions(directory);
+        verify(users, never()).save(any());
+        assertThat(admin.getSource()).isEqualTo("default");
+        assertThat(admin.getStatus()).isEqualTo(status);
+    }
+
+    @Test
+    void aLocalAccountSignsInWithItsLocalPassword() {
+        account("admin", "default", "ACTIVE", "nx-admin");
+
+        assertThat(authorities(authenticate("admin", LOCAL_PASSWORD))).containsExactly("ROLE_nx-admin");
+        verifyNoInteractions(directory);
+    }
+
+    @Test
+    void anExistingLdapAccountStillSignsInThroughTheDirectory() {
+        UserEntity jdoe = account("jdoe", "ldap", "ACTIVE", "nx-developer");
+        directoryKnows("jdoe", Set.of());
+
+        assertThat(authorities(authenticate("jdoe", DIRECTORY_PASSWORD))).containsExactly("ROLE_nx-developer");
+        assertThat(jdoe.getSource()).isEqualTo("ldap");
+        assertThat(jdoe.getEmail()).isEqualTo("jdoe@example.com");
+    }
+
+    @Test
+    void anLdapAccountDoesNotSignInWithALocalPassword() {
+        account("jdoe", "ldap", "ACTIVE", "nx-developer");
+
+        assertThatThrownBy(() -> authenticate("jdoe", LOCAL_PASSWORD)).isInstanceOf(BadCredentialsException.class);
+    }
+
+    @Test
+    void aNameUnknownHereIsCreatedFromTheDirectory() {
+        directoryKnows("newcomer", Set.of());
+
+        assertThat(authorities(authenticate("newcomer", DIRECTORY_PASSWORD))).containsExactly("ROLE_nx-viewer");
+        verify(users).save(any());
+    }
+
+    @Test
+    void anAccountCreatedLocallyDuringTheDirectoryLookupIsNotTakenOver() {
+        lenient().when(directory.authenticate("late", DIRECTORY_PASSWORD)).thenAnswer(call -> {
+            account("late", "default", "ACTIVE", "nx-admin");
+            return Optional.of(new LdapUserInfo("late", "Late", "late@example.com", Set.of()));
+        });
+
+        assertThatThrownBy(() -> authenticate("late", DIRECTORY_PASSWORD)).isInstanceOf(BadCredentialsException.class);
+        verify(users, never()).save(any());
+    }
+
+    private Authentication authenticate(String user, String password) {
+        return provider.authenticate(new UsernamePasswordAuthenticationToken(user, password));
+    }
+
+    private void directoryKnows(String user, Set<String> groups) {
+        lenient().when(directory.authenticate(user, DIRECTORY_PASSWORD))
+                .thenReturn(Optional.of(new LdapUserInfo(user, "Jane Doe", user + "@example.com", groups)));
+    }
+
+    private UserEntity account(String userId, String source, String status, String role) {
+        UserEntity entity = new UserEntity();
+        entity.setUserId(userId);
+        entity.setSource(source);
+        entity.setStatus(status);
+        entity.setPasswordHash(passwordEncoder.encode(LOCAL_PASSWORD));
+        entity.setRoles(new HashSet<>(Set.of(role)));
+        lenient().when(users.findById(userId)).thenReturn(Optional.of(entity));
+        return entity;
+    }
+
+    private static List<String> authorities(Authentication authentication) {
+        return authentication.getAuthorities().stream().map(GrantedAuthority::getAuthority).toList();
+    }
+}

@@ -48,8 +48,19 @@ persistence:
   storageClass: ""
   accessMode: ReadWriteOnce
   size: 20Gi
-  # Mount path inside the container for blob storage
-  mountPath: /data
+  # Mount path inside the container. MegaRepo stores its artifacts in ./data below
+  # its working directory, /opt/megarepo, so with any other path they are not on the
+  # volume and are gone with the pod. Change it only if you have created blob stores
+  # of your own under that other path; see docs/upgrade-guide.md.
+  mountPath: /opt/megarepo/data
+
+# Security context of the pod. The volume is made writable for fsGroup, the group the
+# image runs with (user megarepo, uid 100, gid 101). Where the platform assigns the
+# group itself (OpenShift), unset it with fsGroup: null.
+podSecurityContext:
+  fsGroup: 101
+  # Do not walk through every stored artifact on each start of the pod.
+  fsGroupChangePolicy: OnRootMismatch
 
 resources:
   requests:
@@ -97,12 +108,20 @@ auth:
   accessTokenExpiry: ""
   # Lifetime of refresh tokens (e.g. 7d). Leave empty for the default (7d).
   refreshTokenExpiry: ""
+  # There is no default password and no default signing key. Unless you set them
+  # under "env" below, a random password for "admin" is written to a file in the
+  # pod (`helm status` shows how to read it) and a random signing key is kept in
+  # the database, where all replicas find it.
 
 # Additional environment variables passed to the MegaRepo container.
 # Example:
 #   env:
 #     SPRING_PROFILES_ACTIVE: production
 #     JAVA_OPTS: "-Xmx768m"
+#     # Initial password of "admin". Only used while nobody has chosen one yet.
+#     MEGAREPO_SECURITY_DEFAULT_ADMIN_PASSWORD: "<password>"
+#     # Signing key of the login tokens, >= 32 random characters.
+#     MEGAREPO_SECURITY_JWT_SECRET: "<random string>"
 env: {}
 
 # Spring Boot application properties injected via ConfigMap.
@@ -110,7 +129,7 @@ env: {}
 # SPRING_PROFILES_ACTIVE=k8s.
 # Example:
 #   springConfig:
-#     megarepo.storage.path: /data/blobs
+#     megarepo.docker.default-repository: docker-internal
 springConfig: {}
 
 # Liveness and readiness probes use Spring Boot Actuator.

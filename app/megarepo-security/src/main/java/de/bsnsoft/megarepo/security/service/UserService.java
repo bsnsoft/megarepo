@@ -3,6 +3,8 @@ package de.bsnsoft.megarepo.security.service;
 import de.bsnsoft.megarepo.core.security.UserStatus;
 import de.bsnsoft.megarepo.database.entity.UserEntity;
 import de.bsnsoft.megarepo.database.repository.UserJpaRepository;
+import de.bsnsoft.megarepo.security.PublishedCredentials;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.GrantedAuthority;
@@ -29,10 +31,15 @@ public class UserService {
 
     private final UserJpaRepository userJpaRepository;
     private final PasswordEncoder passwordEncoder;
+    private final ApplicationEventPublisher eventPublisher;
 
-    public UserService(UserJpaRepository userJpaRepository, PasswordEncoder passwordEncoder) {
+    public UserService(
+            UserJpaRepository userJpaRepository,
+            PasswordEncoder passwordEncoder,
+            ApplicationEventPublisher eventPublisher) {
         this.userJpaRepository = userJpaRepository;
         this.passwordEncoder = passwordEncoder;
+        this.eventPublisher = eventPublisher;
     }
 
     /**
@@ -54,10 +61,10 @@ public class UserService {
      * <p>Deliberately fails closed when there is no authenticated caller. No
      * bootstrap or migration path calls this service today — the initial
      * {@code admin} account is seeded in SQL by
-     * {@code V2__seed_default_data.sql}, and LDAP logins write roles onto the
-     * entity directly — so refusing an unauthenticated role grant costs nothing
-     * and keeps a future internal caller from quietly becoming a way around
-     * this.
+     * {@code V2__seed_default_data.sql}, {@code AdminPasswordSetup} sets its
+     * password on the entity directly, and so do LDAP logins with their roles —
+     * so refusing an unauthenticated role grant costs nothing and keeps a future
+     * internal caller from quietly becoming a way around this.
      *
      * <p>Scoped to role changes on purpose. It is not a second copy of the
      * "must be admin to touch users" rule; duplicating that here would drift
@@ -97,6 +104,7 @@ public class UserService {
         if (userJpaRepository.existsById(userId)) {
             throw new IllegalArgumentException("User already exists: " + userId);
         }
+        requireUnpublishedPassword(password);
 
         UserEntity entity = new UserEntity();
         entity.setUserId(userId);
@@ -149,14 +157,7 @@ public class UserService {
                 .findById(userId)
                 .orElseThrow(() -> new IllegalArgumentException("User not found: " + userId));
 
-        entity.setPasswordHash(passwordEncoder.encode(newPassword));
-        entity.setUpdatedAt(Instant.now());
-
-        if (UserStatus.CHANGE_PASSWORD.name().equals(entity.getStatus())) {
-            entity.setStatus(UserStatus.ACTIVE.name());
-        }
-
-        userJpaRepository.save(entity);
+        setNewPassword(entity, newPassword);
     }
 
     @Transactional
@@ -183,6 +184,22 @@ public class UserService {
             throw new IllegalArgumentException("Current password is incorrect");
         }
 
+        setNewPassword(entity, newPassword);
+    }
+
+    /**
+     * The one place an existing account gets a new password, whoever asks for it.
+     *
+     * <p>Refusing the current password is what gives {@code CHANGE_PASSWORD} its
+     * meaning: the status is lifted here, so accepting the same password again would
+     * lift it without anything having changed.
+     */
+    private void setNewPassword(UserEntity entity, String newPassword) {
+        requireUnpublishedPassword(newPassword);
+        if (passwordEncoder.matches(newPassword, entity.getPasswordHash())) {
+            throw new IllegalArgumentException("The new password must be different from the current one");
+        }
+
         entity.setPasswordHash(passwordEncoder.encode(newPassword));
         entity.setUpdatedAt(Instant.now());
 
@@ -191,6 +208,14 @@ public class UserService {
         }
 
         userJpaRepository.save(entity);
+        eventPublisher.publishEvent(new PasswordChangedEvent(entity.getUserId()));
+    }
+
+    private static void requireUnpublishedPassword(String password) {
+        if (PublishedCredentials.isPassword(password)) {
+            throw new IllegalArgumentException(
+                    "This password is the public default of earlier MegaRepo versions. Choose a different one");
+        }
     }
 
     /**

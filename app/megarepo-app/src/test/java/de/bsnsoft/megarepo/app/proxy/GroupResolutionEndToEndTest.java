@@ -65,8 +65,9 @@ class GroupResolutionEndToEndTest {
 
     private static final String DB_USER = "megarepo";
     private static final String DB_PASSWORD = "megarepo";
-    private static final String ADMIN =
-            "Basic " + Base64.getEncoder().encodeToString("admin:admin123".getBytes(StandardCharsets.UTF_8));
+    private static final String ADMIN_PASSWORD = "end-to-end-admin-password";
+    private static final String ADMIN = "Basic " + Base64.getEncoder().encodeToString(
+            ("admin:" + ADMIN_PASSWORD).getBytes(StandardCharsets.UTF_8));
 
     private static final PostgreSQLContainer<?> POSTGRES =
             new PostgreSQLContainer<>(DockerImageName.parse("postgres:16-alpine"))
@@ -90,6 +91,7 @@ class GroupResolutionEndToEndTest {
         registry.add("spring.datasource.username", () -> DB_USER);
         registry.add("spring.datasource.password", () -> DB_PASSWORD);
         registry.add("megarepo.security.jwt.secret", () -> "group-resolution-end-to-end-test-secret");
+        registry.add("megarepo.security.default-admin-password", () -> ADMIN_PASSWORD);
         registry.add("megarepo.data-directory", () -> WORK_DIR.toString());
         registry.add("megarepo.blob-stores.default-path", () -> WORK_DIR.toString());
         registry.add("megarepo.proxy.read-timeout", () -> "500ms");

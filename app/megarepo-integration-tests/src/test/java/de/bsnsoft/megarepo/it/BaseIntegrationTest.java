@@ -10,6 +10,7 @@ import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
 import de.bsnsoft.megarepo.database.repository.NegativeCacheJpaRepository;
 import de.bsnsoft.megarepo.database.repository.RepositoryJpaRepository;
 import de.bsnsoft.megarepo.database.repository.UserJpaRepository;
+import de.bsnsoft.megarepo.security.auth.JwtTokenProvider;
 import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -17,6 +18,7 @@ import org.springframework.boot.resttestclient.TestRestTemplate;
 import org.springframework.boot.resttestclient.autoconfigure.AutoConfigureTestRestTemplate;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.data.domain.Pageable;
+import org.springframework.http.HttpHeaders;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -29,6 +31,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -66,6 +69,12 @@ public abstract class BaseIntegrationTest {
     protected static final String DEFAULT_BLOB_STORE = "default";
 
     /**
+     * Password of {@code admin}, applied on startup to a database in which nobody has
+     * chosen one yet. A database left over from an earlier run already has it.
+     */
+    protected static final String ADMIN_PASSWORD = "integration-test-admin";
+
+    /**
      * Context-scoped working directory. Deliberately NOT a JUnit {@code @TempDir}:
      * static temp dirs are deleted after each test <em>class</em>, while the Spring
      * context (and its data/blob-store paths) is cached and shared across all
@@ -91,6 +100,7 @@ public abstract class BaseIntegrationTest {
         registry.add("spring.datasource.username", () -> "megarepo");
         registry.add("spring.datasource.password", () -> "megarepo");
         registry.add("spring.flyway.clean-disabled", () -> "false");
+        registry.add("megarepo.security.default-admin-password", () -> ADMIN_PASSWORD);
         // Create the directories up front — the disk-space and blob-store health
         // indicators report DOWN (=> 503 on /actuator/health) when they are missing.
         registry.add("megarepo.data-directory", () -> createdDirectory(tempDir.resolve("data")));
@@ -134,6 +144,9 @@ public abstract class BaseIntegrationTest {
     protected AnonymousAccessJpaRepository anonymousAccessJpaRepository;
 
     @Autowired
+    private JwtTokenProvider jwtTokenProvider;
+
+    @Autowired
     private PlatformTransactionManager transactionManager;
 
     protected String baseUrl() {
@@ -144,13 +157,20 @@ public abstract class BaseIntegrationTest {
         return baseUrl() + "/repository/" + repoName + "/" + path;
     }
 
+    /** Headers of a logged-in, non-administrative account. Anonymous access only reads. */
+    protected HttpHeaders accountHeaders() {
+        HttpHeaders headers = new HttpHeaders();
+        headers.setBearerAuth(jwtTokenProvider.generateAccessToken("it-deployer", Set.of("nx-viewer")));
+        return headers;
+    }
+
     // ------------------------------------------------------------------ suite baseline
 
     /**
      * Restores the one global setting a test flips: anonymous access.
      * {@code AuthChallengeIntegrationTest} disables it to observe the 401 challenge and
      * re-enables it afterwards, but a run that dies in between (or is killed) leaves it
-     * disabled in the shared database — and then every unauthenticated repository request
+     * disabled in the shared database — and then every unauthenticated download
      * in the suite gets a 401 on the <em>next</em> run. Superclass {@code @BeforeEach}
      * methods run before subclass ones, so that class can still disable it for itself.
      */

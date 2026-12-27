@@ -54,6 +54,10 @@ public class PypiUploadHandler {
 
     public FormatResponse handleUpload(RepositoryConfig repo, HttpServletRequest request) {
         try {
+            if (exceedsSizeLimit(request)) {
+                return new ErrorResponse(413, "Upload exceeds the configured multipart size limit");
+            }
+
             // Parse multipart fields
             String name = getPartValue(request, "name");
             String version = getPartValue(request, "version");
@@ -87,6 +91,22 @@ public class PypiUploadHandler {
         } catch (IOException | ServletException e) {
             log.error("Failed to handle PyPI upload: {}", e.getMessage(), e);
             return new ErrorResponse(500, "Failed to process upload: " + e.getMessage());
+        }
+    }
+
+    /**
+     * Parses the multipart body, which happens on first access, and reports whether
+     * the container refused it for its size. It signals that with an
+     * {@code IllegalStateException}, which would otherwise surface as a 409 — and
+     * {@code twine upload --skip-existing} takes a 409 for "already published".
+     */
+    private static boolean exceedsSizeLimit(HttpServletRequest request) throws IOException, ServletException {
+        try {
+            request.getParts();
+            return false;
+        } catch (IllegalStateException e) {
+            log.warn("Rejected PyPI upload: {}", e.getMessage());
+            return true;
         }
     }
 

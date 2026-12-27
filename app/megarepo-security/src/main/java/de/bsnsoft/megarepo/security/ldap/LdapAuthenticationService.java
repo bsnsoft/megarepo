@@ -35,8 +35,16 @@ public class LdapAuthenticationService {
     /**
      * Attempts authentication against all enabled LDAP servers in sort order.
      * Returns the first successful match.
+     *
+     * <p>An empty password never reaches a server. A simple bind with a DN and no password
+     * is an <em>unauthenticated</em> bind (RFC 4513, 5.1.2), which Active Directory and
+     * others answer with success for any existing DN.
      */
     public Optional<LdapUserInfo> authenticate(String username, String password) {
+        if (password == null || password.isEmpty()) {
+            return Optional.empty();
+        }
+
         List<LdapServerEntity> servers = ldapServerRepository.findAllByEnabledTrueOrderBySortOrder();
         if (servers.isEmpty()) {
             return Optional.empty();

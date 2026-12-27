@@ -11,6 +11,7 @@ import de.bsnsoft.megarepo.core.format.FormatResponse.ErrorResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.ErrorResponseWithHeaders;
 import de.bsnsoft.megarepo.core.format.FormatResponse.NotFoundResponse;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
+import de.bsnsoft.megarepo.core.security.SecretAttributes;
 import de.bsnsoft.megarepo.core.storage.Blob;
 import de.bsnsoft.megarepo.core.storage.BlobRef;
 import de.bsnsoft.megarepo.core.storage.BlobStore;
@@ -20,6 +21,8 @@ import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
 import de.bsnsoft.megarepo.format.docker.model.DockerManifestList;
 import de.bsnsoft.megarepo.repository.proxy.ProxyCacheChecker;
+import de.bsnsoft.megarepo.security.auth.DockerTokenChallenge;
+import de.bsnsoft.megarepo.security.auth.GuestAuthenticationToken;
 import de.bsnsoft.megarepo.security.auth.JwtTokenProvider;
 import de.bsnsoft.megarepo.storage.BlobStoreManager;
 import jakarta.servlet.http.HttpServletRequest;
@@ -27,12 +30,15 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.authentication.AuthenticationProvider;
+import org.springframework.security.authentication.AuthenticationTrustResolver;
+import org.springframework.security.authentication.AuthenticationTrustResolverImpl;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
+import org.springframework.web.util.UriComponentsBuilder;
 
 import java.util.Base64;
 import java.io.BufferedInputStream;
@@ -42,6 +48,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -83,6 +90,7 @@ public class DockerRequestHandler implements FormatRequestHandler {
 
     private static final Logger log = LoggerFactory.getLogger(DockerRequestHandler.class);
     private static final String FORMAT = "docker";
+    private static final AuthenticationTrustResolver TRUST_RESOLVER = new AuthenticationTrustResolverImpl();
 
     // Path patterns for Docker V2 API (paths arrive without leading slash)
     private static final Pattern V2_BASE = Pattern.compile("^v2/?$");
@@ -200,7 +208,7 @@ public class DockerRequestHandler implements FormatRequestHandler {
         if (uploadMatcher.matches()) {
             String imageName = uploadMatcher.group(1);
             String uploadUuid = uploadMatcher.group(2);
-            String digest = request.getParameter("digest");
+            String digest = queryParameter(request, "digest");
             if (digest != null) {
                 return completeBlobUpload(repo, imageName, uploadUuid, digest, request);
             }
@@ -311,37 +319,21 @@ public class DockerRequestHandler implements FormatRequestHandler {
     /**
      * Handles {@code GET /v2/} — the Docker API version check.
      *
-     * <p>If the request is authenticated (via JWT Bearer, Basic auth, or anonymous access),
-     * returns 200 OK. Otherwise returns 401 with a {@code Www-Authenticate} header pointing
-     * the Docker CLI to our token endpoint so it can exchange Basic credentials for a Bearer token.
+     * <p>Returns 200 OK to an account (JWT Bearer or Basic auth). Everybody else gets a 401
+     * that points the Docker CLI to our token endpoint, where it exchanges its credentials for
+     * a Bearer token.
+     *
+     * <p>That includes the guest, although it may pull: a client that is let through here never
+     * sends the credentials it has, so {@code docker push} would arrive as the guest as well. A
+     * client without credentials gets a guest token and is let through with that.
      */
     private FormatResponse apiVersionCheck(RepositoryConfig repo, HttpServletRequest request) {
-        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
-        boolean authenticated = auth != null && auth.isAuthenticated()
-                && !"anonymousUser".equals(auth.getPrincipal());
+        Authentication caller = SecurityContextHolder.getContext().getAuthentication();
+        boolean guestWithToken = caller instanceof GuestAuthenticationToken && presentsValidToken(request);
 
-        if (!authenticated) {
-            // Build the token endpoint URL from the incoming request
-            String scheme = request.getHeader("X-Forwarded-Proto");
-            if (scheme == null) {
-                scheme = request.getScheme();
-            }
-            String host = request.getHeader("X-Forwarded-Host");
-            if (host == null) {
-                host = request.getHeader("Host");
-            }
-            if (host == null) {
-                host = request.getServerName() + ":" + request.getServerPort();
-            }
-            String realm = scheme + "://" + host + "/repository/" + repo.name() + "/v2/token";
-            String wwwAuthenticate =
-                    "Bearer realm=\"%s\",service=\"megarepo\",scope=\"repository:%s:pull,push\"".formatted(realm, repo.name());
-
+        if (!TRUST_RESOLVER.isAuthenticated(caller) && !guestWithToken) {
             return new ErrorResponseWithHeaders(
-                    401,
-                    "UNAUTHORIZED",
-                    Map.of("Www-Authenticate", wwwAuthenticate, "Docker-Distribution-API-Version", "registry/2.0"),
-                    "{\"errors\":[{\"code\":\"UNAUTHORIZED\",\"message\":\"authentication required\"}]}");
+                    401, "UNAUTHORIZED", DockerTokenChallenge.headers(request, repo.name()), DockerTokenChallenge.BODY);
         }
 
         String body = "{}";
@@ -352,12 +344,20 @@ public class DockerRequestHandler implements FormatRequestHandler {
                 new ByteArrayInputStream(bytes), "application/json", bytes.length, headers, Map.of());
     }
 
+    private boolean presentsValidToken(HttpServletRequest request) {
+        String header = request.getHeader("Authorization");
+        return header != null
+                && header.startsWith("Bearer ")
+                && jwtTokenProvider.validateToken(header.substring("Bearer ".length()));
+    }
+
     /**
      * Handles {@code GET /v2/token} — the Docker token authentication endpoint.
      *
      * <p>Docker CLI sends Basic auth credentials (from {@code docker login}) to this endpoint.
      * We verify the credentials and return a JWT Bearer token that the CLI will use for
-     * subsequent registry requests.
+     * subsequent registry requests. Without credentials the guest gets a guest token, which
+     * is good for pulling only.
      */
     private FormatResponse handleTokenRequest(RepositoryConfig repo, HttpServletRequest request) {
         String authHeader = request.getHeader("Authorization");
@@ -375,7 +375,8 @@ public class DockerRequestHandler implements FormatRequestHandler {
                     var authToken = new UsernamePasswordAuthenticationToken(username, password);
                     Authentication authenticated = authenticationProvider.authenticate(authToken);
 
-                    if (authenticated.isAuthenticated()) {
+                    if (authenticated.isAuthenticated()
+                            && !GuestAuthenticationToken.isGuestName(authenticated.getName())) {
                         Set<String> roles = authenticated.getAuthorities().stream()
                                 .map(GrantedAuthority::getAuthority)
                                 .filter(a -> a.startsWith("ROLE_"))
@@ -383,43 +384,51 @@ public class DockerRequestHandler implements FormatRequestHandler {
                                 .collect(Collectors.toSet());
                         String token = jwtTokenProvider.generateAccessToken(username, roles);
 
-                        String body =
-                                "{\"token\":\"%s\",\"access_token\":\"%s\",\"expires_in\":3600}".formatted(token, token);
-                        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
-                        return new ContentResponse(
-                                new ByteArrayInputStream(bytes), "application/json", bytes.length, Map.of(), Map.of());
+                        return tokenResponse(token);
                     }
                 }
             } catch (AuthenticationException e) {
+                // Not the guest token instead: "docker login" would report success.
                 log.debug("Docker token auth failed: {}", e.getMessage());
+                return tokenDenied();
             } catch (IllegalArgumentException e) {
                 log.debug("Invalid Basic auth header for Docker token endpoint");
             }
         }
 
+        Authentication caller = SecurityContextHolder.getContext().getAuthentication();
+        if (caller instanceof GuestAuthenticationToken) {
+            return tokenResponse(jwtTokenProvider.generateGuestToken(caller.getName()));
+        }
+
         // Already authenticated via JWT/session — issue a token for the current user
-        Authentication existingAuth = SecurityContextHolder.getContext().getAuthentication();
-        if (existingAuth != null && existingAuth.isAuthenticated()
-                && !"anonymousUser".equals(existingAuth.getPrincipal())) {
-            String username = existingAuth.getName();
-            Set<String> roles = existingAuth.getAuthorities().stream()
+        if (TRUST_RESOLVER.isAuthenticated(caller)) {
+            Set<String> roles = caller.getAuthorities().stream()
                     .map(GrantedAuthority::getAuthority)
                     .filter(a -> a.startsWith("ROLE_"))
                     .map(a -> a.substring(5))
                     .collect(Collectors.toSet());
-            String token = jwtTokenProvider.generateAccessToken(username, roles);
-
-            String body = "{\"token\":\"%s\",\"access_token\":\"%s\",\"expires_in\":3600}".formatted(token, token);
-            byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
-            return new ContentResponse(
-                    new ByteArrayInputStream(bytes), "application/json", bytes.length, Map.of(), Map.of());
+            return tokenResponse(jwtTokenProvider.generateAccessToken(caller.getName(), roles));
         }
 
+        return tokenDenied();
+    }
+
+    private static FormatResponse tokenResponse(String token) {
+        String body = "{\"token\":\"%s\",\"access_token\":\"%s\",\"expires_in\":3600}".formatted(token, token);
+        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+        return new ContentResponse(
+                new ByteArrayInputStream(bytes), "application/json", bytes.length, Map.of(), Map.of());
+    }
+
+    private static FormatResponse tokenDenied() {
         return new ErrorResponseWithHeaders(
                 401,
                 "UNAUTHORIZED",
-                Map.of("Docker-Distribution-API-Version", "registry/2.0"),
-                "{\"errors\":[{\"code\":\"UNAUTHORIZED\",\"message\":\"authentication required\"}]}");
+                Map.of(
+                        "WWW-Authenticate", "Basic realm=\"MegaRepo\"",
+                        "Docker-Distribution-API-Version", "registry/2.0"),
+                DockerTokenChallenge.BODY);
     }
 
     private FormatResponse listRepositories(RepositoryConfig repo) {
@@ -631,18 +640,35 @@ public class DockerRequestHandler implements FormatRequestHandler {
         }
     }
 
+    /**
+     * Reads a parameter from the query string only.
+     *
+     * <p>Not {@code request.getParameter}: for a POST labelled
+     * {@code application/x-www-form-urlencoded} (the default of
+     * {@code curl --data-binary}) the container answers that by parsing the body as a
+     * form, and the blob is gone before it can be stored.
+     */
+    private static String queryParameter(HttpServletRequest request, String name) {
+        String value = UriComponentsBuilder.newInstance()
+                .query(request.getQueryString())
+                .build()
+                .getQueryParams()
+                .getFirst(name);
+        return value == null ? null : URLDecoder.decode(value, StandardCharsets.UTF_8);
+    }
+
     private FormatResponse initiateBlobUpload(RepositoryConfig repo, String imageName, HttpServletRequest request) {
         String uploadUuid = UUID.randomUUID().toString();
 
         // Check for monolithic upload (POST with digest parameter)
-        String digest = request.getParameter("digest");
+        String digest = queryParameter(request, "digest");
         if (digest != null) {
             return monolithicBlobUpload(repo, imageName, digest, request);
         }
 
         // Check for cross-repo mount
-        String mount = request.getParameter("mount");
-        String from = request.getParameter("from");
+        String mount = queryParameter(request, "mount");
+        String from = queryParameter(request, "from");
         if (mount != null && from != null) {
             return mountBlob(repo, imageName, mount, from, uploadUuid, request);
         }
@@ -985,7 +1011,8 @@ public class DockerRequestHandler implements FormatRequestHandler {
         Object proxyObj = repo.attributes().get("proxy");
         if (proxyObj instanceof Map<?, ?> proxyMap) {
             Object url = proxyMap.get("remoteUrl");
-            if (url instanceof String s) {
+            if (url instanceof String configured) {
+                String s = SecretAttributes.withoutUserInfo(configured);
                 return s.endsWith("/") ? s.substring(0, s.length() - 1) : s;
             }
         }

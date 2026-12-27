@@ -3,6 +3,17 @@
 ## Unreleased
 
 ### Fixed
+- **Uploads with `curl --data-binary` are no longer stored empty** — curl labels
+  such a body `application/x-www-form-urlencoded`, and for PUT and PATCH a Spring
+  filter parsed it as a form before the repository saw it. The request was answered
+  with 201, but the stored file had 0 bytes (or the upload failed with 500 for
+  binary content). A body sent as `multipart/form-data` to a raw or Maven
+  repository was lost the same way, and so was a Docker blob sent with a single
+  POST. Uploads under `/repository/**` and `/v2/**` are now stored byte for byte
+  whatever `Content-Type` the client sends. **Files uploaded this way before the
+  update are empty and have to be uploaded again**; `curl -T` / `--upload-file`,
+  Maven, npm, twine, NuGet and Docker clients were not affected. A PyPI upload
+  beyond the multipart size limit is now answered with 413 instead of 500.
 - **Groups find an artifact behind a proxy that does not have it or cannot answer** —
   the first request for an internal artifact got a 404 if a proxy stood before the
   hosted repository in the group, and a 502 (or no answer at all) as long as that
@@ -50,8 +61,93 @@
   and the admin guide had no effect, and the JVM ran with its default heap of a
   quarter of the container memory. The entrypoint now passes `JAVA_OPTS` on; the
   JVM stays PID 1 and still shuts down gracefully on `docker stop`.
+- **Helm: artifacts are stored on the volume** — the chart mounted its volume at
+  `/data`, but MegaRepo writes to `/opt/megarepo/data`, so every restart of the pod
+  deleted all artifacts. `persistence.mountPath` now defaults to the right path, the
+  volume is writable for the user of the image (`podSecurityContext.fsGroup`), and
+  upgrades stop the old pod before starting the new one (`strategy: Recreate`).
+  **Save the artifacts from the running pod before you upgrade**, and do not upgrade
+  with `--reuse-values`, which keeps the old path:
+  [upgrade guide](docs/upgrade-guide.md#helm-artifacts-were-not-stored-on-the-volume).
+  The compose file in `docs/nginx-docker-proxy.md` had the same mistake.
+- **Helm: `springConfig` takes effect** — it was mounted where Spring Boot does not
+  look for it.
 
 ### Security
+- **An uploaded page cannot take over a session** — artifacts are served from the same
+  origin as the web UI. A script in an uploaded HTML file could therefore read the
+  session token of whoever opened the file, including an administrator. Everything
+  under `/repository/` and `/v2/` is now sandboxed in the browser. Hosted HTML
+  documentation still works, scripts included, but no longer shares cookies or storage
+  with the web UI.
+- **No more default credentials** — new installations no longer start with
+  `admin` / `admin123`. `admin` gets the password from
+  `megarepo.security.default-admin-password` (`MEGAREPO_ADMIN_PASSWORD` in
+  `docker-compose.prod.yml`), which earlier versions accepted and ignored, or a
+  random one in `<data-directory>/admin.password`. The JWT signing secret no longer
+  falls back to a value printed in the source, with which anyone could sign an
+  administrator token; without a setting, or with one of the documented placeholders,
+  a random secret is generated and kept in the database. The account `anonymous`,
+  which had the same password, can no longer log in. **Upgrading locks nobody out:**
+  a password you have chosen is never touched, and `admin123` keeps working where it
+  is still in use, with a warning on every start and a web UI that insists on a new
+  one. Installations without a JWT secret of their own have to log in again once. See
+  [docs/upgrade-guide.md](docs/upgrade-guide.md#default-credentials-removed).
+- **Changing a password means changing it** — an account with the status
+  `CHANGE_PASSWORD` cannot use the web UI before it has a new password; until now the
+  status was only displayed. The API and Basic Auth stay open for it. The server
+  refuses the current password and `admin123` as a new password.
+- **Upstream passwords are no longer readable** — `GET /api/v1/repositories` returned
+  the passwords of proxy upstreams and per-repository HTTP proxies in plain text to
+  every signed-in account. They are write-only now, like the password of the outbound
+  proxy: responses contain `passwordSet: true` instead. On update, a missing or empty
+  `password` keeps the stored one and an empty `username` removes the credentials (see
+  *Upstream credentials* in the admin guide). The edit page of the web UI works the
+  same way. **If other people have accounts on your instance, change the upstream
+  passwords after the update**, they may have been read.
+- **A stored upstream password stays with its server** — every signed-in account can
+  update a repository, and could have pointed it at a server of its own to receive the
+  password. If the scheme, host or port of the upstream URL changes, or another HTTP
+  proxy is set, the password has to be entered again; otherwise the update is answered
+  with 400. The password of a per-repository HTTP proxy is now sent to that proxy only,
+  no longer to an upstream that asks for a login.
+- **Credentials kept out of other places** — `GET /api/v1/blobstores` no longer returns
+  the S3 `secretAccessKey`; credentials written into an upstream URL are left out of
+  responses, the YAML export, audit entries and logs; and a rejected request no longer
+  writes the rejected value, which could be a password, to the log. The YAML export never
+  contained the credential fields; it now names the repositories that need them again
+  after an import.
+- **LDAP: an empty password is never accepted** — a login with an empty password
+  (possible over HTTP Basic and the Docker token endpoint) was passed on to the
+  directory as a bind. Directories such as Active Directory answer a bind with a DN
+  and no password with success, so every LDAP user could be impersonated. MegaRepo
+  now rejects an empty password before it contacts a server.
+- **LDAP: a directory entry can no longer take over a local account** — when the
+  local password did not match, MegaRepo asked the directory as well. An LDAP entry
+  named `admin` could sign in as the local administrator, keep its roles and turn
+  the account into an LDAP account, which also locked the local password out. Local
+  accounts are now checked against their local password only; LDAP is used for
+  accounts that came from LDAP and for names MegaRepo does not know yet. Existing
+  LDAP accounts keep working. If you created a local account for someone who was
+  meant to sign in through LDAP, delete it; the next LDAP login creates it again.
+  Check **Security → Users** for accounts with source `ldap` that should be local:
+  they were converted by the old behaviour, and the update does not change them
+  back.
+- **Anonymous access only reads** — while it was on, which is the default, requests
+  without credentials could also upload, overwrite and delete artifacts in every
+  format, Docker included; while it was off, `/repository/**` still served downloads.
+  Uploading and deleting now always need an account, and downloads do when anonymous
+  access is off. The same goes for the ways around it: tokens issued to a guest by
+  `/v2/token` are good for pulling only and end when anonymous access is switched off,
+  the account `anonymous` cannot log in, and `POST /api/v1/security/auth/regenerate-token`
+  no longer hands a valid token to callers without credentials. Accounts are not
+  affected. Builds that publish without credentials need an account now, and it is worth
+  checking the audit log for earlier changes by `anonymous`:
+  [upgrade guide](docs/upgrade-guide.md#anonymous-access-only-reads).
+- **Docker clients log in with anonymous access on** — `/v2/` answered 200 to a client
+  without credentials, so `docker login` accepted any password and `docker push` never
+  sent one. It now answers 401 with the token endpoint. Pulling without `docker login`
+  still works.
 - **Fix for CVE-2026-114938 ("Java2Shell")** — the Docker image runs on Temurin
   21.0.13.1, which fixes the flaw together with the other CVEs of the OpenJDK
   advisory of 2026-11-17 (CVE-2026-114939 to CVE-2026-114947). The flaw is a heap

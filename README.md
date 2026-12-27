@@ -29,17 +29,19 @@ Affordable artifact repository manager by [bsnsoft.de](https://bsnsoft.de). A So
 docker compose up
 ```
 
-Open [http://localhost:8080](http://localhost:8080) and log in with:
+The first start generates a random password for `admin` and writes it to a file:
 
-| Username | Password   |
-|----------|------------|
-| `admin`  | `admin123` |
+```bash
+docker compose exec megarepo cat /opt/megarepo/data/admin.password
+```
+
+Open [http://localhost:8080](http://localhost:8080), log in as `admin` with that password and choose your own. The file is deleted then.
 
 That's it. MegaRepo is ready to receive artifacts.
 
 ## Client Configuration
 
-All format-native endpoints are served at `/repository/{repository-name}/`. Replace `localhost:8080` with your server address and `my-maven-hosted` (etc.) with the name of the repository you created in the UI.
+All format-native endpoints are served at `/repository/{repository-name}/`. Replace `localhost:8080` with your server address, `my-maven-hosted` (etc.) with the name of the repository you created in the UI, and `<password>` (`PASSWORD` in XML) with the password of the account you use.
 
 ### Maven
 
@@ -51,7 +53,7 @@ Add the following to your `~/.m2/settings.xml`:
     <server>
       <id>megarepo</id>
       <username>admin</username>
-      <password>admin123</password>
+      <password>PASSWORD</password>
     </server>
   </servers>
 
@@ -92,7 +94,7 @@ Create or edit `~/.pip/pip.conf` (Linux/macOS) or `%APPDATA%\pip\pip.ini` (Windo
 
 ```ini
 [global]
-index-url = http://admin:admin123@localhost:8080/repository/my-pypi-group/simple/
+index-url = http://admin:<password>@localhost:8080/repository/my-pypi-group/simple/
 trusted-host = localhost
 ```
 
@@ -105,7 +107,7 @@ index-servers = megarepo
 [megarepo]
 repository = http://localhost:8080/repository/my-pypi-hosted/
 username = admin
-password = admin123
+password = <password>
 ```
 
 Then upload with:
@@ -120,11 +122,11 @@ Create or edit `.npmrc` in your project root or home directory:
 
 ```ini
 registry=http://localhost:8080/repository/my-npm-group/
-//localhost:8080/repository/my-npm-group/:_auth=YWRtaW46YWRtaW4xMjM=
-//localhost:8080/repository/my-npm-hosted/:_auth=YWRtaW46YWRtaW4xMjM=
+//localhost:8080/repository/my-npm-group/:_auth=<base64 of admin:password>
+//localhost:8080/repository/my-npm-hosted/:_auth=<base64 of admin:password>
 ```
 
-> The `_auth` value is the Base64 encoding of `admin:admin123`.
+> The `_auth` value is the Base64 encoding of `user:password`, e.g. from `printf '%s' 'admin:<password>' | base64`.
 
 To publish:
 
@@ -137,7 +139,7 @@ npm publish --registry=http://localhost:8080/repository/my-npm-hosted/
 Upload any file:
 
 ```bash
-curl -u admin:admin123 \
+curl -u 'admin:<password>' \
   --upload-file my-artifact.tar.gz \
   http://localhost:8080/repository/my-raw-hosted/path/to/my-artifact.tar.gz
 ```
@@ -232,10 +234,10 @@ MegaRepo is configured via `application.yml` or environment variables. Key prope
 | `spring.datasource.password`              | `megarepo`                 | Database password                    |
 | `megarepo.data-directory`                 | `./data`                   | Base path for all file storage       |
 | `megarepo.blob-stores.default-path`       | `./data/blobs/default`     | Default blob store file path         |
-| `megarepo.security.jwt.secret`            | (set via env var)          | JWT signing secret (change in prod!) |
+| `megarepo.security.jwt.secret`            | (generated)                | JWT signing secret, >= 32 bytes. If empty, a random one is generated and kept in the database |
 | `megarepo.security.jwt.access-token-expiry`  | `12h`                   | UI session token lifetime            |
 | `megarepo.security.jwt.refresh-token-expiry` | `7d`                    | Refresh token lifetime               |
-| `megarepo.security.default-admin-password`| `admin123`                 | Initial admin password               |
+| `megarepo.security.default-admin-password`| (generated)                | Initial admin password. If empty, a random one is written to `<data-directory>/admin.password` |
 | `megarepo.proxy.connect-timeout`          | `10s`                      | Proxy repository connect timeout     |
 | `megarepo.proxy.read-timeout`             | `30s`                      | Longest silence tolerated from an upstream, before and during the download |
 | `megarepo.proxy.coalesced-wait-timeout`   | `5m`                       | How long requests wait for an artifact another request is already fetching |
@@ -290,16 +292,16 @@ This starts MegaRepo and PostgreSQL 16. Data is persisted in Docker volumes (`me
 # Run (PostgreSQL must be available). Use JDK 21.0.13.1 or newer; on an older
 # JDK add -XX:-UseBASE64Intrinsics to mitigate CVE-2026-114938 (see CHANGELOG).
 java -jar megarepo-app/build/libs/megarepo.jar \
-  --spring.datasource.url=jdbc:postgresql://db-host:5432/megarepo \
-  --megarepo.security.jwt.secret=your-secret-here
+  --spring.datasource.url=jdbc:postgresql://db-host:5432/megarepo
 ```
+
+The initial password of `admin` is in `./data/admin.password` afterwards.
 
 ### Environment Variables for Production
 
 At minimum, set these in production:
 
 ```bash
-MEGAREPO_JWT_SECRET=your-secure-random-secret
 SPRING_DATASOURCE_URL=jdbc:postgresql://your-db-host:5432/megarepo
 SPRING_DATASOURCE_USERNAME=megarepo
 SPRING_DATASOURCE_PASSWORD=a-strong-password

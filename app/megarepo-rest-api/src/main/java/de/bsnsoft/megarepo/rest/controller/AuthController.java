@@ -2,6 +2,7 @@ package de.bsnsoft.megarepo.rest.controller;
 
 import de.bsnsoft.megarepo.rest.dto.security.LoginRequest;
 import de.bsnsoft.megarepo.rest.dto.security.TokenResponse;
+import de.bsnsoft.megarepo.security.auth.GuestAuthenticationToken;
 import de.bsnsoft.megarepo.security.auth.JwtTokenProvider;
 import de.bsnsoft.megarepo.security.auth.ratelimit.LoginRateLimiter;
 import jakarta.servlet.http.HttpServletRequest;
@@ -47,6 +48,11 @@ public class AuthController {
             Authentication authentication = authenticationProvider.authenticate(
                     new UsernamePasswordAuthenticationToken(request.username(), request.password()));
 
+            // The API knows no guest, so a session as "anonymous" would only collect 401s.
+            if (GuestAuthenticationToken.isGuestName(authentication.getName())) {
+                throw new BadCredentialsException("The account of anonymous access cannot log in");
+            }
+
             // Successful login — clear any tracked failures for this IP
             rateLimiter.clearFailures(clientIp);
 
@@ -80,6 +86,10 @@ public class AuthController {
         if (!jwtTokenProvider.validateToken(token)) {
             throw new BadCredentialsException("Invalid or expired token");
         }
+        // Renewing it as an access token would make an account out of the guest.
+        if (jwtTokenProvider.isGuestToken(token)) {
+            throw new BadCredentialsException("A guest token cannot be renewed");
+        }
 
         String userId = jwtTokenProvider.getUserIdFromToken(token);
         Set<String> roles = jwtTokenProvider.getRolesFromToken(token);
@@ -97,7 +107,9 @@ public class AuthController {
      * <p>This is reachable as an authenticated request (it relies on the security
      * context, not a token in a header), which lets the UI offer an explicit
      * "Reset API key" action distinct from the silent sliding-session
-     * {@code /refresh}.
+     * {@code /refresh}. That somebody is logged in is ensured by the filter chain, not
+     * here: {@code isAuthenticated()} below is also true for Spring Security's
+     * placeholder for a request without credentials.
      *
      * <p>Note: tokens are stateless JWTs, so the previous token remains valid until
      * its natural expiry — there is no server-side revocation list. See the admin

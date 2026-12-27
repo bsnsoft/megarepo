@@ -330,12 +330,7 @@ public class RemoteHttpClient {
                 .proxy(ProxySelector.of(new InetSocketAddress(config.host(), config.port())));
 
         if (config.username() != null && config.password() != null) {
-            builder.authenticator(new Authenticator() {
-                @Override
-                protected PasswordAuthentication getPasswordAuthentication() {
-                    return new PasswordAuthentication(config.username(), config.password().toCharArray());
-                }
-            });
+            builder.authenticator(new ProxyAuthenticator(config.username(), config.password()));
         }
 
         return builder.build();

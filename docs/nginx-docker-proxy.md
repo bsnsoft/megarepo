@@ -104,10 +104,9 @@ services:
       SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/megarepo?stringtype=unspecified
       SPRING_DATASOURCE_USERNAME: megarepo
       SPRING_DATASOURCE_PASSWORD: ${DB_PASSWORD}
-      MEGAREPO_JWT_SECRET: ${JWT_SECRET}
       SERVER_FORWARD_HEADERS_STRATEGY: native
     volumes:
-      - megarepo-data:/app/data
+      - megarepo-data:/opt/megarepo/data
     depends_on:
       db:
         condition: service_healthy
@@ -180,7 +179,6 @@ upstream megarepo {
 ```bash
 cat > .env <<EOF
 DB_PASSWORD=$(openssl rand -base64 32)
-JWT_SECRET=$(openssl rand -base64 64)
 EOF
 ```
 
