@@ -25,6 +25,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.boot.web.server.WebServer;
 import org.springframework.boot.web.server.servlet.context.ServletWebServerApplicationContext;
 
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -58,6 +59,7 @@ class GroupMemberOrderTest {
 
     @BeforeEach
     void setUp() {
+        when(blobStores.directory(any())).thenReturn(Optional.of(Path.of("data")));
         when(repositories.save(any())).thenAnswer(call -> {
             RepositoryEntity entity = call.getArgument(0);
             entity.setId(UUID.randomUUID());
