@@ -19,9 +19,11 @@ import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.ServletRequestBindingException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.multipart.support.MissingServletRequestPartException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import java.time.Instant;
@@ -97,6 +99,13 @@ public class GlobalExceptionHandler {
         log.warn("Type mismatch for parameter '{}': {}", ex.getName(), ex.getMessage());
         return buildResponse(
                 HttpStatus.BAD_REQUEST, "Bad Request", "Invalid value for parameter: " + ex.getName());
+    }
+
+    /** A required query parameter, form field, header or file is missing; the message names it. */
+    @ExceptionHandler({ServletRequestBindingException.class, MissingServletRequestPartException.class})
+    public ResponseEntity<ErrorResponse> handleMissingInput(Exception ex) {
+        log.warn("Incomplete request: {}", ex.getMessage());
+        return buildResponse(HttpStatus.BAD_REQUEST, "Bad Request", ex.getMessage());
     }
 
     // --- 401 Unauthorized ---
