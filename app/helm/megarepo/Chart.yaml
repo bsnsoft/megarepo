@@ -4,7 +4,7 @@ description: MegaRepo - Affordable artifact repository manager
 type: application
 version: 0.2.0
 # The released image this chart installs. Set by tools/set-release-version.sh.
-appVersion: "0.11.0"
+appVersion: "0.12.0"
 
 home: https://github.com/bsnsoft/megarepo
 sources:
