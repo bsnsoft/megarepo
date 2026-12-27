@@ -157,9 +157,6 @@ public class GhsaAdvisorySource implements AdvisorySource {
             return apiClient.fetchPage(after, since);
         } catch (IOException e) {
             throw new AdvisorySyncException("GHSA is unreachable: " + e.getMessage(), e);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new AdvisorySyncException("GHSA sync interrupted", e);
         }
     }
 

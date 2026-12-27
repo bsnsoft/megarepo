@@ -23,6 +23,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -39,11 +40,9 @@ class OutboundProxyAuthIntegrationTest {
     private static final String PASSWORD = "pr0xy-s3cret";
 
     private MiniAuthProxy proxy;
-    private String originalTunnelingSchemes;
 
     @BeforeEach
     void startProxy() throws IOException {
-        originalTunnelingSchemes = System.getProperty("jdk.http.auth.tunneling.disabledSchemes");
         proxy = new MiniAuthProxy(USERNAME, PASSWORD);
         proxy.start();
     }
@@ -51,16 +50,11 @@ class OutboundProxyAuthIntegrationTest {
     @AfterEach
     void stopProxy() {
         proxy.close();
-        if (originalTunnelingSchemes == null) {
-            System.clearProperty("jdk.http.auth.tunneling.disabledSchemes");
-        } else {
-            System.setProperty("jdk.http.auth.tunneling.disabledSchemes", originalTunnelingSchemes);
-        }
     }
 
     private RemoteHttpClient clientWith(OutboundProxyProperties props) {
         return new RemoteHttpClient(
-                Duration.ofSeconds(5), Duration.ofSeconds(5), "MegaRepo/test", 0, props);
+                Duration.ofSeconds(5), Duration.ofSeconds(5), "MegaRepo/test", 0, props, LocalUpstreams.allowed());
     }
 
     @Test
@@ -136,17 +130,16 @@ class OutboundProxyAuthIntegrationTest {
     }
 
     @Test
-    void fetchWithoutCredentials_surfaces407ToCaller() throws Exception {
+    void fetchWithoutCredentials_saysWhatIsMissing() {
         var props = new OutboundProxyProperties(
                 true, "127.0.0.1", proxy.port(), null, null, List.of());
         RemoteHttpClient client = clientWith(props);
 
-        RemoteHttpClient.RemoteResponse response =
-                client.fetch("http://upstream.invalid/org/example/artifact-1.0.jar", Map.of());
-
-        // No credentials configured -> the proxy's 407 is passed through (the
-        // pre-existing customer symptom, now fixable via megarepo.outbound-proxy.*).
-        assertEquals(407, response.statusCode());
+        // No credentials configured: the error names the proxy, so that nobody looks for
+        // the mistake at the upstream.
+        IOException refusal = assertThrows(IOException.class,
+                () -> client.fetch("http://upstream.invalid/org/example/artifact-1.0.jar", Map.of()));
+        assertEquals("The HTTP proxy does not accept its login (status 407)", refusal.getMessage());
     }
 
     @Test

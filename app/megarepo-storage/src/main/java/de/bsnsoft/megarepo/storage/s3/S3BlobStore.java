@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import com.fasterxml.jackson.module.paramnames.ParameterNamesModule;
 import de.bsnsoft.megarepo.core.exception.MegaRepoException;
+import de.bsnsoft.megarepo.core.network.OutboundNetwork;
 import de.bsnsoft.megarepo.core.storage.Blob;
 import de.bsnsoft.megarepo.core.storage.BlobProperties;
 import de.bsnsoft.megarepo.core.storage.BlobRef;
@@ -52,6 +53,7 @@ public class S3BlobStore implements BlobStore {
     private static final String PROPERTIES_SUFFIX = ".properties";
 
     private final String name;
+    private final OutboundNetwork network;
     private final ObjectMapper objectMapper;
 
     private S3BlobStoreConfig config;
@@ -59,8 +61,9 @@ public class S3BlobStore implements BlobStore {
     private final AtomicLong cachedBlobCount = new AtomicLong(-1);
     private final AtomicLong cachedTotalSize = new AtomicLong(-1);
 
-    public S3BlobStore(String name) {
+    public S3BlobStore(String name, OutboundNetwork network) {
         this.name = name;
+        this.network = network;
         this.objectMapper = new ObjectMapper();
         this.objectMapper.registerModule(new JavaTimeModule());
         this.objectMapper.registerModule(new ParameterNamesModule());
@@ -69,7 +72,7 @@ public class S3BlobStore implements BlobStore {
 
     // Visible for testing
     S3BlobStore(String name, S3Client s3Client, S3BlobStoreConfig config) {
-        this(name);
+        this(name, new OutboundNetwork());
         this.s3Client = s3Client;
         this.config = config;
     }
@@ -89,6 +92,7 @@ public class S3BlobStore implements BlobStore {
         this.config = S3BlobStoreConfig.fromMap(config);
 
         S3ClientBuilder builder = S3Client.builder()
+                .httpClient(new OutboundS3HttpClient(network, this.config.useOutboundProxy()))
                 .region(Region.of(this.config.region()))
                 .credentialsProvider(StaticCredentialsProvider.create(
                         AwsBasicCredentials.create(this.config.accessKeyId(), this.config.secretAccessKey())));

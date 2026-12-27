@@ -1,6 +1,9 @@
 package de.bsnsoft.megarepo.repository.advisory.ghsa;
 
 import de.bsnsoft.megarepo.repository.proxy.RemoteHttpClient;
+import de.bsnsoft.megarepo.repository.proxy.UpstreamHttp;
+import de.bsnsoft.megarepo.repository.proxy.UpstreamRequest;
+import de.bsnsoft.megarepo.repository.proxy.UpstreamResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -11,13 +14,10 @@ import java.io.IOException;
 import java.net.URI;
 import java.net.URLDecoder;
 import java.net.URLEncoder;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.HashMap;
 import java.util.Locale;
-import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -56,7 +56,7 @@ public class GhsaApiClient {
     /** Shorter values are not credentials and must not be substituted — see {@code scrub}. */
     private static final int MIN_SCRUBBABLE_TOKEN = 8;
 
-    private final Supplier<HttpClient> httpClient;
+    private final UpstreamHttp http;
     private final GhsaProperties properties;
     private final String userAgent;
 
@@ -72,14 +72,12 @@ public class GhsaApiClient {
             RemoteHttpClient remoteHttpClient,
             GhsaProperties properties,
             @Value("${megarepo.proxy.user-agent:MegaRepo/1.0}") String userAgent) {
-        // Resolved per request, so a proxy change made in the UI takes effect without a
-        // restart — see RemoteHttpClient#applyRuntimeConfig.
-        this(remoteHttpClient::upstreamHttpClient, properties, userAgent);
+        this(remoteHttpClient.upstreamHttpClient(), properties, userAgent);
     }
 
     /** Visible for tests and for use without a Spring context. */
-    GhsaApiClient(Supplier<HttpClient> httpClient, GhsaProperties properties, String userAgent) {
-        this.httpClient = httpClient;
+    GhsaApiClient(UpstreamHttp http, GhsaProperties properties, String userAgent) {
+        this.http = http;
         this.properties = properties;
         this.userAgent = userAgent;
     }
@@ -130,29 +128,24 @@ public class GhsaApiClient {
      * @param after GitHub pagination token, null to start at the beginning of the window
      * @param since only advisories updated at or after this instant, null for all
      */
-    Page fetchPage(String after, Instant since) throws IOException, InterruptedException {
+    Page fetchPage(String after, Instant since) throws IOException {
         URI uri = buildUri(after, since);
         log.debug("Fetching GHSA page: {}", uri);
 
-        HttpRequest.Builder request = HttpRequest.newBuilder()
-                .uri(uri)
-                .timeout(properties.requestTimeout())
-                .header("Accept", "application/vnd.github+json")
-                .header("X-GitHub-Api-Version", "2022-11-28")
-                .header("User-Agent", userAgent)
-                .GET();
+        var headers = new HashMap<String, String>();
+        headers.put("Accept", "application/vnd.github+json");
+        headers.put("X-GitHub-Api-Version", "2022-11-28");
+        headers.put("User-Agent", userAgent);
         if (properties.hasToken()) {
-            request.header("Authorization", "Bearer " + properties.token());
+            headers.put("Authorization", "Bearer " + properties.token());
         }
 
-        HttpResponse<String> response =
-                httpClient.get().send(request.build(), HttpResponse.BodyHandlers.ofString());
-
-        String body = response.body() == null ? "" : scrub(response.body());
+        UpstreamResponse response = http.send(UpstreamRequest.get(uri, headers, properties.requestTimeout()));
+        String body = scrub(response.text());
         return new Page(
-                response.statusCode(),
+                response.status(),
                 body,
-                nextAfter(response.headers().firstValue("Link").orElse(null)),
+                nextAfter(response.header("Link").orElse(null)),
                 header(response, "X-RateLimit-Remaining"),
                 header(response, "Retry-After"));
     }
@@ -194,9 +187,8 @@ public class GhsaApiClient {
         return token.isBlank() ? null : token;
     }
 
-    private static Long header(HttpResponse<String> response, String name) {
-        return response.headers()
-                .firstValue(name)
+    private static Long header(UpstreamResponse response, String name) {
+        return response.header(name)
                 .map(String::trim)
                 .filter(value -> value.matches("-?\\d+"))
                 .map(Long::valueOf)

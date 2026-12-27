@@ -61,7 +61,7 @@ class S3BlobStoreTest {
     @BeforeEach
     void setUp() {
         s3Client = mock(S3Client.class);
-        config = new S3BlobStoreConfig("test-bucket", "eu-central-1", "AKID", "SECRET", null, "prefix/");
+        config = new S3BlobStoreConfig("test-bucket", "eu-central-1", "AKID", "SECRET", null, "prefix/", true);
         store = new S3BlobStore("s3-test", s3Client, config);
     }
 

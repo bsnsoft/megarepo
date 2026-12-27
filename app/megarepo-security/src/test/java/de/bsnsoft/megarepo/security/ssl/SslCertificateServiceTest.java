@@ -1,6 +1,7 @@
 package de.bsnsoft.megarepo.security.ssl;
 
 import de.bsnsoft.megarepo.core.exception.NotFoundException;
+import de.bsnsoft.megarepo.core.network.OutboundNetwork;
 import de.bsnsoft.megarepo.database.entity.SslCertificateEntity;
 import de.bsnsoft.megarepo.database.repository.SslCertificateJpaRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -55,7 +56,7 @@ class SslCertificateServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new SslCertificateService(sslCertificateRepository);
+        service = new SslCertificateService(sslCertificateRepository, new OutboundNetwork());
     }
 
     @Test

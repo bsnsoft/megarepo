@@ -1,5 +1,6 @@
 package de.bsnsoft.megarepo.repository.advisory.osv;
 
+import de.bsnsoft.megarepo.core.network.OutboundNetwork;
 import de.bsnsoft.megarepo.repository.advisory.AdvisorySyncException;
 import de.bsnsoft.megarepo.repository.proxy.OutboundProxyProperties;
 import de.bsnsoft.megarepo.repository.proxy.RemoteHttpClient;
@@ -99,7 +100,8 @@ class HttpOsvArchiveSourceTest {
                     Duration.ofSeconds(1),
                     "MegaRepo/test",
                     0,
-                    OutboundProxyProperties.disabled());
+                    OutboundProxyProperties.disabled(),
+                    new OutboundNetwork());
             this.statusCode = statusCode;
             this.body = body;
         }

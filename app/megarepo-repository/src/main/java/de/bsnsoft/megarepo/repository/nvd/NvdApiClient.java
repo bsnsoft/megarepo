@@ -2,6 +2,10 @@ package de.bsnsoft.megarepo.repository.nvd;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import de.bsnsoft.megarepo.repository.proxy.RemoteHttpClient;
+import de.bsnsoft.megarepo.repository.proxy.UpstreamHttp;
+import de.bsnsoft.megarepo.repository.proxy.UpstreamRequest;
+import de.bsnsoft.megarepo.repository.proxy.UpstreamResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -10,20 +14,21 @@ import org.springframework.stereotype.Component;
 import java.io.IOException;
 import java.net.URI;
 import java.net.URLEncoder;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 /**
- * HTTP client for the NVD CVE API 2.0. Paginated fetch, optional delta window,
+ * Client for the NVD CVE API 2.0. Paginated fetch, optional delta window,
  * and structured parsing of CVSS metrics and CPE criteria. No caching here —
  * caller owns persistence.
+ *
+ * <p>Uses the HTTP client all upstream fetches use, and with it the outbound proxy and
+ * the added certificates.
  */
 @Component
 public class NvdApiClient {
@@ -33,18 +38,20 @@ public class NvdApiClient {
     public static final int DEFAULT_PAGE_SIZE = 2000;
     public static final int MAX_PAGE_SIZE = 2000;
 
-    private final HttpClient httpClient;
+    private static final Duration TIMEOUT = Duration.ofSeconds(60);
+
+    private final UpstreamHttp http;
     private final ObjectMapper objectMapper;
     private final String baseUrl;
 
     @Autowired
-    public NvdApiClient(ObjectMapper objectMapper) {
-        this(HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).build(), objectMapper, NVD_URL);
+    public NvdApiClient(RemoteHttpClient remoteHttpClient, ObjectMapper objectMapper) {
+        this(remoteHttpClient.upstreamHttpClient(), objectMapper, NVD_URL);
     }
 
     // For tests
-    public NvdApiClient(HttpClient httpClient, ObjectMapper objectMapper, String baseUrl) {
-        this.httpClient = httpClient;
+    public NvdApiClient(UpstreamHttp http, ObjectMapper objectMapper, String baseUrl) {
+        this.http = http;
         this.objectMapper = objectMapper;
         this.baseUrl = baseUrl;
     }
@@ -71,7 +78,7 @@ public class NvdApiClient {
     public record PageResult(int totalResults, int startIndex, int resultsPerPage, List<CveData> cves) {}
 
     public PageResult fetchPage(int startIndex, int pageSize, Instant lastModStart, Instant lastModEnd, String apiKey)
-            throws IOException, InterruptedException {
+            throws IOException {
         StringBuilder url = new StringBuilder(baseUrl);
         url.append("?startIndex=").append(startIndex);
         url.append("&resultsPerPage=").append(Math.min(pageSize, MAX_PAGE_SIZE));
@@ -82,25 +89,19 @@ public class NvdApiClient {
                     DateTimeFormatter.ISO_INSTANT.format(lastModEnd), StandardCharsets.UTF_8));
         }
 
-        HttpRequest.Builder reqBuilder = HttpRequest.newBuilder()
-                .uri(URI.create(url.toString()))
-                .timeout(Duration.ofSeconds(60))
-                .GET();
-        if (apiKey != null && !apiKey.isBlank()) {
-            reqBuilder.header("apiKey", apiKey);
+        Map<String, String> headers = apiKey == null || apiKey.isBlank() ? Map.of() : Map.of("apiKey", apiKey);
+        UpstreamResponse response = http.send(UpstreamRequest.get(URI.create(url.toString()), headers, TIMEOUT));
+        String body = response.text();
+        if (response.status() == 403 || response.status() == 404) {
+            throw new IOException("NVD API rejected request (HTTP " + response.status() + "): "
+                    + truncate(body, 300));
+        }
+        if (response.status() != 200) {
+            throw new IOException("NVD API returned HTTP " + response.status() + ": "
+                    + truncate(body, 300));
         }
 
-        HttpResponse<String> response = httpClient.send(reqBuilder.build(), HttpResponse.BodyHandlers.ofString());
-        if (response.statusCode() == 403 || response.statusCode() == 404) {
-            throw new IOException("NVD API rejected request (HTTP " + response.statusCode() + "): "
-                    + truncate(response.body(), 300));
-        }
-        if (response.statusCode() != 200) {
-            throw new IOException("NVD API returned HTTP " + response.statusCode() + ": "
-                    + truncate(response.body(), 300));
-        }
-
-        return parseResponse(response.body());
+        return parseResponse(body);
     }
 
     PageResult parseResponse(String body) throws IOException {

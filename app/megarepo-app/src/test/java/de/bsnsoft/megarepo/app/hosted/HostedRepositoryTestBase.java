@@ -2,6 +2,7 @@ package de.bsnsoft.megarepo.app.hosted;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import de.bsnsoft.megarepo.app.LocalUpstreams;
 import de.bsnsoft.megarepo.app.MegaRepoApplication;
 import de.bsnsoft.megarepo.database.repository.UserJpaRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -53,9 +54,9 @@ import static org.assertj.core.api.Assertions.assertThat;
  * and repository names of its own.
  */
 @SpringBootTest(
-        classes = MegaRepoApplication.class,
+        classes = {MegaRepoApplication.class, LocalUpstreams.class},
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
-abstract class HostedRepositoryTestBase {
+public abstract class HostedRepositoryTestBase {
 
     private static final String DB_USER = "megarepo";
     private static final String DB_PASSWORD = "megarepo";
@@ -108,7 +109,7 @@ abstract class HostedRepositoryTestBase {
 
     protected record Response(int status, String contentType, String body) {
 
-        JsonNode json() {
+        public JsonNode json() {
             try {
                 return JSON.readTree(body);
             } catch (IOException e) {

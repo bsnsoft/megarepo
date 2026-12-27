@@ -13,6 +13,9 @@ dependencies {
     api(libs.packageurl.java)
     implementation(libs.spring.boot.starter.webmvc)
     implementation(libs.spring.boot.starter.security)
+    // Lets UpstreamHttpClient decide which address a connection goes to. The client of the JDK
+    // looks names up by itself.
+    implementation(libs.httpclient5)
     // RepositoryMetrics, and meters for the state of proxy upstreams; the registry comes from
     // the actuator in megarepo-app. MeterRegistry is a constructor parameter of
     // UpstreamAvailability.

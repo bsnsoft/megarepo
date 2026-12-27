@@ -5,7 +5,6 @@ import de.bsnsoft.megarepo.core.exception.ValidationException;
 import de.bsnsoft.megarepo.core.format.FormatRegistry;
 import de.bsnsoft.megarepo.core.repository.WritePolicy;
 import de.bsnsoft.megarepo.core.security.SecretAttributes;
-import de.bsnsoft.megarepo.core.validation.UrlSsrfValidator;
 import de.bsnsoft.megarepo.database.entity.GroupMemberEntity;
 import de.bsnsoft.megarepo.database.entity.RepositoryEntity;
 import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
@@ -13,6 +12,7 @@ import de.bsnsoft.megarepo.database.repository.BlobStoreJpaRepository;
 import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
 import de.bsnsoft.megarepo.database.repository.GroupMemberJpaRepository;
 import de.bsnsoft.megarepo.database.repository.RepositoryJpaRepository;
+import de.bsnsoft.megarepo.repository.network.UpstreamUrlValidator;
 import de.bsnsoft.megarepo.repository.proxy.UpstreamAvailability;
 import de.bsnsoft.megarepo.rest.dto.repository.CreateRepositoryRequest;
 import de.bsnsoft.megarepo.rest.dto.repository.RepositoryXO;
@@ -46,6 +46,7 @@ public class RepositoryController {
     private final AssetJpaRepository assetJpaRepository;
     private final FormatRegistry formatRegistry;
     private final UpstreamAvailability upstreamAvailability;
+    private final UpstreamUrlValidator upstreamUrlValidator;
 
     public RepositoryController(
             RepositoryJpaRepository repositoryJpaRepository,
@@ -54,7 +55,8 @@ public class RepositoryController {
             ComponentJpaRepository componentJpaRepository,
             AssetJpaRepository assetJpaRepository,
             FormatRegistry formatRegistry,
-            UpstreamAvailability upstreamAvailability) {
+            UpstreamAvailability upstreamAvailability,
+            UpstreamUrlValidator upstreamUrlValidator) {
         this.repositoryJpaRepository = repositoryJpaRepository;
         this.blobStoreJpaRepository = blobStoreJpaRepository;
         this.groupMemberJpaRepository = groupMemberJpaRepository;
@@ -62,6 +64,7 @@ public class RepositoryController {
         this.assetJpaRepository = assetJpaRepository;
         this.formatRegistry = formatRegistry;
         this.upstreamAvailability = upstreamAvailability;
+        this.upstreamUrlValidator = upstreamUrlValidator;
     }
 
     @GetMapping
@@ -265,8 +268,7 @@ public class RepositoryController {
                 throw new ValidationException(
                         "Proxy repository requires 'attributes.proxy.remoteUrl' to be present and non-empty");
             }
-            // SSRF protection: reject internal/private URLs
-            UrlSsrfValidator.validateUrlNotInternal(url);
+            upstreamUrlValidator.validate(finalProxy);
         }
 
         if ("GROUP".equalsIgnoreCase(type)) {

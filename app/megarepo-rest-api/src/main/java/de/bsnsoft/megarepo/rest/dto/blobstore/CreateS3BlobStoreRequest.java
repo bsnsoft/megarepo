@@ -4,6 +4,7 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 
+/** @param useOutboundProxy {@code false} to connect without the proxy set under System → HTTP */
 public record CreateS3BlobStoreRequest(
         @NotBlank @Size(min = 2, max = 100) @Pattern(
                 regexp = "^[a-zA-Z0-9][a-zA-Z0-9._-]*$",
@@ -14,4 +15,5 @@ public record CreateS3BlobStoreRequest(
         @NotBlank @Size(max = 200) String accessKeyId,
         @NotBlank @Size(max = 200) String secretAccessKey,
         @Size(max = 500) String endpoint,
-        @Size(max = 200) String prefix) {}
+        @Size(max = 200) String prefix,
+        Boolean useOutboundProxy) {}

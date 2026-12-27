@@ -1,23 +1,19 @@
 package de.bsnsoft.megarepo.security.ssl;
 
 import de.bsnsoft.megarepo.core.exception.NotFoundException;
+import de.bsnsoft.megarepo.core.network.AddressNotAllowedException;
+import de.bsnsoft.megarepo.core.network.OutboundNetwork;
 import de.bsnsoft.megarepo.database.entity.SslCertificateEntity;
 import de.bsnsoft.megarepo.database.repository.SslCertificateJpaRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.SmartInitializingSingleton;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
-import javax.net.ssl.SSLContext;
-import javax.net.ssl.SSLSocket;
-import javax.net.ssl.SSLSocketFactory;
-import javax.net.ssl.TrustManager;
-import javax.net.ssl.X509TrustManager;
 import java.io.ByteArrayInputStream;
-import java.io.StringWriter;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
-import java.security.cert.Certificate;
 import java.security.cert.CertificateFactory;
 import java.security.cert.X509Certificate;
 import java.time.Instant;
@@ -25,30 +21,100 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 import java.util.UUID;
 
+/**
+ * The certificates an administrator has added for servers whose own the JVM does not know:
+ * self-signed ones, and those of a certificate authority of the company. They apply to every
+ * outgoing connection, as soon as they are saved.
+ *
+ * <p>Only those count that are marked as trusted and valid at the moment. A certificate that
+ * expires is taken out by the next {@link #refresh()}.
+ */
 @Service
-public class SslCertificateService {
+public class SslCertificateService implements SmartInitializingSingleton {
 
     private static final Logger log = LoggerFactory.getLogger(SslCertificateService.class);
 
     private final SslCertificateJpaRepository sslCertificateRepository;
+    private final OutboundNetwork network;
 
-    public SslCertificateService(SslCertificateJpaRepository sslCertificateRepository) {
+    /** The certificates in use, by fingerprint. {@code null} before the first time. */
+    private Map<String, X509Certificate> inUse;
+
+    public SslCertificateService(SslCertificateJpaRepository sslCertificateRepository, OutboundNetwork network) {
         this.sslCertificateRepository = sslCertificateRepository;
+        this.network = network;
+    }
+
+    @Override
+    public void afterSingletonsInstantiated() {
+        refresh();
+        long unconfirmed = sslCertificateRepository.findAll().stream().filter(entity -> !entity.isTrusted()).count();
+        if (unconfirmed > 0) {
+            log.warn("{} certificate(s) are stored but not trusted, because they were added when certificates had no "
+                    + "effect yet. Trust the ones you need, and delete the others, under Security → SSL Certificates.",
+                    unconfirmed);
+        }
+    }
+
+    /** Applies what is stored, also what another instance has changed or time has. */
+    @Scheduled(fixedDelay = 30_000)
+    public synchronized void refresh() {
+        Instant now = Instant.now();
+        Map<String, X509Certificate> valid = new TreeMap<>();
+        for (SslCertificateEntity entity : sslCertificateRepository.findAll()) {
+            if (!entity.isTrusted()) {
+                continue;
+            }
+            try {
+                X509Certificate certificate = parsePem(entity.getPem());
+                if (isValidAt(certificate, now)) {
+                    valid.put(entity.getFingerprint(), certificate);
+                } else if (inUse != null && inUse.containsKey(entity.getFingerprint())) {
+                    log.warn("The added certificate '{}' has expired and is no longer trusted", entity.getSubjectCn());
+                }
+            } catch (IllegalArgumentException e) {
+                log.error("Ignoring the stored certificate '{}': {}", entity.getSubjectCn(), e.getMessage());
+            }
+        }
+        if (inUse == null || !inUse.keySet().equals(valid.keySet())) {
+            inUse = valid;
+            network.trust(valid.values());
+            log.info("Outgoing connections trust {} added certificate(s)", valid.size());
+        }
+    }
+
+    private synchronized boolean isInUse(String fingerprint) {
+        return inUse != null && inUse.containsKey(fingerprint);
+    }
+
+    private static boolean isValidAt(X509Certificate certificate, Instant time) {
+        return !time.isBefore(certificate.getNotBefore().toInstant())
+                && !time.isAfter(certificate.getNotAfter().toInstant());
     }
 
     public List<SslCertificateEntity> listCertificates() {
         return sslCertificateRepository.findAll();
     }
 
-    @Transactional
+    /**
+     * Adds a certificate and trusts it. Adding one that is stored but not trusted trusts it.
+     *
+     * <p>Not one transaction with {@link #refresh()}: what connections rely on has to be what
+     * is really stored.
+     */
     public SslCertificateEntity addCertificateFromPem(String pem) {
         X509Certificate x509 = parsePem(pem);
         String fingerprint = computeFingerprint(x509);
 
         var existing = sslCertificateRepository.findByFingerprint(fingerprint);
         if (existing.isPresent()) {
+            if (!existing.get().isTrusted()) {
+                return setTrusted(existing.get().getId(), true);
+            }
             throw new IllegalArgumentException("Certificate with fingerprint " + fingerprint + " already exists");
         }
 
@@ -62,7 +128,20 @@ public class SslCertificateService {
         entity.setExpiresOn(x509.getNotAfter().toInstant());
         entity.setCreatedAt(Instant.now());
 
-        return sslCertificateRepository.save(entity);
+        SslCertificateEntity saved = sslCertificateRepository.save(entity);
+        refresh();
+        return saved;
+    }
+
+    /** Decides whether connections rely on a stored certificate. */
+    public SslCertificateEntity setTrusted(UUID id, boolean trusted) {
+        SslCertificateEntity entity = sslCertificateRepository
+                .findById(id)
+                .orElseThrow(() -> new NotFoundException("SSL certificate not found: " + id));
+        entity.setTrusted(trusted);
+        SslCertificateEntity saved = sslCertificateRepository.save(entity);
+        refresh();
+        return saved;
     }
 
     /**
@@ -71,7 +150,7 @@ public class SslCertificateService {
      */
     public List<SslCertificateEntity> fetchCertificatesFromHost(String hostname, int port) {
         try {
-            X509Certificate[] chain = fetchCertChain(hostname, port);
+            X509Certificate[] chain = new CertificateFetcher(network).fetch(hostname, port);
             List<SslCertificateEntity> result = new ArrayList<>();
             for (X509Certificate cert : chain) {
                 String pem = toPem(cert);
@@ -85,20 +164,23 @@ public class SslCertificateService {
                 entity.setFingerprint(fingerprint);
                 entity.setIssuedOn(cert.getNotBefore().toInstant());
                 entity.setExpiresOn(cert.getNotAfter().toInstant());
+                entity.setTrusted(isInUse(fingerprint));
                 result.add(entity);
             }
             return result;
+        } catch (AddressNotAllowedException e) {
+            throw new IllegalArgumentException(e.getMessage(), e);
         } catch (Exception e) {
             throw new IllegalArgumentException("Failed to fetch certificates from " + hostname + ":" + port + ": " + e.getMessage(), e);
         }
     }
 
-    @Transactional
     public void deleteCertificate(UUID id) {
         if (!sslCertificateRepository.existsById(id)) {
             throw new NotFoundException("SSL certificate not found: " + id);
         }
         sslCertificateRepository.deleteById(id);
+        refresh();
     }
 
     // ── Internal helpers ─────────────────────────────────────────────────
@@ -164,39 +246,6 @@ public class SslCertificateService {
             return "-----BEGIN CERTIFICATE-----\n" + base64 + "\n-----END CERTIFICATE-----";
         } catch (Exception e) {
             throw new IllegalStateException("Failed to encode certificate to PEM", e);
-        }
-    }
-
-    private X509Certificate[] fetchCertChain(String hostname, int port) throws Exception {
-        // Create a trust manager that accepts all certificates (for fetching only)
-        TrustManager[] trustAllCerts = new TrustManager[] {
-            new X509TrustManager() {
-                @Override
-                public void checkClientTrusted(X509Certificate[] chain, String authType) {}
-
-                @Override
-                public void checkServerTrusted(X509Certificate[] chain, String authType) {}
-
-                @Override
-                public X509Certificate[] getAcceptedIssuers() {
-                    return new X509Certificate[0];
-                }
-            }
-        };
-
-        SSLContext sslContext = SSLContext.getInstance("TLS");
-        sslContext.init(null, trustAllCerts, new java.security.SecureRandom());
-        SSLSocketFactory factory = sslContext.getSocketFactory();
-
-        try (SSLSocket socket = (SSLSocket) factory.createSocket(hostname, port)) {
-            socket.setSoTimeout(10_000);
-            socket.startHandshake();
-            Certificate[] certs = socket.getSession().getPeerCertificates();
-            X509Certificate[] x509Certs = new X509Certificate[certs.length];
-            for (int i = 0; i < certs.length; i++) {
-                x509Certs[i] = (X509Certificate) certs[i];
-            }
-            return x509Certs;
         }
     }
 }

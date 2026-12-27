@@ -4,19 +4,19 @@ import java.io.EOFException;
 import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.SocketTimeoutException;
 import java.time.Duration;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
 /**
- * The body of an upstream response, with two guarantees the plain stream of the
- * JDK HTTP client does not give:
+ * The body of an upstream response, with two guarantees:
  *
  * <ul>
- *   <li><b>A read ends.</b> {@code HttpRequest.timeout} is satisfied as soon as
- *       the response headers are there. An upstream that stops sending in the
- *       middle of the body would block the reading thread forever, and with it
+ *   <li><b>A read ends.</b> The timeout of a request is satisfied as soon as the
+ *       response headers are there. An upstream that stops sending in the
+ *       middle of the body would block the reading thread, and with it
  *       everyone who waits for the same artifact. Here every single read has to
  *       produce something within the timeout. The clock only runs while a read is
  *       waiting for the network, so neither the size of an artifact nor a slow
@@ -64,6 +64,8 @@ final class UpstreamBodyStream extends FilterInputStream {
         int count;
         try {
             count = in.read(buffer, offset, length);
+        } catch (SocketTimeoutException e) {
+            throw stalled(e);
         } catch (IOException e) {
             throw timedOut ? stalled(e) : e;
         } finally {
