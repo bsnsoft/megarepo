@@ -1,6 +1,7 @@
 package de.bsnsoft.megarepo.core.validation;
 
 import de.bsnsoft.megarepo.core.exception.ValidationException;
+import de.bsnsoft.megarepo.core.security.SecretAttributes;
 
 import java.net.InetAddress;
 import java.net.URI;
@@ -29,7 +30,7 @@ public final class UrlSsrfValidator {
         try {
             uri = URI.create(url);
         } catch (IllegalArgumentException e) {
-            throw new ValidationException("Invalid URL: " + url);
+            throw new ValidationException("Invalid URL: " + SecretAttributes.withoutUserInfo(url));
         }
 
         String scheme = uri.getScheme();
@@ -39,7 +40,7 @@ public final class UrlSsrfValidator {
 
         String host = uri.getHost();
         if (host == null || host.isBlank()) {
-            throw new ValidationException("URL must contain a valid host: " + url);
+            throw new ValidationException("URL must contain a valid host: " + SecretAttributes.withoutUserInfo(url));
         }
 
         validateHostNotInternal(host);

@@ -26,6 +26,26 @@
   JVM stays PID 1 and still shuts down gracefully on `docker stop`.
 
 ### Security
+- **Upstream passwords are no longer readable** — `GET /api/v1/repositories` returned
+  the passwords of proxy upstreams and per-repository HTTP proxies in plain text to
+  every signed-in account. They are write-only now, like the password of the outbound
+  proxy: responses contain `passwordSet: true` instead. On update, a missing or empty
+  `password` keeps the stored one and an empty `username` removes the credentials (see
+  *Upstream credentials* in the admin guide). The edit page of the web UI works the
+  same way. **If other people have accounts on your instance, change the upstream
+  passwords after the update**, they may have been read.
+- **A stored upstream password stays with its server** — every signed-in account can
+  update a repository, and could have pointed it at a server of its own to receive the
+  password. If the scheme, host or port of the upstream URL changes, or another HTTP
+  proxy is set, the password has to be entered again; otherwise the update is answered
+  with 400. The password of a per-repository HTTP proxy is now sent to that proxy only,
+  no longer to an upstream that asks for a login.
+- **Credentials kept out of other places** — `GET /api/v1/blobstores` no longer returns
+  the S3 `secretAccessKey`; credentials written into an upstream URL are left out of
+  responses, the YAML export, audit entries and logs; and a rejected request no longer
+  writes the rejected value, which could be a password, to the log. The YAML export never
+  contained the credential fields; it now names the repositories that need them again
+  after an import.
 - **LDAP: an empty password is never accepted** — a login with an empty password
   (possible over HTTP Basic and the Docker token endpoint) was passed on to the
   directory as a bind. Directories such as Active Directory answer a bind with a DN

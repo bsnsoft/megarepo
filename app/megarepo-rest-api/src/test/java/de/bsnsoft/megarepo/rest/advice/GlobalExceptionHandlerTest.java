@@ -5,18 +5,27 @@ import de.bsnsoft.megarepo.core.exception.AccessDeniedException;
 import de.bsnsoft.megarepo.core.exception.ConflictException;
 import de.bsnsoft.megarepo.core.exception.NotFoundException;
 import de.bsnsoft.megarepo.core.exception.ValidationException;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.Size;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.NoSuchElementException;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -125,9 +134,26 @@ class GlobalExceptionHandlerTest {
                 .andExpect(jsonPath("$.message").value("An unexpected error occurred"));
     }
 
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void rejectedValuesAreNotLogged(CapturedOutput output) throws Exception {
+        mockMvc.perform(post("/test/validated")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"password\":\"s3cret\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.fieldErrors.password").exists());
+
+        assertThat(output).contains("Method argument not valid: password").doesNotContain("s3cret");
+    }
+
     @RestController
     @RequestMapping("/test")
     static class ExceptionThrowingController {
+
+        record Credentials(@Size(min = 8) String password) {}
+
+        @PostMapping("/validated")
+        public void validated(@Valid @RequestBody Credentials credentials) {}
 
         @GetMapping("/not-found")
         public void throwNotFound() {

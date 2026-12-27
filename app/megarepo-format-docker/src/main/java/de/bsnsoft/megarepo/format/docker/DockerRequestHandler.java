@@ -11,6 +11,7 @@ import de.bsnsoft.megarepo.core.format.FormatResponse.ErrorResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.ErrorResponseWithHeaders;
 import de.bsnsoft.megarepo.core.format.FormatResponse.NotFoundResponse;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
+import de.bsnsoft.megarepo.core.security.SecretAttributes;
 import de.bsnsoft.megarepo.core.storage.Blob;
 import de.bsnsoft.megarepo.core.storage.BlobRef;
 import de.bsnsoft.megarepo.core.storage.BlobStore;
@@ -1004,7 +1005,8 @@ public class DockerRequestHandler implements FormatRequestHandler {
         Object proxyObj = repo.attributes().get("proxy");
         if (proxyObj instanceof Map<?, ?> proxyMap) {
             Object url = proxyMap.get("remoteUrl");
-            if (url instanceof String s) {
+            if (url instanceof String configured) {
+                String s = SecretAttributes.withoutUserInfo(configured);
                 return s.endsWith("/") ? s.substring(0, s.length() - 1) : s;
             }
         }

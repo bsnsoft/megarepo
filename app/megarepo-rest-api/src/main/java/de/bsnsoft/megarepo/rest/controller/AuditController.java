@@ -1,6 +1,7 @@
 package de.bsnsoft.megarepo.rest.controller;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import de.bsnsoft.megarepo.core.security.SecretAttributes;
 import de.bsnsoft.megarepo.database.entity.AuditLogEntity;
 import de.bsnsoft.megarepo.repository.AuditService;
 import de.bsnsoft.megarepo.rest.dto.audit.AuditLogXO;
@@ -149,7 +150,7 @@ public class AuditController {
                 entity.getAction(),
                 entity.getRepository(),
                 entity.getPath(),
-                entity.getSourceUrl(),
+                SecretAttributes.withoutUserInfo(entity.getSourceUrl()),
                 entity.getSize(),
                 entity.getIpAddress(),
                 entity.getFormat(),

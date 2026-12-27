@@ -3,6 +3,7 @@ package de.bsnsoft.megarepo.format.nuget.proxy;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
+import de.bsnsoft.megarepo.core.security.SecretAttributes;
 import de.bsnsoft.megarepo.repository.proxy.RemoteHttpClient;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -171,7 +172,7 @@ public class UpstreamServiceIndexResolver {
     String remoteIndexUrl(RepositoryConfig repo) {
         Object proxyObj = repo.attributes().get("proxy");
         if (proxyObj instanceof Map<?, ?> proxyMap && proxyMap.get("remoteUrl") instanceof String url) {
-            return url;
+            return SecretAttributes.withoutUserInfo(url);
         }
         return null;
     }
