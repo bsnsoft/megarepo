@@ -103,8 +103,29 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
+  # The whole application against a real PostgreSQL in a container.
+  integration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Integration tests
+        working-directory: app
+        run: ./gradlew :megarepo-integration-tests:test -x :megarepo-web-ui:npmInstall -x :megarepo-web-ui:frontendBuild -x :megarepo-web-ui:copyFrontend
+      - name: Upload test reports
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: integration-test-reports
+          path: app/megarepo-integration-tests/build/reports/tests/test/**
+          retention-days: 14
+          if-no-files-found: ignore
+
   package:
-    needs: [build, test]
+    needs: [build, test, integration]
     runs-on: ubuntu-latest
     if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')
     outputs:
