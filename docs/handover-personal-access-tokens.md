@@ -235,8 +235,8 @@ DTOs unter `app/megarepo-rest-api/.../dto/security/` (Vorlage: `TokenResponse`,
 
 Tech: **React + Vite + pnpm**, Source liegt in
 `app/megarepo-web-ui/frontend/`. Build erzeugt das Static-Bundle, das Gradle ins
-JAR packt (siehe `app/megarepo-web-ui/build.gradle.kts`). Der Ordner
-`src/main/resources/static/assets/` ist Build-Output — **nicht** dort editieren.
+JAR packt (siehe `app/megarepo-web-ui/build.gradle.kts`). Das Bundle liegt nicht im
+Repository, sondern entsteht unter `app/megarepo-web-ui/build/`.
 
 Umbau der „API Key"-Karte in [`AccountPage.tsx`](../app/megarepo-web-ui/frontend/src/pages/account/AccountPage.tsx):
 

@@ -62,6 +62,10 @@ jobs:
       - name: Unit tests
         working-directory: app
         run: ./gradlew test --continue -x :megarepo-integration-tests:test -x :megarepo-web-ui:npmInstall -x :megarepo-web-ui:frontendBuild -x :megarepo-web-ui:copyFrontend
+      - name: Frontend tests
+        if: ${{ !cancelled() }}
+        working-directory: app/megarepo-web-ui/frontend
+        run: pnpm install --frozen-lockfile && pnpm test
       # Annotations are readable through the public API, unlike run logs and
       # artifacts, which both need a token. So a red run states which tests
       # failed somewhere that anyone looking at the commit can see.
