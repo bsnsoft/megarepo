@@ -4,6 +4,7 @@ import de.bsnsoft.megarepo.database.entity.NegativeCacheEntry;
 import de.bsnsoft.megarepo.database.entity.NegativeCacheId;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.Optional;
@@ -18,5 +19,6 @@ public interface NegativeCacheJpaRepository extends JpaRepository<NegativeCacheE
 
     long countByRepositoryId(UUID repositoryId);
 
+    @Transactional
     void deleteByRepositoryId(UUID repositoryId);
 }

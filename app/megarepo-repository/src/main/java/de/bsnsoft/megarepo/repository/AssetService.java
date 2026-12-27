@@ -14,6 +14,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -31,14 +33,17 @@ public class AssetService {
 
     private final AssetJpaRepository assetJpaRepository;
     private final BlobStoreManager blobStoreManager;
+    private final UnreferencedBlobs unreferencedBlobs;
     private final ApplicationEventPublisher eventPublisher;
 
     public AssetService(
             AssetJpaRepository assetJpaRepository,
             BlobStoreManager blobStoreManager,
+            UnreferencedBlobs unreferencedBlobs,
             ApplicationEventPublisher eventPublisher) {
         this.assetJpaRepository = assetJpaRepository;
         this.blobStoreManager = blobStoreManager;
+        this.unreferencedBlobs = unreferencedBlobs;
         this.eventPublisher = eventPublisher;
     }
 
@@ -66,15 +71,7 @@ public class AssetService {
             AssetEntity asset;
             if (existing.isPresent()) {
                 asset = existing.get();
-                // Delete old blob
-                if (asset.getBlobRef() != null) {
-                    try {
-                        BlobRef oldRef = BlobRef.parse(asset.getBlobRef());
-                        blobStoreManager.get(oldRef.blobStoreName()).delete(oldRef);
-                    } catch (Exception e) {
-                        log.warn("Failed to delete old blob for asset {}: {}", asset.getId(), e.getMessage());
-                    }
-                }
+                deleteBlobAfterCommit(asset.getBlobRef());
             } else {
                 asset = new AssetEntity();
                 asset.setRepositoryId(repoId);
@@ -125,17 +122,27 @@ public class AssetService {
             return false;
         }
         AssetEntity asset = maybeAsset.get();
-        // Delete blob
-        if (asset.getBlobRef() != null) {
-            try {
-                BlobRef ref = BlobRef.parse(asset.getBlobRef());
-                blobStoreManager.get(ref.blobStoreName()).delete(ref);
-            } catch (Exception e) {
-                log.warn("Failed to delete blob for asset {}: {}", assetId, e.getMessage());
-            }
-        }
+        deleteBlobAfterCommit(asset.getBlobRef());
         assetJpaRepository.delete(asset);
         return true;
+    }
+
+    /**
+     * Deletes the blob, if no other asset uses it, once the change to this asset is
+     * committed. Before that the asset is still there for everybody else, and if the
+     * transaction is rolled back it stays.
+     */
+    private void deleteBlobAfterCommit(String blobRef) {
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            unreferencedBlobs.delete(blobRef);
+            return;
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                unreferencedBlobs.delete(blobRef);
+            }
+        });
     }
 
     public void updateLastDownloaded(UUID assetId, UUID repositoryId) {
