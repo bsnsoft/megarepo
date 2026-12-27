@@ -16,6 +16,7 @@ import de.bsnsoft.megarepo.repository.firewall.FirewallDownloadObserver;
 import de.bsnsoft.megarepo.repository.firewall.FirewallEnforcementService;
 import de.bsnsoft.megarepo.repository.group.GroupHandler;
 import de.bsnsoft.megarepo.repository.nvd.NvdFirewallService;
+import de.bsnsoft.megarepo.repository.routing.RoutingRules;
 import de.bsnsoft.megarepo.rest.controller.DockerV2Controller;
 import de.bsnsoft.megarepo.security.SecurityConfig;
 import de.bsnsoft.megarepo.security.auth.AnonymousAccessFilter;
@@ -95,6 +96,7 @@ class UploadBodyIntegrityTest {
     @Autowired private FormatRegistry formatRegistry;
     @MockitoBean private RepositoryConfigService repositoryConfigService;
     @MockitoBean private GroupHandler groupHandler;
+    @MockitoBean private RoutingRules routingRules;
     @MockitoBean private AuditService auditService;
     @MockitoBean private ActivityBroadcaster activityBroadcaster;
     @MockitoBean private NvdFirewallService nvdFirewallService;

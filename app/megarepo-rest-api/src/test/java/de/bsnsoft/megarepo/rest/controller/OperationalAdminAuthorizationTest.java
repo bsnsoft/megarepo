@@ -23,6 +23,7 @@ import de.bsnsoft.megarepo.security.auth.ratelimit.LoginRateLimiter;
 import de.bsnsoft.megarepo.storage.BlobStoreManager;
 import de.bsnsoft.megarepo.tasks.TaskService;
 import de.bsnsoft.megarepo.tasks.cleanup.CleanupPolicyEvaluator;
+import de.bsnsoft.megarepo.repository.routing.RoutingRules;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -464,7 +465,7 @@ class OperationalAdminAuthorizationTest {
 
         @Bean
         RoutingRuleController routingRuleController(RoutingRuleJpaRepository repo) {
-            return new RoutingRuleController(repo);
+            return new RoutingRuleController(repo, mock(RoutingRules.class));
         }
 
         @Bean

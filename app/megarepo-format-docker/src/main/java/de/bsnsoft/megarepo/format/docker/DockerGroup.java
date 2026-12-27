@@ -13,6 +13,7 @@ import de.bsnsoft.megarepo.database.entity.AssetEntity;
 import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.format.docker.DockerAssets.Origin;
 import de.bsnsoft.megarepo.repository.group.GroupMemberResolver;
+import de.bsnsoft.megarepo.repository.routing.RoutingRules;
 import de.bsnsoft.megarepo.storage.BlobStoreManager;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -48,6 +49,7 @@ public class DockerGroup {
     private final BlobStoreManager blobStoreManager;
     private final DockerAssets assets;
     private final DockerProxy proxy;
+    private final RoutingRules routingRules;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     public DockerGroup(
@@ -56,13 +58,15 @@ public class DockerGroup {
             AssetJpaRepository assetRepository,
             BlobStoreManager blobStoreManager,
             DockerAssets assets,
-            DockerProxy proxy) {
+            DockerProxy proxy,
+            RoutingRules routingRules) {
         this.groupMemberResolver = groupMemberResolver;
         this.repositories = repositories;
         this.assetRepository = assetRepository;
         this.blobStoreManager = blobStoreManager;
         this.assets = assets;
         this.proxy = proxy;
+        this.routingRules = routingRules;
     }
 
     // ---- Lists ----
@@ -175,6 +179,9 @@ public class DockerGroup {
 
     private boolean copy(RepositoryConfig from, RepositoryConfig to, String image, String digest, Origin origin)
             throws IOException {
+        if (routingRules.refusedBy(from, DockerAssets.blobPath(image, digest)).isPresent()) {
+            return false;
+        }
         if (from.type() == RepositoryType.PROXY && !proxy.hasBlob(from, digest)
                 && proxy.fetchBlob(from, image, digest).isPresent()) {
             return false; // Not in the cache, and the upstream does not have it or does not answer.

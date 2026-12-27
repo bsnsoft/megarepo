@@ -6,6 +6,7 @@ import LoadingSpinner from '../../components/LoadingSpinner';
 import FormatBadge from '../../components/FormatBadge';
 import TypeBadge from '../../components/TypeBadge';
 import GroupOrderHint from '../../components/GroupOrderHint';
+import RoutingRuleField from '../../components/RoutingRuleField';
 import WritePolicyField from '../../components/WritePolicyField';
 import type { Repository, WritePolicy } from '../../types/api';
 
@@ -43,6 +44,8 @@ export default function RepositoryEditPage() {
   // Older repositories keep their credentials in proxy.authentication instead of proxy.
   const [credentialsInBlock, setCredentialsInBlock] = useState(false);
 
+  const [routingRule, setRoutingRule] = useState('');
+
   // Hosted config field
   const [writePolicy, setWritePolicy] = useState<WritePolicy>('ALLOW');
 
@@ -76,6 +79,7 @@ export default function RepositoryEditPage() {
           } else if (proxy?.metadataMaxAge != null) {
             setMetadataCacheTtlMinutes(String(proxy.metadataMaxAge));
           }
+          setRoutingRule((proxy?.routingRule as string | undefined) ?? '');
           const block = proxy?.authentication as Record<string, unknown> | undefined;
           const inBlock = !proxy?.username && !!block?.username;
           const credentials = inBlock ? block : proxy;
@@ -135,6 +139,8 @@ export default function RepositoryEditPage() {
         remoteUrl,
         cacheTtlMinutes: parseInt(cacheTtlMinutes, 10) || 1440,
         metadataCacheTtlMinutes: parseInt(metadataCacheTtlMinutes, 10) || 5,
+        // Empty takes the rule away; without the field the server would keep it.
+        routingRule,
       };
       const username = proxyUsername.trim();
       if (username && credentialsInBlock) {
@@ -270,6 +276,8 @@ export default function RepositoryEditPage() {
                     className="w-full max-w-lg px-3 py-2 border border-gray-300 rounded-md text-sm text-gray-700 bg-white placeholder:text-gray-400 focus:outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600 transition-colors"
                   />
                 </div>
+
+                <RoutingRuleField value={routingRule} onChange={setRoutingRule} />
 
                 {/* Cache TTL settings */}
                 <div className="mb-5 border border-gray-200 rounded-md p-4">

@@ -609,6 +609,7 @@ answers. What happens at the others depends on why they do not:
 | does not have the artifact (404) | asks the next member |
 | is a proxy whose upstream fails, times out or is unreachable | asks the next member |
 | is a proxy whose upstream does not start to answer within `megarepo.proxy.group-wait-timeout` (10 seconds) | asks the next members, and returns to the proxy if none of them has the artifact. It then gets the full read timeout |
+| is a proxy whose [routing rule](#routing-rules) keeps the path back | asks the next member |
 | refuses it (repository firewall, proxy blacklist: 403) | stops and answers 403 |
 
 If no member has the artifact, the answer is **404** when every member could be asked and
@@ -765,6 +766,52 @@ curl -X POST http://localhost:8080/api/v1/repositories \
     }
   }'
 ```
+
+#### Routing rules
+
+A routing rule decides which paths a proxy may ask its upstream for. The usual reason is to keep
+the names of internal packages inside: without a rule, a request for a version of
+`com.example:billing` that does not exist yet goes on to Maven Central.
+
+1. **Create the rule** (*Repository → Routing Rules*, or `POST /api/v1/routing-rules`):
+
+   | Mode | The upstream is asked for |
+   |------|---------------------------|
+   | `BLOCK` | everything but the paths that match a pattern |
+   | `ALLOW` | only the paths that match a pattern |
+
+2. **Assign it** in the settings of each proxy repository it is meant for
+   (`attributes.proxy.routingRule`). **A rule that no repository uses has no effect**; the list
+   of rules shows by which it is used.
+
+```bash
+curl -X POST http://localhost:8080/api/v1/routing-rules \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"name": "no-internal-names", "mode": "BLOCK",
+       "matchers": ["/com/example/.*", "/@example/.*", "/simple/example-.*"]}'
+```
+
+A pattern is a Java regular expression for the **whole path** within the repository, starting with
+a slash, as in Nexus: `/com/example/.*`, not `com/example`. Paths are compared in the spelling the
+format uses itself, however a client writes them:
+
+| Format | Path of a package |
+|--------|-------------------|
+| Maven, raw | `/com/example/app/1.0/app-1.0.jar` |
+| npm | `/@example/app`, `/@example/app/-/app-1.0.0.tgz` |
+| PyPI | `/simple/example-app/` with the normalised name and a slash at the end, `/packages/example_app-1.0.tar.gz` |
+| NuGet | `/v3-flatcontainer/example.app/…`, `/v3/registrations/example.app/…`, in lower case |
+| Docker | `/v2/example/app/manifests/1.0`, `/v2/example/app/blobs/sha256:…` |
+
+What a rule keeps back is not looked up in the cache of the proxy either. A request to the proxy
+itself is answered with 403. In a group the proxy counts as one that does not have the path: the
+next member is asked, and if there is none, the answer is 404.
+
+MegaRepo refuses to store a pattern that is no regular expression, that can never match, or that
+takes too long. Should one take too long for some path nevertheless, it is left out for that path
+and the log names it: a bad pattern lets a request through, it does not stop the builds. Rules
+judge paths, not search terms, so what somebody types into `npm search` still reaches an upstream
+that may be asked for `/-/v1/search`.
 
 #### Upstream credentials
 

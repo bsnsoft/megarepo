@@ -349,9 +349,15 @@ public class DockerRequestHandler implements FormatRequestHandler {
                 "/repository/" + groupRepo.name() + "/" + path);
     }
 
+    /** The login and the list of images are answered from here, whatever a rule says. */
+    @Override
+    public String routingPath(String path) {
+        return isAnsweredByGroup(path) || V2_CATALOG.matcher(path).matches() ? null : path;
+    }
+
     /** In the format of the protocol; clients show the message and decide by the code. */
     @Override
-    public FormatResponse groupRefusal(String path, FormatResponse general) {
+    public FormatResponse refusal(String path, FormatResponse general) {
         int status = general.errorStatus();
         String message = switch (general) {
             case NotFoundResponse refusal -> refusal.message();
@@ -360,6 +366,7 @@ public class DockerRequestHandler implements FormatRequestHandler {
             default -> "";
         };
         String code = switch (status) {
+            case 403 -> "DENIED";
             case 404 -> V2_BLOBS.matcher(path).matches() ? "BLOB_UNKNOWN"
                     : V2_MANIFESTS.matcher(path).matches() ? "MANIFEST_UNKNOWN" : "NAME_UNKNOWN";
             case 405 -> "UNSUPPORTED";

@@ -1,10 +1,10 @@
-package de.bsnsoft.megarepo.repository.network;
+package de.bsnsoft.megarepo.repository.proxy;
 
 import de.bsnsoft.megarepo.core.exception.ValidationException;
 import de.bsnsoft.megarepo.core.network.AddressNotAllowedException;
 import de.bsnsoft.megarepo.core.network.AddressPolicy;
 import de.bsnsoft.megarepo.core.security.SecretAttributes;
-import de.bsnsoft.megarepo.repository.proxy.RemoteHttpClient;
+import de.bsnsoft.megarepo.repository.routing.RoutingRules;
 import org.springframework.stereotype.Component;
 
 import java.net.URI;
@@ -12,24 +12,28 @@ import java.net.UnknownHostException;
 import java.util.Map;
 
 /**
- * Checks the addresses in the settings of a proxy repository when they are saved, so that a
- * mistake shows at once. This is a convenience: what counts is the check of every connection,
- * see {@link AddressPolicy}.
+ * Checks the settings of a proxy repository when they are saved, so that a mistake shows at once.
+ * For the addresses this is a convenience: what counts is the check of every connection, see
+ * {@link AddressPolicy}.
  */
 @Component
-public class UpstreamUrlValidator {
+public class ProxySettingsValidator {
 
     private final RemoteHttpClient remoteHttpClient;
+    private final RoutingRules routingRules;
 
-    public UpstreamUrlValidator(RemoteHttpClient remoteHttpClient) {
+    public ProxySettingsValidator(RemoteHttpClient remoteHttpClient, RoutingRules routingRules) {
         this.remoteHttpClient = remoteHttpClient;
+        this.routingRules = routingRules;
     }
 
     /**
      * @param proxy the {@code proxy} block of the attributes of a repository
-     * @throws ValidationException if MegaRepo cannot use the addresses in it, or would not
+     * @throws ValidationException if MegaRepo cannot use the addresses in it, or would not, or if
+     *                             there is no such routing rule
      */
     public void validate(Map<String, Object> proxy) {
+        routingRules.validateAssignment(proxy.get("routingRule"));
         String url = String.valueOf(proxy.get("remoteUrl")).trim();
         URI uri;
         try {

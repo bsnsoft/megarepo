@@ -104,8 +104,8 @@ export default function RoutingRulesPage() {
       showToast('success', `Routing rule "${deleteTarget.name}" deleted`);
       setDeleteTarget(null);
       loadRules();
-    } catch {
-      showToast('error', `Failed to delete "${deleteTarget.name}"`);
+    } catch (err: unknown) {
+      showToast('error', err instanceof Error ? err.message : `Failed to delete "${deleteTarget.name}"`);
     } finally {
       setDeleting(false);
     }
@@ -160,6 +160,16 @@ export default function RoutingRulesPage() {
         ),
       },
       {
+        key: 'repositories',
+        label: 'Used by',
+        render: (row) =>
+          row.repositories.length > 0 ? (
+            <span className="text-gray-700">{row.repositories.join(', ')}</span>
+          ) : (
+            <span className="text-amber-700">No repository, no effect</span>
+          ),
+      },
+      {
         key: '_actions',
         label: '',
         width: '130px',
@@ -206,7 +216,7 @@ export default function RoutingRulesPage() {
         <div>
           <h1 className="text-2xl font-semibold text-gray-950">Routing Rules</h1>
           <p className="text-sm text-gray-500 mt-1">
-            {rules.length} routing rule{rules.length !== 1 ? 's' : ''} configured
+            Which paths a proxy may ask its upstream for. Assign a rule in the settings of the proxy repository.
           </p>
         </div>
         <button
@@ -250,7 +260,8 @@ export default function RoutingRulesPage() {
               {editingName ? 'Edit Routing Rule' : 'Create Routing Rule'}
             </h3>
             <p className="text-sm text-gray-500 mb-5">
-              Configure path matching patterns for proxy repositories
+              Each pattern is a regular expression for the whole path within the repository, starting with a
+              slash
             </p>
 
             <div className="space-y-4">
@@ -284,8 +295,8 @@ export default function RoutingRulesPage() {
                   onChange={(e) => setForm({ ...form, mode: e.target.value as 'ALLOW' | 'BLOCK' })}
                   className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm text-gray-700 bg-white focus:outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600 transition-colors"
                 >
-                  <option value="BLOCK">BLOCK - Deny matching requests</option>
-                  <option value="ALLOW">ALLOW - Only permit matching requests</option>
+                  <option value="BLOCK">BLOCK - Never ask for matching paths</option>
+                  <option value="ALLOW">ALLOW - Only ask for matching paths</option>
                 </select>
               </div>
 
@@ -300,7 +311,7 @@ export default function RoutingRulesPage() {
                         type="text"
                         value={matcher}
                         onChange={(e) => updateMatcher(idx, e.target.value)}
-                        placeholder="e.g. .*-SNAPSHOT/.*"
+                        placeholder="e.g. /com/example/.*"
                         className="flex-1 px-3 py-2 border border-gray-300 rounded-md text-sm text-gray-700 bg-white placeholder:text-gray-400 focus:outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600 transition-colors font-mono"
                       />
                       <button

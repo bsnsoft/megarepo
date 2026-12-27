@@ -89,3 +89,15 @@ CREATE TABLE known_logins (
 );
 CREATE INDEX idx_known_logins_account ON known_logins (lower(user_id), address);
 CREATE INDEX idx_known_logins_last_login ON known_logins (last_login);
+
+-- ---------------------------------------------------------------------------
+-- 5. Routing rules
+-- ---------------------------------------------------------------------------
+--
+-- They could be stored, and nothing asked them. From this version on a rule applies to the
+-- proxy repositories that name it in attributes.proxy.routingRule. No version has offered that
+-- setting before; should somebody have sent it nevertheless, it had no effect, and must not get
+-- one by an update. The rules themselves stay, for an administrator to assign.
+UPDATE repositories
+SET attributes = attributes #- '{proxy,routingRule}'
+WHERE attributes #> '{proxy,routingRule}' IS NOT NULL;

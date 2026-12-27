@@ -30,6 +30,7 @@ import de.bsnsoft.megarepo.repository.firewall.FirewallDownloadObserver;
 import de.bsnsoft.megarepo.repository.firewall.FirewallEnforcementService;
 import de.bsnsoft.megarepo.repository.group.GroupHandler;
 import de.bsnsoft.megarepo.repository.nvd.NvdFirewallService;
+import de.bsnsoft.megarepo.repository.routing.RoutingRules;
 import de.bsnsoft.megarepo.rest.advice.GlobalExceptionHandler;
 import de.bsnsoft.megarepo.rest.controller.AuthController;
 import de.bsnsoft.megarepo.rest.controller.DockerV2Controller;
@@ -611,7 +612,8 @@ class AnonymousAccessAuthorizationTest {
                     nvdFirewall,
                     mock(FirewallDownloadObserver.class),
                     mock(FirewallEnforcementService.class),
-                    mock(FirewallBlockProperties.class));
+                    mock(FirewallBlockProperties.class),
+                    mock(RoutingRules.class));
         }
 
         @Bean

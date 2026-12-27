@@ -18,7 +18,7 @@ import de.bsnsoft.megarepo.repository.ActivityBroadcaster;
 import de.bsnsoft.megarepo.repository.AssetService;
 import de.bsnsoft.megarepo.repository.AuditService;
 import de.bsnsoft.megarepo.repository.ComponentService;
-import de.bsnsoft.megarepo.repository.network.UpstreamUrlValidator;
+import de.bsnsoft.megarepo.repository.proxy.ProxySettingsValidator;
 import de.bsnsoft.megarepo.repository.proxy.UpstreamAvailability;
 import de.bsnsoft.megarepo.security.SecurityConfig;
 import de.bsnsoft.megarepo.security.auth.AnonymousAccessFilter;
@@ -390,7 +390,7 @@ class ArtifactDeletionAuthorizationTest {
                 FormatRegistry formatRegistry) {
             return new RepositoryController(
                     repositoryRepo, blobStoreRepo, groupMemberRepo, componentRepo, assetRepo, formatRegistry,
-                    mock(UpstreamAvailability.class), mock(UpstreamUrlValidator.class));
+                    mock(UpstreamAvailability.class), mock(ProxySettingsValidator.class));
         }
 
         @Bean

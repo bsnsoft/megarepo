@@ -359,6 +359,16 @@ public class NugetRequestHandler implements FormatRequestHandler {
 
     // ── Proxy ───────────────────────────────────────────────────────────
 
+    /** Ids and versions are not case sensitive; the upstream is asked in lower case. */
+    @Override
+    public String routingPath(String path) {
+        String normalized = normalize(path);
+        if (normalized.isEmpty() || normalized.equals(SERVICE_INDEX)) {
+            return null; // Generated here.
+        }
+        return normalized.equals(SEARCH_PATH) ? normalized : normalized.toLowerCase(Locale.ROOT);
+    }
+
     @Override
     public FormatResponse handleProxyGet(RepositoryConfig repo, String path, HttpServletRequest request) {
         String normalized = normalize(path);

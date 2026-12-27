@@ -12,6 +12,7 @@ import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.core.repository.RepositoryType;
 import de.bsnsoft.megarepo.repository.proxy.UpstreamPatience;
 import de.bsnsoft.megarepo.repository.proxy.UpstreamPatience.Attempt;
+import de.bsnsoft.megarepo.repository.routing.RoutingRules;
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -39,6 +40,7 @@ public class GroupHandler {
 
     private final GroupMemberResolver groupMemberResolver;
     private final FormatRegistry formatRegistry;
+    private final RoutingRules routingRules;
     private final Duration waitPerProxy;
 
     /**
@@ -48,9 +50,11 @@ public class GroupHandler {
     public GroupHandler(
             GroupMemberResolver groupMemberResolver,
             FormatRegistry formatRegistry,
+            RoutingRules routingRules,
             @Value("${megarepo.proxy.group-wait-timeout:10s}") Duration waitPerProxy) {
         this.groupMemberResolver = groupMemberResolver;
         this.formatRegistry = formatRegistry;
+        this.routingRules = routingRules;
         this.waitPerProxy = waitPerProxy;
     }
 
@@ -112,8 +116,23 @@ public class GroupHandler {
 
         List<RepositoryConfig> members = groupMemberResolver.resolveMembers(groupRepo);
         if (members.isEmpty()) {
-            return GroupResponse.ofGroup(handler.groupRefusal(
+            return GroupResponse.ofGroup(handler.refusal(
                     path, new NotFoundResponse("Group '%s' has no online members".formatted(groupRepo.name()))));
+        }
+
+        // Check if this is a checksum request for a metadata file (e.g. maven-metadata.xml.sha1)
+        String metadataChecksumExt = getMetadataChecksumExtension(path, handler);
+
+        // To a proxy whose routing rule keeps the path back, it does not exist. For a checksum it is
+        // the document that counts.
+        String routedPath = metadataChecksumExt == null
+                ? path
+                : path.substring(0, path.length() - metadataChecksumExt.length());
+        members = members.stream()
+                .filter(member -> routingRules.refusedBy(member, handler, routedPath).isEmpty())
+                .toList();
+        if (members.isEmpty()) {
+            return GroupResponse.ofGroup(nobodyHasIt(handler, groupRepo, path, List.of()));
         }
 
         if (handler.isMetadataPath(path)) {
@@ -122,8 +141,6 @@ public class GroupHandler {
                     : handleMetadataGet(groupRepo, path, request, members, handler));
         }
 
-        // Check if this is a checksum request for a metadata file (e.g. maven-metadata.xml.sha1)
-        String metadataChecksumExt = getMetadataChecksumExtension(path, handler);
         if (metadataChecksumExt != null) {
             return GroupResponse.ofGroup(handleMetadataChecksumGet(
                     groupRepo, path, metadataChecksumExt, request, members, handler));
@@ -153,7 +170,7 @@ public class GroupHandler {
 
         Optional<RepositoryConfig> writableMember = groupMemberResolver.getWritableMember(groupRepo);
         if (writableMember.isEmpty()) {
-            return GroupResponse.ofGroup(formatRegistry.getPlugin(groupRepo.format()).getRequestHandler().groupRefusal(
+            return GroupResponse.ofGroup(formatRegistry.getPlugin(groupRepo.format()).getRequestHandler().refusal(
                     path, new ErrorResponse(
                             405, "Group repository '%s' has no writable member".formatted(groupRepo.name()))));
         }
@@ -314,12 +331,12 @@ public class GroupHandler {
     private static FormatResponse nobodyHasIt(
             FormatRequestHandler handler, RepositoryConfig groupRepo, String path, List<String> failedMembers) {
         if (failedMembers.isEmpty()) {
-            return handler.groupRefusal(path, new NotFoundResponse(
+            return handler.refusal(path, new NotFoundResponse(
                     "'%s' not found in any member of group '%s'".formatted(path, groupRepo.name())));
         }
         log.warn("Group '{}': '{}' not found, but these members could not be asked: {}",
                 groupRepo.name(), path, failedMembers);
-        return handler.groupRefusal(path, ErrorResponseWithHeaders.readable(502,
+        return handler.refusal(path, ErrorResponseWithHeaders.readable(502,
                 "'%s' not found in group '%s', but these members could not be asked: %s"
                         .formatted(path, groupRepo.name(), String.join(", ", failedMembers))));
     }

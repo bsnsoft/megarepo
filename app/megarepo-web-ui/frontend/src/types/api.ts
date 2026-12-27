@@ -237,6 +237,8 @@ export interface RoutingRuleXO {
   mode: string;
   matchers: string[];
   createdAt: string;
+  /** Proxy repositories that use the rule. Without any, it has no effect. */
+  repositories: string[];
 }
 
 export interface LicenseStatus {

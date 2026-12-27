@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **Routing rules work** — they could be stored but were never applied. A rule now decides
+  which paths a proxy may ask its upstream for, before the request goes out and also through
+  groups, where the next member is asked instead. **Existing rules do not change anything until
+  they are assigned** to a proxy repository, see the
+  [upgrade guide](docs/upgrade-guide.md#routing-rules-take-effect-where-they-are-assigned).
+
 ## 0.11.0 (2026-12-27)
 
 Before upgrading, read [Breaking Changes](docs/upgrade-guide.md#breaking-changes) in the upgrade guide.

@@ -17,7 +17,7 @@ This guide covers migrating from Sonatype Nexus Repository Manager (OSS or Pro) 
 | Roles | Roles | Privilege-based roles, nestable |
 | Privileges | Privileges | Format/repository/action scoped, same model |
 | Content selectors | Not yet supported | Use repository-level privileges instead |
-| Routing rules | Routing rules | Available via `/api/v1/routing-rules` |
+| Routing rules | Routing rules | Same modes and patterns. Not imported: create them and assign them to the proxies, see [admin-guide.md](admin-guide.md#routing-rules) |
 | Cleanup policies | Cleanup policies | Available via `/api/v1/cleanup-policies` |
 | Tasks (scheduled) | Scheduled tasks | Pre-configured for cleanup, compaction, cache purge |
 | Docker Bearer Token | Docker V2 API | MegaRepo serves `/v2/` directly |

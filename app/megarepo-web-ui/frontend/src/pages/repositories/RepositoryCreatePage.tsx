@@ -6,6 +6,7 @@ import { useAuth } from '../../auth/AuthContext';
 import FormatBadge from '../../components/FormatBadge';
 import TypeBadge from '../../components/TypeBadge';
 import GroupOrderHint from '../../components/GroupOrderHint';
+import RoutingRuleField from '../../components/RoutingRuleField';
 import WritePolicyField, { defaultWritePolicy } from '../../components/WritePolicyField';
 import type { CreateRepositoryRequest, Repository, RepositoryFormat, RepositoryType, BlobStore, WritePolicy } from '../../types/api';
 import { useEffect } from 'react';
@@ -49,6 +50,7 @@ export default function RepositoryCreatePage() {
   const [online, setOnline] = useState(true);
   const [blobStoreName, setBlobStoreName] = useState('default');
   const [remoteUrl, setRemoteUrl] = useState('');
+  const [routingRule, setRoutingRule] = useState('');
   const [blobStores, setBlobStores] = useState<BlobStore[]>([]);
   const [submitting, setSubmitting] = useState(false);
 
@@ -114,6 +116,9 @@ export default function RepositoryCreatePage() {
         cacheTtlMinutes: parseInt(cacheTtlMinutes, 10) || 1440,
         metadataCacheTtlMinutes: parseInt(metadataCacheTtlMinutes, 10) || 5,
       };
+      if (routingRule) {
+        proxyAttrs.routingRule = routingRule;
+      }
       if (proxyUsername.trim()) {
         proxyAttrs.username = proxyUsername.trim();
         proxyAttrs.password = proxyPassword;
@@ -290,6 +295,8 @@ export default function RepositoryCreatePage() {
                     className="w-full max-w-lg px-3 py-2 border border-gray-300 rounded-md text-sm text-gray-700 bg-white placeholder:text-gray-400 focus:outline-none focus:border-blue-600 focus:ring-1 focus:ring-blue-600 transition-colors"
                   />
                 </div>
+
+                <RoutingRuleField value={routingRule} onChange={setRoutingRule} />
 
                 {/* Cache TTL settings */}
                 <div className="mb-5 border border-gray-200 rounded-md p-4">

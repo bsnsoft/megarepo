@@ -18,6 +18,7 @@ import de.bsnsoft.megarepo.database.entity.RepositoryEntity;
 import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
 import de.bsnsoft.megarepo.database.repository.RepositoryJpaRepository;
+import de.bsnsoft.megarepo.database.repository.RoutingRuleJpaRepository;
 import de.bsnsoft.megarepo.repository.DownloadTracker;
 import de.bsnsoft.megarepo.repository.UnreferencedBlobs;
 import de.bsnsoft.megarepo.repository.group.GroupMemberResolver;
@@ -25,6 +26,7 @@ import de.bsnsoft.megarepo.repository.proxy.OutboundProxyProperties;
 import de.bsnsoft.megarepo.repository.proxy.ProxyCacheChecker;
 import de.bsnsoft.megarepo.repository.proxy.RemoteHttpClient;
 import de.bsnsoft.megarepo.repository.proxy.UpstreamAvailability;
+import de.bsnsoft.megarepo.repository.routing.RoutingRules;
 import de.bsnsoft.megarepo.storage.BlobStoreManager;
 import de.bsnsoft.megarepo.storage.file.BlobStoreDirectories;
 import de.bsnsoft.megarepo.tasks.TaskRunner;
@@ -160,6 +162,8 @@ abstract class DockerRegistryTest {
     DockerProxy proxies;
     DockerRequestHandler registry;
     final RepositoryConfigService repositories = mock(RepositoryConfigService.class);
+    final RoutingRuleJpaRepository rules = mock(RoutingRuleJpaRepository.class);
+    final RoutingRules routingRules = new RoutingRules(rules, mock(RepositoryJpaRepository.class));
     DockerGarbageCollector garbageCollector;
     RepositoryConfig hosted;
 
@@ -178,7 +182,7 @@ abstract class DockerRegistryTest {
         registry = new DockerRequestHandler(
                 assetRepository, components, assets, uploads, proxies, blobStores, null, null, downloads,
                 new DockerGroup(new GroupMemberResolver(repositories), repositories, assetRepository, blobStores,
-                        assets, proxies));
+                        assets, proxies, routingRules));
         garbageCollector = new DockerGarbageCollector(
                 assets, uploads, repositoryRepository, mock(TaskRunner.class), properties);
         hosted = repository("docker-hosted", RepositoryType.HOSTED, Map.of());

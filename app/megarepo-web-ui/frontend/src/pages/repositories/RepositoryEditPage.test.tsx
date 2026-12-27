@@ -42,6 +42,32 @@ async function savedProxy(mock: MockFetch): Promise<Record<string, unknown>> {
   return body.attributes.proxy;
 }
 
+describe('RepositoryEditPage routing rule', () => {
+  const rules = [
+    { name: 'no-internal', description: '', mode: 'BLOCK', matchers: ['/@acme/.*'], createdAt: '', repositories: [] },
+  ];
+
+  it('assigns a rule and takes it away again', async () => {
+    const mock = setup({});
+    mock.handlers.push({ match: '/routing-rules', body: rules });
+
+    const field = await screen.findByLabelText('Routing Rule');
+    await screen.findByRole('option', { name: 'no-internal' });
+    await userEvent.selectOptions(field, 'no-internal');
+    expect(screen.getByText('Never asks the upstream for: /@acme/.*')).toBeInTheDocument();
+    expect(await savedProxy(mock)).toMatchObject({ routingRule: 'no-internal' });
+  });
+
+  it('keeps the stored rule when the list of rules cannot be loaded, and says so when it is removed', async () => {
+    const mock = setup({ routingRule: 'no-internal' });
+
+    const field = await screen.findByLabelText('Routing Rule');
+    expect(field).toHaveValue('no-internal');
+    await userEvent.selectOptions(field, '');
+    expect(await savedProxy(mock)).toMatchObject({ routingRule: '' });
+  });
+});
+
 describe('RepositoryEditPage upstream credentials', () => {
   it('keeps a stored password it cannot see', async () => {
     const mock = setup({ username: 'bob', passwordSet: true });

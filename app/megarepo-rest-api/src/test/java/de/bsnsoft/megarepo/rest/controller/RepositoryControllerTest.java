@@ -10,10 +10,12 @@ import de.bsnsoft.megarepo.core.network.OutboundProxy;
 import de.bsnsoft.megarepo.database.entity.RepositoryEntity;
 import de.bsnsoft.megarepo.database.repository.BlobStoreJpaRepository;
 import de.bsnsoft.megarepo.database.repository.RepositoryJpaRepository;
-import de.bsnsoft.megarepo.repository.network.UpstreamUrlValidator;
+import de.bsnsoft.megarepo.database.repository.RoutingRuleJpaRepository;
+import de.bsnsoft.megarepo.repository.proxy.ProxySettingsValidator;
 import de.bsnsoft.megarepo.repository.proxy.OutboundProxyProperties;
 import de.bsnsoft.megarepo.repository.proxy.RemoteHttpClient;
 import de.bsnsoft.megarepo.repository.proxy.UpstreamAvailability;
+import de.bsnsoft.megarepo.repository.routing.RoutingRules;
 import de.bsnsoft.megarepo.rest.advice.GlobalExceptionHandler;
 import de.bsnsoft.megarepo.rest.dto.repository.CreateRepositoryRequest;
 import de.bsnsoft.megarepo.rest.dto.repository.UpdateRepositoryRequest;
@@ -43,6 +45,7 @@ import static org.hamcrest.Matchers.nullValue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -57,6 +60,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class RepositoryControllerTest {
 
     private final OutboundNetwork network = new OutboundNetwork();
+    private final RoutingRuleJpaRepository routingRules = mock(RoutingRuleJpaRepository.class);
 
     private MockMvc mockMvc;
 
@@ -86,8 +90,9 @@ class RepositoryControllerTest {
     @BeforeEach
     void setUp() {
         var controller = new RepositoryController(repositoryJpaRepository, blobStoreJpaRepository, groupMemberJpaRepository, componentJpaRepository, assetJpaRepository, formatRegistry, upstreamAvailability,
-                new UpstreamUrlValidator(new RemoteHttpClient(
-                        Duration.ofSeconds(1), Duration.ofSeconds(1), "MegaRepo/test", 0, OutboundProxyProperties.disabled(), network)));
+                new ProxySettingsValidator(new RemoteHttpClient(
+                        Duration.ofSeconds(1), Duration.ofSeconds(1), "MegaRepo/test", 0, OutboundProxyProperties.disabled(), network),
+                        new RoutingRules(routingRules, repositoryJpaRepository)));
         mockMvc = Jackson2MockMvc.standaloneSetup(controller)
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();

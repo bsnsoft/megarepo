@@ -36,6 +36,17 @@ public interface FormatRequestHandler {
     Optional<FormatResponse> mergeMetadata(RepositoryConfig groupRepo, String path, List<FormatResponse> memberResponses);
 
     /**
+     * What a routing rule is asked about when a proxy gets this request: the path in the one
+     * spelling the format has for it. Many formats accept several, such as {@code Foo_Bar} for
+     * {@code foo-bar}, and a rule must not depend on which one a client uses.
+     *
+     * @return {@code null} if the upstream is never asked for this path, so that no rule applies
+     */
+    default String routingPath(String path) {
+        return path;
+    }
+
+    /**
      * Whether a group answers this path by itself, with {@link #handleGroupGet}, because it is
      * about the client and the group and not about anything a member could have.
      */
@@ -44,12 +55,12 @@ public interface FormatRequestHandler {
     }
 
     /**
-     * The words for a refusal that comes from a group and not from a member: nobody has the path,
-     * members could not be asked, or there is nowhere to store an upload.
+     * The words for a refusal that no repository has made: no member of a group has the path or
+     * can store an upload, members could not be asked, or a routing rule keeps the path back.
      *
      * @param general the refusal in the general form, which is also the default
      */
-    default FormatResponse groupRefusal(String path, FormatResponse general) {
+    default FormatResponse refusal(String path, FormatResponse general) {
         return general;
     }
 }

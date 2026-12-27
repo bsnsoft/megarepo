@@ -8,7 +8,7 @@ import de.bsnsoft.megarepo.database.repository.BlobStoreJpaRepository;
 import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
 import de.bsnsoft.megarepo.database.repository.GroupMemberJpaRepository;
 import de.bsnsoft.megarepo.database.repository.RepositoryJpaRepository;
-import de.bsnsoft.megarepo.repository.network.UpstreamUrlValidator;
+import de.bsnsoft.megarepo.repository.proxy.ProxySettingsValidator;
 import de.bsnsoft.megarepo.repository.proxy.UpstreamAvailability;
 import de.bsnsoft.megarepo.rest.Jackson2MockMvc;
 import de.bsnsoft.megarepo.rest.advice.GlobalExceptionHandler;
@@ -67,7 +67,7 @@ class RepositoryCredentialsTest {
         mockMvc = Jackson2MockMvc.standaloneSetup(new RepositoryController(
                         repositories, blobStores, mock(GroupMemberJpaRepository.class),
                         mock(ComponentJpaRepository.class), mock(AssetJpaRepository.class), formats,
-                        mock(UpstreamAvailability.class), mock(UpstreamUrlValidator.class)))
+                        mock(UpstreamAvailability.class), mock(ProxySettingsValidator.class)))
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();
     }

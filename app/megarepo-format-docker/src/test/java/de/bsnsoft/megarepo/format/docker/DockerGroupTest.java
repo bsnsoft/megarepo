@@ -66,7 +66,8 @@ class DockerGroupTest extends DockerRegistryTest {
         group = group(Map.of("group", Map.of("writableMember", "docker-second")), hosted, second, hub);
         var formats = new FormatRegistry();
         formats.register(new DockerFormatPlugin(registry, new DockerCoordinateExtractor()));
-        groups = new GroupHandler(new GroupMemberResolver(repositories), formats, Duration.ofMillis(300));
+        groups = new GroupHandler(
+                new GroupMemberResolver(repositories), formats, routingRules, Duration.ofMillis(300));
     }
 
     private RepositoryConfig group(Map<String, Object> attributes, RepositoryConfig... members) {
@@ -215,7 +216,7 @@ class DockerGroupTest extends DockerRegistryTest {
     @Test
     @DisplayName("a page of one member hides what the others have behind its end")
     void pagesOfMembers() throws IOException {
-        var group = new DockerGroup(null, null, null, null, null, null);
+        var group = new DockerGroup(null, null, null, null, null, null, null);
         FormatResponse all = list("a", "z");
         FormatResponse page = new ContentResponse(
                 ((ContentResponse) list("b", "c")).content(), "application/json", -1, Map.of("Link", "<more>"), Map.of());

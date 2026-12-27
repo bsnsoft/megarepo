@@ -123,6 +123,7 @@ and work with tables whose rules they do not know. Stop them and restore the bac
 | V22 | Unique component coordinates also without a namespace; merges duplicate components created by concurrent downloads (assets are kept) | 0.11.0 |
 | V23 | npm dist-tags; write policy of existing hosted repositories set to what they do today | 0.11.0 |
 | V24 | Lock for background tasks; task that deletes old audit log entries; index on `assets.blob_ref`; repair of user accounts with a status the login does not understand | 0.11.0 |
+| V28 | Company networks: see [below](#connections-to-other-servers). **Changes data:** certificates added in the UI have to be confirmed, existing S3 blob stores keep connecting without the outbound proxy | 0.12.0 |
 
 Most migrations add tables, columns or default data. V3, V9, V18 and V21 change data that
 is already there. None of the above drops a table or a column. "Introduced" is the first
@@ -638,6 +639,30 @@ sed -E 's#/repository/(npm-hosted|npm-proxy)/#/repository/npm-public/#' pnpm-loc
 
 or give the client credentials for all repositories in `.npmrc`:
 `//megarepo.example.com/repository/:_auth=…`
+
+### Routing Rules Take Effect Where They Are Assigned
+
+*Since 0.12.0.* Until now, routing rules could be stored but were never applied. **The upgrade
+does not change what your repositories deliver:** a rule applies only to the proxy repositories
+it is assigned to, and no existing rule is. A rule that was written long ago and never tested
+would otherwise start to block builds.
+
+If you have routing rules, the log lists them at every start until they are used:
+
+```
+No repository uses these routing rules, so they have no effect: no-internal-names. ...
+```
+
+For each of them: check the patterns under *Repository → Routing Rules*, then assign the rule in
+the settings of the proxy repositories. The patterns are compared with the whole path, starting
+with a slash; a rule with a pattern that cannot match, such as `com/example/.*`, is refused with
+an explanation until you correct it. Start with one repository, and look at the 403 and 404
+answers of the next builds. Take the rule out again to undo it; that works at once. Delete the
+rules you do not need.
+
+For scripts: `POST` and `PUT /api/v1/routing-rules` now refuse such patterns with 400, and
+`DELETE` answers 409 while a repository uses the rule. See
+[Routing rules](admin-guide.md#routing-rules) in the admin guide.
 
 ## Tips
 
