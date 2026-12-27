@@ -12,6 +12,7 @@ import jakarta.persistence.Table;
 import java.time.Instant;
 import java.util.HashSet;
 import java.util.Set;
+import java.util.UUID;
 
 @Entity
 @Table(name = "users")
@@ -43,6 +44,9 @@ public class UserEntity {
     @CollectionTable(name = "user_roles", joinColumns = @JoinColumn(name = "user_id"))
     @Column(name = "role_id")
     private Set<String> roles = new HashSet<>();
+
+    @Column(name = "token_stamp", length = 36)
+    private String tokenStamp = newStamp();
 
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
@@ -131,5 +135,23 @@ public class UserEntity {
 
     public void setUpdatedAt(Instant updatedAt) {
         this.updatedAt = updatedAt;
+    }
+
+    /**
+     * What a token of this account has to carry to be valid. A new account starts with one of
+     * its own, so tokens of a deleted account of the same name do not come back to life.
+     * {@code null} for accounts from before 0.12.0 that have not needed a new one yet.
+     */
+    public String getTokenStamp() {
+        return tokenStamp;
+    }
+
+    /** Ends all tokens that have been issued for this account. */
+    public void invalidateTokens() {
+        this.tokenStamp = newStamp();
+    }
+
+    private static String newStamp() {
+        return UUID.randomUUID().toString();
     }
 }

@@ -7,7 +7,7 @@ import FormatBadge from '../../components/FormatBadge';
 import ConfirmDialog from '../../components/ConfirmDialog';
 import { useToast } from '../../components/Toast';
 import { useAuth } from '../../auth/AuthContext';
-import type { Component, Asset } from '../../types/api';
+import type { Component, Asset, Repository } from '../../types/api';
 
 function formatBytes(bytes: number): string {
   if (bytes === 0) return '0 B';
@@ -165,14 +165,16 @@ export default function ComponentDetailPage() {
   /**
    * This page is the ordinary user's: browsing a component and downloading its
    * assets is what a read-only account is for, so the route stays open and the
-   * two destructive controls are hidden instead. `DELETE /api/v1/components/*`
-   * and `DELETE /api/v1/assets/*` are administrator-only in `SecurityConfig`,
-   * and that is the check that counts — this only keeps a non-administrator
-   * from being offered a button whose one outcome is a permission error.
+   * two destructive controls are hidden instead. Whether an account may use them
+   * depends on its roles and on whether those are enforced; the server says so with
+   * the repository. Its check is the one that counts — this only keeps somebody from
+   * being offered a button whose one outcome is a permission error.
    */
   const { isAdmin } = useAuth();
 
   const [component, setComponent] = useState<Component | null>(null);
+  const [mayDelete, setMayDelete] = useState(false);
+  const canDelete = isAdmin || mayDelete;
   const [loading, setLoading] = useState(true);
   const [deleteComponentOpen, setDeleteComponentOpen] = useState(false);
   const [deleteAssetTarget, setDeleteAssetTarget] = useState<Asset | null>(null);
@@ -200,6 +202,15 @@ export default function ComponentDetailPage() {
       })
       .finally(() => setLoading(false));
   }, [componentId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const repository = component?.repository;
+  useEffect(() => {
+    if (!repository || isAdmin) return;
+    api
+      .get<Repository>(`/repositories/${encodeURIComponent(repository)}`)
+      .then((repo) => setMayDelete(repo.permissions?.deleteArtifacts === true))
+      .catch(() => setMayDelete(false));
+  }, [repository, isAdmin]);
 
   function handleDeleteComponent() {
     if (!componentId) return;
@@ -285,7 +296,7 @@ export default function ComponentDetailPage() {
             {component.group ? `${component.group} / ` : ''}
             {component.name}
           </h1>
-          {isAdmin && (
+          {canDelete && (
             <button
               onClick={() => setDeleteComponentOpen(true)}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white border border-gray-200 hover:bg-red-50 text-red-600 text-sm font-medium rounded-md transition-colors shrink-0"
@@ -346,7 +357,7 @@ export default function ComponentDetailPage() {
               key={asset.id}
               asset={asset}
               onDelete={setDeleteAssetTarget}
-              canDelete={isAdmin}
+              canDelete={canDelete}
             />
           ))}
         </div>

@@ -4,6 +4,7 @@ import { api } from '../../api/client';
 import LoadingSpinner from '../../components/LoadingSpinner';
 import EmptyState from '../../components/EmptyState';
 import { useToast } from '../../components/Toast';
+import { useOwnPermissions } from '../../auth/useOwnPermissions';
 import type { Repository } from '../../types/api';
 
 export default function UploadPage() {
@@ -12,12 +13,16 @@ export default function UploadPage() {
   const [repos, setRepos] = useState<Repository[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedRepo, setSelectedRepo] = useState('');
+  const [mayUploadNowhere, setMayUploadNowhere] = useState(false);
+  const { createRepositories } = useOwnPermissions();
 
   useEffect(() => {
     api
       .get<Repository[]>('/repositories')
       .then((data) => {
-        const hosted = data.filter((r) => r.type.toLowerCase() === 'hosted');
+        const allHosted = data.filter((r) => r.type.toLowerCase() === 'hosted');
+        const hosted = allHosted.filter((r) => r.permissions?.upload !== false);
+        setMayUploadNowhere(allHosted.length > 0 && hosted.length === 0);
         setRepos(hosted);
         if (hosted.length > 0) setSelectedRepo(hosted[0].name);
       })
@@ -54,16 +59,20 @@ export default function UploadPage() {
                 <path strokeLinecap="round" strokeLinejoin="round" d="M12 16.5V9.75m0 0l3 3m-3-3l-3 3M6.75 19.5a4.5 4.5 0 01-1.41-8.775 5.25 5.25 0 0110.233-2.33 3 3 0 013.758 3.848A3.752 3.752 0 0118 19.5H6.75z" />
               </svg>
             }
-            title="No Hosted Repositories"
-            description="Create a hosted repository to start uploading artifacts."
-            action={
+            title={mayUploadNowhere ? 'No Repository to Upload to' : 'No Hosted Repositories'}
+            description={
+              createRepositories && !mayUploadNowhere
+                ? 'Create a hosted repository to start uploading artifacts.'
+                : 'None of your roles allows you to upload. Ask an administrator for the permission “Add”.'
+            }
+            action={createRepositories && !mayUploadNowhere && (
               <button
                 className="inline-flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium rounded-md transition-colors"
                 onClick={() => navigate('/admin/repositories/create')}
               >
                 Create Repository
               </button>
-            }
+            )}
           />
         </div>
       ) : (

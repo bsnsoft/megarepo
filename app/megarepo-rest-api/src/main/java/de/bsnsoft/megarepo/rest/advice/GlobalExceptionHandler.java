@@ -7,6 +7,7 @@ import de.bsnsoft.megarepo.core.exception.ValidationException;
 import de.bsnsoft.megarepo.repository.firewall.FirewallBlockResponse;
 import de.bsnsoft.megarepo.repository.firewall.UploadBlockedException;
 import de.bsnsoft.megarepo.rest.dto.common.ErrorResponse;
+import de.bsnsoft.megarepo.security.rbac.RepositoryAccessDeniedException;
 import jakarta.validation.ConstraintViolationException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -23,6 +24,8 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 
 import java.time.Instant;
 import java.util.ArrayList;
@@ -30,8 +33,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
-import org.springframework.http.HttpHeaders;
-import org.springframework.http.MediaType;
 
 @RestControllerAdvice
 public class GlobalExceptionHandler {
@@ -113,6 +114,12 @@ public class GlobalExceptionHandler {
     public ResponseEntity<ErrorResponse> handleAccessDenied(AccessDeniedException ex) {
         log.warn("Access denied: {}", ex.getMessage());
         return buildResponse(HttpStatus.FORBIDDEN, "Forbidden", "Access denied");
+    }
+
+    @ExceptionHandler(RepositoryAccessDeniedException.class)
+    public ResponseEntity<ErrorResponse> handleRepositoryAccessDenied(RepositoryAccessDeniedException ex) {
+        log.warn("Repository access denied: {}", ex.getMessage());
+        return buildResponse(HttpStatus.FORBIDDEN, "Forbidden", ex.getMessage());
     }
 
     @ExceptionHandler(org.springframework.security.access.AccessDeniedException.class)

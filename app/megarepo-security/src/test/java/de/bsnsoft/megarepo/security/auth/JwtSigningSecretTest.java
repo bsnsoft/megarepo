@@ -13,6 +13,7 @@ import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
@@ -93,14 +94,14 @@ class JwtSigningSecretTest {
         assertThat(output).contains("megarepo.security.jwt.secret is set to a placeholder");
         assertThat(output).doesNotContain(signingSecret.value());
 
-        String forged = provider(placeholder).generateAccessToken("admin", Set.of("nx-admin"));
+        String forged = adminToken(provider(placeholder));
         assertThat(provider(signingSecret).validateToken(forged)).isFalse();
     }
 
     @Test
     @DisplayName("a restart keeps the generated secret, so sessions survive it")
     void restartKeepsSessions() {
-        String token = provider(new JwtSigningSecret("", secrets)).generateAccessToken("admin", Set.of("nx-admin"));
+        String token = adminToken(provider(new JwtSigningSecret("", secrets)));
 
         assertThat(provider(new JwtSigningSecret("", secrets)).validateToken(token)).isTrue();
         // Same when the placeholder is removed from the configuration in between.
@@ -134,7 +135,7 @@ class JwtSigningSecretTest {
         assertThat(output).contains("megarepo.security.jwt.secret is shorter").doesNotContain("too-short");
 
         // Tokens issued before the update stay valid.
-        String token = provider("too-short").generateAccessToken("admin", Set.of("nx-admin"));
+        String token = adminToken(provider("too-short"));
         assertThat(provider(signingSecret).validateToken(token)).isTrue();
     }
 
@@ -144,5 +145,10 @@ class JwtSigningSecretTest {
 
     private static JwtTokenProvider provider(JwtSigningSecret secret) {
         return new JwtTokenProvider(secret, Duration.ofMinutes(5));
+    }
+
+    private static String adminToken(JwtTokenProvider provider) {
+        Instant now = Instant.now();
+        return provider.generateAccessToken("admin", Set.of("nx-admin"), null, now, now.plusSeconds(300));
     }
 }

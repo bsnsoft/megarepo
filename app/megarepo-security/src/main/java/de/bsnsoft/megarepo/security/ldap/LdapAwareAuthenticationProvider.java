@@ -54,8 +54,9 @@ public class LdapAwareAuthenticationProvider implements AuthenticationProvider {
             UserEntity entity = localUser.get();
             UserStatus status = UserStatus.valueOf(entity.getStatus());
 
-            if (status == UserStatus.LOCKED) {
-                throw new BadCredentialsException("User account is locked: " + username);
+            // DISABLED as well: a login through LDAP would make the account active again.
+            if (status == UserStatus.LOCKED || status == UserStatus.DISABLED) {
+                throw new BadCredentialsException("User account is " + status + ": " + username);
             }
 
             if (!isLdapAccount(entity)) {

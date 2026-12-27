@@ -3,6 +3,7 @@ package de.bsnsoft.megarepo.security.service;
 import de.bsnsoft.megarepo.core.security.UserStatus;
 import de.bsnsoft.megarepo.database.entity.UserEntity;
 import de.bsnsoft.megarepo.database.repository.UserJpaRepository;
+import de.bsnsoft.megarepo.security.rbac.AccessChangedEvent;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -27,6 +28,7 @@ import java.util.Optional;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -190,7 +192,7 @@ class UserServiceTest {
 
         assertTrue(passwordEncoder.matches("a-password-of-my-own", existing.getPasswordHash()));
         assertEquals(UserStatus.ACTIVE.name(), existing.getStatus());
-        assertEquals(List.of(new PasswordChangedEvent("admin")), events);
+        assertEquals(List.of(new PasswordChangedEvent("admin"), new AccessChangedEvent()), events);
     }
 
     @Test
@@ -200,7 +202,7 @@ class UserServiceTest {
 
         userService.changePassword("alice", "a-password-of-my-own");
 
-        assertEquals(List.of(new PasswordChangedEvent("alice")), events);
+        assertEquals(List.of(new PasswordChangedEvent("alice"), new AccessChangedEvent()), events);
     }
 
     /**
@@ -318,5 +320,49 @@ class UserServiceTest {
     @Test
     void verifyPassword_falseForEmptyInput() {
         org.junit.jupiter.api.Assertions.assertFalse(userService.verifyPassword("alice", ""));
+    }
+
+    @Test
+    void newPassword_endsTheTokensOfTheAccount() {
+        UserEntity alice = storedUser("alice");
+        String stamp = alice.getTokenStamp();
+
+        userService.changePassword("alice", "another-password");
+
+        assertNotEquals(stamp, alice.getTokenStamp());
+        assertTrue(events.contains(new AccessChangedEvent()));
+    }
+
+    @Test
+    void lockingAnAccount_endsItsTokensForGood() {
+        for (String status : List.of("LOCKED", "DISABLED")) {
+            UserEntity alice = storedUser("alice");
+            String stamp = alice.getTokenStamp();
+
+            userService.updateUser("alice", "A", "B", "a@example.com", status, Set.of());
+
+            // Unlocked again, the account does not get its old tokens back.
+            userService.updateUser("alice", "A", "B", "a@example.com", "ACTIVE", Set.of());
+            assertNotEquals(stamp, alice.getTokenStamp(), status);
+        }
+    }
+
+    @Test
+    void otherChangesToAnAccount_leaveItsTokensAlone() {
+        UserEntity alice = storedUser("alice");
+        String stamp = alice.getTokenStamp();
+
+        userService.updateUser("alice", "New", "Name", "a@example.com", "ACTIVE", Set.of());
+
+        assertEquals(stamp, alice.getTokenStamp());
+        assertTrue(events.contains(new AccessChangedEvent()), "the roles may have changed");
+    }
+
+    private UserEntity storedUser(String userId) {
+        var user = new UserEntity();
+        user.setUserId(userId);
+        user.setPasswordHash(passwordEncoder.encode("current-password"));
+        when(userJpaRepository.findById(userId)).thenReturn(Optional.of(user));
+        return user;
     }
 }

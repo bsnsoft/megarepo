@@ -103,7 +103,7 @@ External integrations:
 | **Repository types** | Three core abstractions -- hosted (local storage), proxy (remote cache), group (virtual merge) -- handled by the repository engine, not by format plugins. |
 | **Schema flexibility** | JSONB `attributes` column on `RepositoryEntity` holds format-specific config. Avoids table-per-format proliferation. |
 | **Storage abstraction** | `BlobStore` port in core, implemented by `FileBlobStore` (local disk) and `S3BlobStore`. Selected per repository. |
-| **Security** | JWT-based authentication, roles (administrator or not), optional LDAP integration. Privileges per repository are modelled but not enforced, see 9.1. |
+| **Security** | JWT-based authentication, roles with privileges per repository as in Nexus, optional LDAP integration. See 9.1. |
 | **Search** | PostgreSQL full-text search over component/asset metadata. No Elasticsearch dependency. |
 | **Deployment** | Single fat JAR in Alpine-based Docker image. Helm chart for Kubernetes. |
 
@@ -139,7 +139,7 @@ megarepo-app ....................... Spring Boot assembly (main class, fat JAR)
   |     FileBlobStore, S3BlobStore, BlobStoreManager, MultiDigestInputStream
   |
   +-- megarepo-security ........... AuthN/AuthZ
-  |     JWT token service, RBAC, PrivilegeEvaluatorImpl, LDAP adapter
+  |     JWT token service, RBAC (PrivilegeEvaluatorImpl, RepositoryAuthorization), LDAP adapter
   |
   +-- megarepo-search ............. PostgreSQL full-text search
   +-- megarepo-tasks .............. Scheduled cleanup, compaction
@@ -513,12 +513,38 @@ Helm chart: `app/helm/megarepo/` with support for:
 | Layer | Mechanism |
 |-------|-----------|
 | **Authentication** | JWT tokens (JJWT library), issued via `/api/v1/security/auth/login` |
-| **Authorization** | In the filter chain of `SecurityConfig` only: administration needs the role `nx-admin`, publishing needs an account. Privileges per repository can be managed, and `PrivilegeEvaluatorImpl` can evaluate them, but nothing calls it yet: every account may publish to every hosted repository. |
+| **Authentication of tokens** | A token identifies the account and carries its `token_stamp`; roles are read from the account (`AccessTokens`, `AccessData`), so tokens end when the account is locked or deleted or gets a new password |
+| **Authorization** | In the filter chain of `SecurityConfig` only. Administration needs the role `nx-admin`; what is about a repository is decided by `RepositoryAuthorization`, see below. `EndpointAuthorizationInventory` lists the decision for every endpoint, and the build fails if one is missing |
 | **Anonymous access** | Configurable per-instance (allow/deny read for unauthenticated users) |
 | **LDAP** | Optional external authentication source, configured via admin API |
 | **Secrets** | JWT secret generated on first start and kept in the database (`instance_secrets`), so that all instances share it; `MEGAREPO_SECURITY_JWT_SECRET` overrides it. Initial admin password generated into `<data-directory>/admin.password` or set via `MEGAREPO_SECURITY_DEFAULT_ADMIN_PASSWORD` |
 | **Path traversal** | `RepositoryRouter.containsPathTraversal()` rejects `..` segments, URL-encoded variants, null bytes |
 | **Redirect safety** | Blocks `javascript:`, `data:`, and protocol-relative URLs in redirect responses |
+
+**Permissions per repository.** `RepositoryAuthorization` provides the `AuthorizationManager`s
+for `/repository/**`, `/v2/**`, repositories, components and assets. Each consists of two rules:
+the one that applied before 0.12.0, and the one that asks `PrivilegeEvaluator` whether the
+roles of the caller carry a privilege. The switch in `repository_permission_settings` selects
+one; existing installations keep the first until an administrator changes it.
+
+The chain decides whether a request is allowed. Two things it cannot know, and leaves to the
+place that does:
+
+- *Whether an upload replaces something.* The chain evaluates `edit` and notes the answer on the
+  request (`UploadPermission`); `WritePolicyGuard` applies it where all formats ask before they
+  store a file. An upload that a group passes on to a member is covered the same way.
+- *What is in a list or in a request body.* `RepositoryAccess` filters lists, the search and the
+  metrics, and checks name, format and group members when a repository is created or changed.
+
+For a group, the permission on the group is enough, as in Nexus. Content of members that the
+caller may not read is shown under the name of the group. `GroupExpansion` says what a group
+consists of, nested groups included, for serving as well as for lists and search.
+
+`AccessData` keeps the switch, the roles, the accounts and the formats of repositories in
+memory for 30 seconds, so authorizing a download takes no query. A change is effective at once
+on the instance that makes it and after at most that time on others; there is no messaging
+between instances. `RepositoryPermissionMatrixTest` compares every role on every endpoint with
+the real chain.
 
 ### 9.2 Error Handling
 

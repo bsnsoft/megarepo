@@ -12,6 +12,7 @@ import NexusMigrationDialog from '../../components/NexusMigrationDialog';
 import ImportPresetDialog from '../../components/ImportPresetDialog';
 import { useToast } from '../../components/Toast';
 import { useAuth } from '../../auth/AuthContext';
+import { useOwnPermissions } from '../../auth/useOwnPermissions';
 import type { Repository } from '../../types/api';
 
 type RepoRow = Repository & Record<string, unknown>;
@@ -68,6 +69,7 @@ export default function RepositoryListPage() {
    * for them.
    */
   const { isAdmin } = useAuth();
+  const { createRepositories } = useOwnPermissions();
   const [repos, setRepos] = useState<RepoRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -137,6 +139,9 @@ export default function RepositoryListPage() {
     }
   }
 
+  const canDelete = (row: RepoRow) => isAdmin || row.permissions?.deleteRepository === true;
+  const canDeleteAny = repos.some(canDelete);
+
   const columns: Column<RepoRow>[] = useMemo(
     () => [
       {
@@ -198,13 +203,13 @@ export default function RepositoryListPage() {
       },
       // Dropped whole rather than rendered empty: an actions column with
       // nothing in it is a stripe of dead space on every row.
-      ...(isAdmin
+      ...(canDeleteAny
         ? [
             {
               key: '_actions',
               label: '',
               width: '60px',
-              render: (row: RepoRow) => (
+              render: (row: RepoRow) => canDelete(row) && (
                 <button
                   className="inline-flex items-center px-3 py-1 bg-white border border-gray-200 hover:bg-red-50 text-red-600 text-xs font-medium rounded-md transition-colors"
                   title="Delete repository"
@@ -220,7 +225,7 @@ export default function RepositoryListPage() {
           ]
         : []),
     ],
-    [isAdmin],
+    [canDeleteAny], // eslint-disable-line react-hooks/exhaustive-deps
   );
 
   if (loading) {
@@ -289,12 +294,14 @@ export default function RepositoryListPage() {
                   </button>
                 </>
               )}
-              <button
-                className="inline-flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium rounded-md transition-colors"
-                onClick={() => navigate('/admin/repositories/create')}
-              >
-                Create Repository
-              </button>
+              {createRepositories && (
+                <button
+                  className="inline-flex items-center gap-1.5 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium rounded-md transition-colors"
+                  onClick={() => navigate('/admin/repositories/create')}
+                >
+                  Create Repository
+                </button>
+              )}
             </div>
           }
         />

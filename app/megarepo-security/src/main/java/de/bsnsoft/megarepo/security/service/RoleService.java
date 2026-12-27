@@ -2,6 +2,8 @@ package de.bsnsoft.megarepo.security.service;
 
 import de.bsnsoft.megarepo.database.entity.RoleEntity;
 import de.bsnsoft.megarepo.database.repository.RoleJpaRepository;
+import de.bsnsoft.megarepo.security.rbac.AccessChangedEvent;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -14,9 +16,11 @@ import java.util.Set;
 public class RoleService {
 
     private final RoleJpaRepository roleJpaRepository;
+    private final ApplicationEventPublisher eventPublisher;
 
-    public RoleService(RoleJpaRepository roleJpaRepository) {
+    public RoleService(RoleJpaRepository roleJpaRepository, ApplicationEventPublisher eventPublisher) {
         this.roleJpaRepository = roleJpaRepository;
+        this.eventPublisher = eventPublisher;
     }
 
     @Transactional
@@ -37,6 +41,7 @@ public class RoleService {
         entity.setCreatedAt(now);
         entity.setUpdatedAt(now);
 
+        eventPublisher.publishEvent(new AccessChangedEvent());
         return roleJpaRepository.save(entity);
     }
 
@@ -57,6 +62,7 @@ public class RoleService {
         entity.setNestedRoles(nestedRoles);
         entity.setUpdatedAt(Instant.now());
 
+        eventPublisher.publishEvent(new AccessChangedEvent());
         return roleJpaRepository.save(entity);
     }
 
@@ -71,6 +77,7 @@ public class RoleService {
         }
 
         roleJpaRepository.deleteById(id);
+        eventPublisher.publishEvent(new AccessChangedEvent());
     }
 
     public List<RoleEntity> findAll() {

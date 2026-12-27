@@ -12,6 +12,15 @@ export interface Repository {
   totalSize: number;
   /** Why the server currently skips the upstream of a proxy repository, null if it does not. */
   upstreamOutage?: string | null;
+  /** What the caller may do with it, for hiding the rest. */
+  permissions?: RepositoryPermissions;
+}
+
+export interface RepositoryPermissions {
+  upload: boolean;
+  deleteArtifacts: boolean;
+  changeSettings: boolean;
+  deleteRepository: boolean;
 }
 
 export interface CreateRepositoryRequest {
@@ -65,6 +74,34 @@ export interface ApiUser {
   status: UserStatus;
   readOnly: boolean;
   roles: string[];
+}
+
+export interface RepositoryPermissionSettings {
+  enforced: boolean;
+  updatedAt: string;
+  /** null if nobody has changed it since the installation */
+  updatedBy: string | null;
+}
+
+/** Something an account did lately that its roles do not allow. */
+export interface RepositoryPermissionLoss {
+  userId: string;
+  /** Anonymous access rather than an account. */
+  guest: boolean;
+  repository: string;
+  format: string;
+  permission: 'read' | 'add' | 'edit' | 'delete';
+  requests: number;
+  lastAt: string;
+  /** false for uploads that may still be possible: the roles have one of add and edit */
+  certain: boolean;
+}
+
+export interface RepositoryPermissionPreview {
+  since: string;
+  /** The oldest entry of the audit log if it does not reach back to `since`, else null. */
+  coveredSince: string | null;
+  losses: RepositoryPermissionLoss[];
 }
 
 export interface RoleXO {

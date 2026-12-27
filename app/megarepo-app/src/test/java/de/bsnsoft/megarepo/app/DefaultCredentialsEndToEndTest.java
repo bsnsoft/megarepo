@@ -115,6 +115,10 @@ class DefaultCredentialsEndToEndTest {
             assertThat(passwordFile).exists();
 
             assertThat(changePassword(app, token, password, "a-password-of-my-own")).isEqualTo(204);
+            assertThat(send(app, "GET", "/api/v1/security/users/me", token, null).statusCode())
+                    .as("a token from before the change")
+                    .isEqualTo(401);
+            token = "Bearer " + token(login(app, "admin", "a-password-of-my-own"));
             assertThat(ownStatus(app, token)).isEqualTo("ACTIVE");
             assertThat(passwordFile).doesNotExist();
             assertThat(login(app, "admin", password).statusCode()).isEqualTo(401);

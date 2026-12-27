@@ -8,6 +8,9 @@ import de.bsnsoft.megarepo.security.auth.AnonymousAccessFilter;
 import de.bsnsoft.megarepo.security.auth.JwtAuthenticationFilter;
 import de.bsnsoft.megarepo.security.auth.ratelimit.LoginRateLimitFilter;
 import de.bsnsoft.megarepo.security.ldap.LdapServerService;
+import de.bsnsoft.megarepo.security.rbac.AccessData;
+import de.bsnsoft.megarepo.security.rbac.RepositoryAccess;
+import de.bsnsoft.megarepo.security.rbac.RepositoryAuthorization;
 import de.bsnsoft.megarepo.security.service.RoleService;
 import de.bsnsoft.megarepo.security.service.UserService;
 import org.junit.jupiter.api.BeforeEach;
@@ -322,7 +325,8 @@ class SecurityAdminAuthorizationTest {
 
         @Bean
         SecurityUserController securityUserController(UserService userService) {
-            return new SecurityUserController(userService);
+            return new SecurityUserController(
+                    userService, mock(AccessData.class), new RepositoryAccess(mock(AccessData.class), null, null, null));
         }
 
         @Bean
@@ -358,6 +362,12 @@ class SecurityAdminAuthorizationTest {
         @Bean
         AnonymousAccessJpaRepository anonymousAccessJpaRepository() {
             return mock(AnonymousAccessJpaRepository.class);
+        }
+
+        /** Permissions per repository are not enforced here; RepositoryPermissionMatrixTest is about them. */
+        @Bean
+        RepositoryAuthorization repositoryAuthorization() {
+            return new RepositoryAuthorization(mock(AccessData.class), null, null, null, null, null, "docker-hosted");
         }
 
         @Bean

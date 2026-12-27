@@ -3,7 +3,11 @@ package de.bsnsoft.megarepo.security.auth;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.Instant;
+import java.util.Base64;
+import java.util.Optional;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -23,29 +27,35 @@ class JwtTokenProviderTest {
 
     @Test
     void generateAccessToken_createsValidToken() {
-        String token = jwtTokenProvider.generateAccessToken("admin", Set.of("nx-admin"));
+        String token = accessToken(jwtTokenProvider, "admin", Set.of("nx-admin"));
 
         assertNotNull(token);
         assertTrue(jwtTokenProvider.validateToken(token));
     }
 
     @Test
-    void getUserIdFromToken_returnsCorrectUserId() {
-        String token = jwtTokenProvider.generateAccessToken("testuser", Set.of("nx-viewer"));
+    void readAccessToken_returnsWhatWasIssued() {
+        Instant login = Instant.ofEpochSecond(1_800_000_000);
+        String token = jwtTokenProvider.generateAccessToken(
+                "testuser", Set.of("nx-viewer"), "stamp", login, Instant.now().plusSeconds(60));
 
-        String userId = jwtTokenProvider.getUserIdFromToken(token);
-
-        assertEquals("testuser", userId);
+        assertEquals(
+                Optional.of(new JwtTokenProvider.AccessToken("testuser", "stamp", login)),
+                jwtTokenProvider.readAccessToken(token));
     }
 
     @Test
-    void getRolesFromToken_returnsCorrectRoles() {
-        Set<String> roles = Set.of("nx-admin", "nx-deployer");
-        String token = jwtTokenProvider.generateAccessToken("admin", roles);
+    void readAccessToken_isEmptyForGuests() {
+        assertEquals(Optional.empty(), jwtTokenProvider.readAccessToken(jwtTokenProvider.generateGuestToken("ci")));
+    }
 
-        Set<String> extractedRoles = jwtTokenProvider.getRolesFromToken(token);
+    /** The web UI decides by them what to show, see jwt.ts. */
+    @Test
+    void generateAccessToken_carriesTheRolesForTheWebUi() {
+        String token = accessToken(jwtTokenProvider, "admin", Set.of("nx-admin"));
+        String payload = new String(Base64.getUrlDecoder().decode(token.split("\\.")[1]), StandardCharsets.UTF_8);
 
-        assertEquals(roles, extractedRoles);
+        assertTrue(payload.contains("\"roles\":\"nx-admin\""), payload);
     }
 
     @Test
@@ -63,7 +73,7 @@ class JwtTokenProviderTest {
         JwtTokenProvider shortLived = new JwtTokenProvider(
                 "test-secret-key-for-unit-tests-minimum-32-bytes", Duration.ofMillis(-1));
 
-        String token = shortLived.generateAccessToken("admin", Set.of("nx-admin"));
+        String token = accessToken(shortLived, "admin", Set.of("nx-admin"));
 
         assertFalse(jwtTokenProvider.validateToken(token));
     }
@@ -72,9 +82,14 @@ class JwtTokenProviderTest {
     void generateAccessToken_withShortSecret_padsToMinimumLength() {
         JwtTokenProvider shortSecret = new JwtTokenProvider("short", Duration.ofMinutes(30));
 
-        String token = shortSecret.generateAccessToken("admin", Set.of("nx-admin"));
+        String token = accessToken(shortSecret, "admin", Set.of("nx-admin"));
 
         assertNotNull(token);
         assertTrue(shortSecret.validateToken(token));
+    }
+
+    private static String accessToken(JwtTokenProvider provider, String userId, Set<String> roles) {
+        Instant now = Instant.now();
+        return provider.generateAccessToken(userId, roles, "stamp", now, now.plusSeconds(3600));
     }
 }
