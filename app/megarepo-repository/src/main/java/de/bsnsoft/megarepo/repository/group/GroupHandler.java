@@ -142,7 +142,7 @@ public class GroupHandler {
                 .filter(member -> routingRules.refusedBy(member, handler, routedPath).isEmpty())
                 .toList();
         if (members.isEmpty()) {
-            return GroupResponse.ofGroup(nobodyHasIt(handler, groupRepo, path, List.of()));
+            return GroupResponse.ofGroup(nobodyHasIt(handler, groupRepo, path, request, List.of()));
         }
 
         if (handler.isMetadataPath(path)) {
@@ -215,10 +215,10 @@ public class GroupHandler {
             List<RepositoryConfig> members,
             FormatRequestHandler handler) {
         List<RepositoryConfig> failedMembers = new ArrayList<>();
-        Optional<GroupResponse> answer = search(path, request, members, handler, failedMembers);
+        Optional<GroupResponse> answer = search(groupRepo, path, request, members, handler, failedMembers);
         answer.ifPresent(found -> log.debug(
                 "Group '{}': artifact '{}' found in member '{}'", groupRepo.name(), path, found.servedBy().name()));
-        return answer.orElseGet(() -> GroupResponse.ofGroup(nobodyHasIt(handler, groupRepo, path, failedMembers)));
+        return answer.orElseGet(() -> GroupResponse.ofGroup(nobodyHasIt(handler, groupRepo, path, request, failedMembers)));
     }
 
     /**
@@ -227,6 +227,7 @@ public class GroupHandler {
      * @param failedMembers receives the proxies that could not be asked
      */
     private Optional<GroupResponse> search(
+            RepositoryConfig groupRepo,
             String path,
             HttpServletRequest request,
             List<RepositoryConfig> members,
@@ -244,6 +245,9 @@ public class GroupHandler {
             } else if (isAnswer(attempt.result(), member, failedMembers)) {
                 return Optional.of(new GroupResponse(attempt.result(), member));
             }
+        }
+        if (!slowMembers.isEmpty() && isBeforeUpload(groupRepo, path, request, handler)) {
+            return Optional.empty();
         }
         // Nobody else has it, so there is nothing left that waiting would hold up.
         for (RepositoryConfig member : slowMembers) {
@@ -264,9 +268,9 @@ public class GroupHandler {
             List<RepositoryConfig> members,
             FormatRequestHandler handler) {
         List<RepositoryConfig> failedMembers = new ArrayList<>();
-        return search(path, request, members, handler, failedMembers)
+        return search(groupRepo, path, request, members, handler, failedMembers)
                 .map(found -> markIncomplete(groupRepo, path, found.response(), failedMembers))
-                .orElseGet(() -> nobodyHasIt(handler, groupRepo, path, failedMembers));
+                .orElseGet(() -> nobodyHasIt(handler, groupRepo, path, request, failedMembers));
     }
 
     private FormatResponse handleMetadataGet(
@@ -315,7 +319,7 @@ public class GroupHandler {
             // Not every path can be merged; then the first answer stands.
             result = handler.mergeMetadata(groupRepo, path, memberResponses).orElse(firstAnswer);
             return result == null
-                    ? nobodyHasIt(handler, groupRepo, path, failedMembers)
+                    ? nobodyHasIt(handler, groupRepo, path, request, failedMembers)
                     : markIncomplete(groupRepo, path, result, failedMembers);
         } finally {
             for (FormatResponse memberResponse : memberResponses) {
@@ -344,12 +348,18 @@ public class GroupHandler {
         return !response.isNotFound();
     }
 
-    private static FormatResponse nobodyHasIt(
+    private FormatResponse nobodyHasIt(
             FormatRequestHandler handler,
             RepositoryConfig groupRepo,
             String path,
+            HttpServletRequest request,
             List<RepositoryConfig> failedMembers) {
-        if (failedMembers.isEmpty()) {
+        boolean beforeUpload = !failedMembers.isEmpty() && isBeforeUpload(groupRepo, path, request, handler);
+        if (beforeUpload) {
+            log.info("Group '{}': '{}' is not in the repository an upload would go to. These members could not be "
+                    + "asked, which does not hold the upload up: {}", groupRepo.name(), path, names(failedMembers));
+        }
+        if (failedMembers.isEmpty() || beforeUpload) {
             return handler.refusal(path, new NotFoundResponse(
                     "'%s' not found in any member of group '%s'".formatted(path, groupRepo.name())));
         }
@@ -358,6 +368,18 @@ public class GroupHandler {
         return handler.refusal(path, ErrorResponseWithHeaders.readable(502,
                 "'%s' not found in group '%s', but these members could not be asked: %s"
                         .formatted(path, groupRepo.name(), namesForCaller(failedMembers))));
+    }
+
+    /**
+     * Whether the client only wants to know if it has to upload this. What decides then is whether
+     * the writable member has it, and that is known. The answer from a proxy would save an upload
+     * at best. Not for a caller who may not upload: their question can only be a download.
+     */
+    private boolean isBeforeUpload(
+            RepositoryConfig groupRepo, String path, HttpServletRequest request, FormatRequestHandler handler) {
+        return handler.asksBeforeUpload(path, request)
+                && groupMemberResolver.getWritableMember(groupRepo).isPresent()
+                && caller.mayPublish(groupRepo.name());
     }
 
     /** The member itself, or a stand-in with the name of the group if the caller may not know it. */

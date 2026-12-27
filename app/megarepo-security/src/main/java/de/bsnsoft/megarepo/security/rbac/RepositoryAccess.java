@@ -10,6 +10,8 @@ import de.bsnsoft.megarepo.database.entity.GroupMemberEntity;
 import de.bsnsoft.megarepo.database.entity.RepositoryEntity;
 import de.bsnsoft.megarepo.database.repository.GroupMemberJpaRepository;
 import de.bsnsoft.megarepo.database.repository.RepositoryJpaRepository;
+import de.bsnsoft.megarepo.security.auth.GuestAuthenticationToken;
+import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
@@ -93,6 +95,19 @@ public class RepositoryAccess implements CallerPermissions {
         return sees(roles, format, repositoryName)
                 || has(roles, PrivilegeType.REPOSITORY_ADMIN, RepositoryAction.READ, format, repositoryName)
                 || has(roles, PrivilegeType.REPOSITORY_ADMIN, RepositoryAction.EDIT, format, repositoryName);
+    }
+
+    @Override
+    public boolean mayPublish(String repositoryName) {
+        Authentication caller = SecurityContextHolder.getContext().getAuthentication();
+        if (caller == null
+                || caller instanceof GuestAuthenticationToken
+                || caller instanceof AnonymousAuthenticationToken) {
+            return false;
+        }
+        String format = accessData.permissionsEnforced() ? accessData.formatOf(repositoryName).orElse(null) : null;
+        return mayUse(RepositoryAction.ADD, format, repositoryName)
+                || mayUse(RepositoryAction.EDIT, format, repositoryName);
     }
 
     /** Whether the caller may see everything there is, names of repositories included. */

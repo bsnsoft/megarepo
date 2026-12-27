@@ -1288,6 +1288,11 @@ With [permissions per repository](#roles-and-permissions), those on the group co
 `/v2/`: give accounts that push `read`, `add` and `edit` for `docker-public`. Permissions for
 `docker-hosted` alone are no longer enough after step 2.
 
+Before it uploads something, a client asks whether it is there already. If a proxy in the group cannot
+reach its upstream then, the answer to somebody who may push is what the other members have, so a push
+does not depend on Docker Hub. A pull is answered with 502 in that case, see
+[above](#how-a-group-resolves-a-request).
+
 #### Finding damaged images
 
 ```bash

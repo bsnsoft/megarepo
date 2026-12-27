@@ -66,6 +66,7 @@ class DockerGroupTest extends DockerRegistryTest {
     @BeforeEach
     void createGroup() {
         when(caller.mayKnow(any())).thenReturn(true);
+        when(caller.mayPublish("docker-all")).thenReturn(true);
         second = repository("docker-second", RepositoryType.HOSTED, Map.of());
         hub = repository("docker-hub", RepositoryType.PROXY, Map.of("proxy", Map.of("remoteUrl", "http://hub.example")));
         group = group(Map.of("group", Map.of("writableMember", "docker-second")), hosted, second, hub);
@@ -309,6 +310,47 @@ class DockerGroupTest extends DockerRegistryTest {
         FormatResponse refused = put("PUT", "v2/team/app/manifests/1.0", json(image(bytes("nowhere"))));
         assertThat(status(refused)).isEqualTo(400);
         assertThat(errorCode(refused)).isEqualTo("MANIFEST_BLOB_UNKNOWN");
+    }
+
+    @Test
+    @DisplayName("a push asks what is there already; a proxy that cannot reach its upstream has no say in that")
+    void pushWithoutUpstream() {
+        String layer = "v2/team/app/blobs/" + digest(bytes("new layer"));
+        for (String path : List.of(layer, "v2/team/app/manifests/2.0")) {
+            internet.put("hub.example/" + path, 503);
+            assertThat(status(request("HEAD", path, group).response())).as(path).isEqualTo(404);
+            assertThat(status(get(path).response())).as("a pull of " + path).isEqualTo(502);
+        }
+        when(caller.mayPublish("docker-all")).thenReturn(false);
+        assertThat(status(request("HEAD", layer, group).response())).as("who may not push").isEqualTo(502);
+    }
+
+    /** What Helm sends was recorded, what containerd and docker send is from their source code. */
+    @Test
+    @DisplayName("a HEAD for a manifest is before a push or before a pull, depending on what it asks for")
+    void pushOrPull() {
+        String all = "application/vnd.docker.distribution.manifest.v2+json, "
+                + "application/vnd.docker.distribution.manifest.list.v2+json, " + MANIFEST + ", " + INDEX;
+        String tag = "v2/team/app/manifests/2.0";
+        String byDigest = "v2/team/app/manifests/" + digest(bytes("manifest"));
+        internet.put("hub.example/" + tag, 503);
+        internet.put("hub.example/" + byDigest, 503);
+
+        assertThat(headAccepting(byDigest, all + ", application/vnd.oci.artifact.manifest.v1+json"))
+                .as("helm push").isEqualTo(404);
+        assertThat(headAccepting(tag, MANIFEST + ", */*")).as("containerd push").isEqualTo(404);
+        assertThat(headAccepting(byDigest, MANIFEST + ", */*")).as("containerd push of a platform").isEqualTo(404);
+        assertThat(headAccepting(tag, all + ", */*")).as("containerd pull").isEqualTo(502);
+        assertThat(headAccepting(byDigest, all + ", */*")).as("containerd pull by digest").isEqualTo(502);
+        assertThat(headAccepting(tag, all.split(", "))).as("docker pull").isEqualTo(502);
+    }
+
+    private int headAccepting(String path, String... types) {
+        var request = servletRequest("HEAD", path, new byte[0], group);
+        for (String type : types) {
+            request.addHeader("Accept", type);
+        }
+        return status(groups.handleGet(group, path, request).response());
     }
 
     @Test

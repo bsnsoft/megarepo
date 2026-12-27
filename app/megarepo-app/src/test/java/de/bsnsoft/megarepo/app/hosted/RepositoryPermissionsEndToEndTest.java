@@ -401,6 +401,31 @@ class RepositoryPermissionsEndToEndTest extends HostedRepositoryTestBase {
     }
 
     @Test
+    @DisplayName("a push to a group of Docker repositories does not need the upstream of its proxies")
+    void dockerPushWithoutUpstream() throws Exception {
+        createRepository("du-proxy", "docker", "PROXY", Map.of("proxy", Map.of("remoteUrl", "http://127.0.0.1:1/")));
+        createHosted("du-team", "docker", Map.of("writePolicy", "ALLOW"));
+        createRepository("du-all", "docker", "GROUP", Map.of("group", Map.of(
+                "memberNames", List.of("du-team", "du-proxy"), "writableMember", "du-team")));
+        createRole("du-pusher", "nx-repository-view-docker-du-all-read", "nx-repository-view-docker-du-all-add");
+        createRole("du-puller", "nx-repository-view-docker-du-all-read");
+        createUser("dora", "du-pusher");
+        createUser("dirk", "du-puller");
+        String manifest = "/repository/du-all/v2/app/manifests/1";
+        String layer = "/repository/du-all/v2/app/blobs/" + sha256("a layer");
+
+        assertThat(everythingSaidTo("dora", "HEAD", layer, null)).startsWith("404");
+        assertThat(everythingSaidTo("dora", "HEAD", manifest, null)).startsWith("404");
+        assertThat(as("dora", "PUT", manifest, manifest("one")).status()).isEqualTo(201);
+        assertThat(everythingSaidTo("dora", "HEAD", manifest, null)).startsWith("200");
+
+        String missing = "/repository/du-all/v2/other/manifests/1";
+        assertThat(everythingSaidTo("dora", "GET", missing, null)).startsWith("502");
+        assertThat(everythingSaidTo("dirk", "HEAD", missing, null)).as("may not push").startsWith("502");
+        assertThat(everythingSaidTo("dirk", "HEAD", layer, null)).startsWith("502");
+    }
+
+    @Test
     @DisplayName("a password that is remembered is worth nothing once the account has changed")
     void rememberedPassword() {
         createHosted("rm-files", "raw", Map.of());

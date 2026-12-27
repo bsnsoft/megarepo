@@ -77,6 +77,8 @@
 - **The components of a group are complete** — the list left out what comes from a group
   inside the group, and showed components of members that are offline, which the group does
   not deliver. It now consists of the same repositories as the downloads.
+- **Pushing to a group of Docker repositories** no longer fails with 502 while a proxy in it cannot
+  reach its upstream.
 - **Proxy repositories behind a company proxy** — could not be saved if the server itself does
   not know the names of the internet.
 - **LDAP groups without a role no longer prevent the login** — if one group of an account

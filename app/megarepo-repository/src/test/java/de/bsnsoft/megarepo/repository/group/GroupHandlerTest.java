@@ -627,6 +627,35 @@ class GroupHandlerTest {
                 message(groupHandler.handlePut(groupRepo, JAR, request)));
     }
 
+    /** A proxy without its upstream is no reason to refuse an upload. */
+    @Test
+    void handleGet_beforeAnUpload_theWritableMemberDecides() {
+        givenMembers(proxyMember, hostedMember1);
+        givenSlowProxy(JAR, content("from upstream"));
+        when(formatRequestHandler.handleHostedGet(hostedMember1, JAR, request)).thenReturn(new NotFoundResponse("no"));
+        when(formatRequestHandler.asksBeforeUpload(JAR, request)).thenReturn(true);
+        when(groupMemberResolver.getWritableMember(groupRepo)).thenReturn(Optional.of(hostedMember1));
+        when(caller.mayPublish("my-group")).thenReturn(true);
+
+        assertTrue(groupHandler.handleGet(groupRepo, JAR, request).response().isNotFound());
+        verify(formatRequestHandler, times(1)).handleProxyGet(proxyMember, JAR, request);
+    }
+
+    @Test
+    void handleGet_likeBeforeAnUpload_butItCannotBeOne() {
+        givenMembers(hostedMember1, proxyMember);
+        when(formatRequestHandler.handleHostedGet(hostedMember1, JAR, request)).thenReturn(new NotFoundResponse("no"));
+        when(formatRequestHandler.handleProxyGet(proxyMember, JAR, request)).thenReturn(new ErrorResponse(502, "down"));
+        when(formatRequestHandler.asksBeforeUpload(JAR, request)).thenReturn(true);
+
+        when(groupMemberResolver.getWritableMember(groupRepo)).thenReturn(Optional.empty());
+        assertTrue(groupHandler.handleGet(groupRepo, JAR, request).response().isServerError(), "no writable member");
+
+        when(groupMemberResolver.getWritableMember(groupRepo)).thenReturn(Optional.of(hostedMember1));
+        when(caller.mayPublish("my-group")).thenReturn(false);
+        assertTrue(groupHandler.handleGet(groupRepo, JAR, request).response().isServerError(), "may only read");
+    }
+
     private static String message(FormatResponse response) {
         return switch (response) {
             case ErrorResponse error -> error.message();

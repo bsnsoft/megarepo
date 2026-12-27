@@ -11,4 +11,7 @@ public interface CallerPermissions {
      * group gets what its members hold, but not their names.
      */
     boolean mayKnow(String repositoryName);
+
+    /** Whether the caller may publish to this repository. Without an account nobody may. */
+    boolean mayPublish(String repositoryName);
 }

@@ -55,6 +55,15 @@ public interface FormatRequestHandler {
     }
 
     /**
+     * Whether a client may be asking whether this is there because it is about to upload it. Then a
+     * group does not insist on an answer from every member: that a proxy cannot reach its upstream
+     * is no reason to refuse an upload.
+     */
+    default boolean asksBeforeUpload(String path, HttpServletRequest request) {
+        return false;
+    }
+
+    /**
      * The words for a refusal that no repository has made: no member of a group has the path or
      * can store an upload, members could not be asked, or a routing rule keeps the path back.
      *

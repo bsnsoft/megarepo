@@ -51,7 +51,9 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
@@ -62,6 +64,7 @@ import java.util.Set;
 import java.util.function.BiFunction;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /**
  * Handles Docker Registry V2 API requests.
@@ -350,6 +353,34 @@ public class DockerRequestHandler implements FormatRequestHandler {
                 V2_CATALOG.matcher(path).matches() ? "repositories" : "tags",
                 limit,
                 "/repository/" + groupRepo.name() + "/" + path);
+    }
+
+    /**
+     * Before it pushes, a client looks for every layer and for the manifest.
+     *
+     * <p>A pull can begin with a HEAD for the manifest as well, which has to be told apart: whoever
+     * pulls names a tag and accepts all types of manifests. Whoever pushes asks for the one type it
+     * has (containerd), or for the digest of what it has (Helm and oras, which list all types then,
+     * too). containerd also looks for a digest before it pulls one, and would take anything.
+     */
+    @Override
+    public boolean asksBeforeUpload(String path, HttpServletRequest request) {
+        if (!"HEAD".equalsIgnoreCase(request.getMethod())) {
+            return false;
+        }
+        if (V2_BLOBS.matcher(path).matches()) {
+            return true;
+        }
+        Matcher manifest = V2_MANIFESTS.matcher(path);
+        if (!manifest.matches()) {
+            return false;
+        }
+        Set<String> accepted = Collections.list(request.getHeaders("Accept")).stream()
+                .flatMap(header -> Arrays.stream(header.split(",")))
+                .map(type -> type.split(";", 2)[0].trim())
+                .collect(Collectors.toSet());
+        boolean anything = accepted.remove("*/*");
+        return accepted.size() <= 1 || DockerDigest.isValid(manifest.group(2)) && !anything;
     }
 
     /** The login and the list of images are answered from here, whatever a rule says. */
