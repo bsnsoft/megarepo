@@ -6,6 +6,7 @@ import de.bsnsoft.megarepo.security.auth.GuestAuthenticationToken;
 import de.bsnsoft.megarepo.security.auth.JwtAuthenticationFilter;
 import de.bsnsoft.megarepo.security.auth.UiAuthenticationEntryPoint;
 import de.bsnsoft.megarepo.security.auth.ratelimit.LoginRateLimitFilter;
+import de.bsnsoft.megarepo.security.auth.ratelimit.TooManyLoginAttemptsEntryPoint;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.authentication.AuthenticationProvider;
@@ -693,7 +694,7 @@ public class SecurityConfig {
 
         DelegatingAuthenticationEntryPoint entryPoint = new DelegatingAuthenticationEntryPoint(entryPoints);
         entryPoint.setDefaultEntryPoint(basicEntryPoint);
-        return entryPoint;
+        return new TooManyLoginAttemptsEntryPoint(entryPoint);
     }
 
     @Bean

@@ -5,7 +5,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import de.bsnsoft.megarepo.rest.advice.GlobalExceptionHandler;
 import de.bsnsoft.megarepo.rest.dto.security.TokenResponse;
 import de.bsnsoft.megarepo.security.auth.JwtTokenProvider;
-import de.bsnsoft.megarepo.security.auth.ratelimit.LoginRateLimiter;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -42,7 +41,7 @@ class AuthControllerRegenerateTokenTest {
                 "test-secret-that-is-long-enough-to-sign-hs256",
                 Duration.ofHours(12));
         var controller = new AuthController(
-                mock(AuthenticationProvider.class), jwtTokenProvider, mock(LoginRateLimiter.class));
+                mock(AuthenticationProvider.class), jwtTokenProvider);
         mockMvc = Jackson2MockMvc.standaloneSetup(controller)
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();

@@ -4,6 +4,7 @@ import de.bsnsoft.megarepo.core.security.UserStatus;
 import de.bsnsoft.megarepo.database.entity.UserEntity;
 import de.bsnsoft.megarepo.database.repository.UserJpaRepository;
 import de.bsnsoft.megarepo.security.PublishedCredentials;
+import de.bsnsoft.megarepo.security.auth.ratelimit.LoginRateLimiter;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.Authentication;
@@ -32,14 +33,17 @@ public class UserService {
     private final UserJpaRepository userJpaRepository;
     private final PasswordEncoder passwordEncoder;
     private final ApplicationEventPublisher eventPublisher;
+    private final LoginRateLimiter rateLimiter;
 
     public UserService(
             UserJpaRepository userJpaRepository,
             PasswordEncoder passwordEncoder,
-            ApplicationEventPublisher eventPublisher) {
+            ApplicationEventPublisher eventPublisher,
+            LoginRateLimiter rateLimiter) {
         this.userJpaRepository = userJpaRepository;
         this.passwordEncoder = passwordEncoder;
         this.eventPublisher = eventPublisher;
+        this.rateLimiter = rateLimiter;
     }
 
     /**
@@ -182,7 +186,7 @@ public class UserService {
                 .findById(userId)
                 .orElseThrow(() -> new IllegalArgumentException("User not found: " + userId));
 
-        if (!passwordEncoder.matches(currentPassword, entity.getPasswordHash())) {
+        if (!isPassword(entity.getUserId(), currentPassword, entity.getPasswordHash())) {
             throw new IllegalArgumentException("Current password is incorrect");
         }
 
@@ -237,8 +241,18 @@ public class UserService {
                 .findById(userId)
                 .map(UserEntity::getPasswordHash)
                 .filter(hash -> hash != null && !hash.isBlank())
-                .map(hash -> passwordEncoder.matches(password, hash))
+                .map(hash -> isPassword(userId, password, hash))
                 .orElse(false);
+    }
+
+    /** Counted like a login, so that a session somebody has taken over is no way to guess the password. */
+    private boolean isPassword(String userId, String password, String hash) {
+        LoginRateLimiter.Attempt attempt = rateLimiter.confirmation(userId, password);
+        if (!passwordEncoder.matches(password, hash)) {
+            return false;
+        }
+        attempt.succeeded(userId);
+        return true;
     }
 
     public List<UserEntity> findAll() {

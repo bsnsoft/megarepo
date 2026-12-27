@@ -16,6 +16,7 @@ import de.bsnsoft.megarepo.security.SecurityConfig;
 import de.bsnsoft.megarepo.security.auth.AnonymousAccessFilter;
 import de.bsnsoft.megarepo.security.auth.JwtAuthenticationFilter;
 import de.bsnsoft.megarepo.security.auth.ratelimit.LoginRateLimitFilter;
+import de.bsnsoft.megarepo.security.auth.ratelimit.LoginRateLimiter;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -281,7 +282,7 @@ class FirewallPolicyApiAuthorizationTest {
 
         @Bean
         LoginRateLimitFilter loginRateLimitFilter() {
-            return new LoginRateLimitFilter(null);
+            return new LoginRateLimitFilter(mock(LoginRateLimiter.class));
         }
 
         @Bean

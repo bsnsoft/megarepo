@@ -2,6 +2,9 @@ package de.bsnsoft.megarepo.security.ldap;
 
 import de.bsnsoft.megarepo.database.entity.UserEntity;
 import de.bsnsoft.megarepo.database.repository.UserJpaRepository;
+import de.bsnsoft.megarepo.security.auth.ratelimit.KnownLogins;
+import de.bsnsoft.megarepo.security.auth.ratelimit.LoginRateLimiter;
+import de.bsnsoft.megarepo.security.auth.ratelimit.TooManyLoginAttemptsException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -25,9 +28,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 class LdapAwareAuthenticationProviderTest {
@@ -44,7 +49,8 @@ class LdapAwareAuthenticationProviderTest {
 
     @BeforeEach
     void setUp() {
-        provider = new LdapAwareAuthenticationProvider(users, passwordEncoder, directory);
+        provider = new LdapAwareAuthenticationProvider(
+                users, passwordEncoder, directory, new LoginRateLimiter(mock(KnownLogins.class)));
         lenient().when(users.save(any())).thenAnswer(call -> call.getArgument(0));
         lenient().when(users.findById(any())).thenReturn(Optional.empty());
         lenient().when(directory.authenticate(any(), any())).thenReturn(Optional.empty());
@@ -88,6 +94,27 @@ class LdapAwareAuthenticationProviderTest {
         account("jdoe", "ldap", "ACTIVE", "nx-developer");
 
         assertThatThrownBy(() -> authenticate("jdoe", LOCAL_PASSWORD)).isInstanceOf(BadCredentialsException.class);
+    }
+
+    @Test
+    void anOutageOfTheDatabaseIsNotAWrongPassword() {
+        account("admin", "default", "ACTIVE", "nx-admin");
+        when(users.findById("admin")).thenThrow(new IllegalStateException("no connection"));
+        for (int i = 0; i < 20; i++) {
+            String password = "guess " + i;
+            assertThatThrownBy(() -> authenticate("admin", password)).isInstanceOf(IllegalStateException.class);
+        }
+    }
+
+    @Test
+    void afterTenWrongPasswordsTheNextIsNotChecked() {
+        account("admin", "default", "ACTIVE", "nx-admin");
+        for (int i = 0; i < 10; i++) {
+            String password = "guess " + i;
+            assertThatThrownBy(() -> authenticate("admin", password)).isInstanceOf(BadCredentialsException.class);
+        }
+
+        assertThatThrownBy(() -> authenticate("admin", LOCAL_PASSWORD)).isInstanceOf(TooManyLoginAttemptsException.class);
     }
 
     @Test

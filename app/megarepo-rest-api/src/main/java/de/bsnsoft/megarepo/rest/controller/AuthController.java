@@ -4,8 +4,6 @@ import de.bsnsoft.megarepo.rest.dto.security.LoginRequest;
 import de.bsnsoft.megarepo.rest.dto.security.TokenResponse;
 import de.bsnsoft.megarepo.security.auth.GuestAuthenticationToken;
 import de.bsnsoft.megarepo.security.auth.JwtTokenProvider;
-import de.bsnsoft.megarepo.security.auth.ratelimit.LoginRateLimiter;
-import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.authentication.AuthenticationProvider;
@@ -28,52 +26,30 @@ public class AuthController {
 
     private final AuthenticationProvider authenticationProvider;
     private final JwtTokenProvider jwtTokenProvider;
-    private final LoginRateLimiter rateLimiter;
 
     public AuthController(
             AuthenticationProvider authenticationProvider,
-            JwtTokenProvider jwtTokenProvider,
-            LoginRateLimiter rateLimiter) {
+            JwtTokenProvider jwtTokenProvider) {
         this.authenticationProvider = authenticationProvider;
         this.jwtTokenProvider = jwtTokenProvider;
-        this.rateLimiter = rateLimiter;
     }
 
     @PostMapping("/login")
-    public ResponseEntity<TokenResponse> login(
-            @Valid @RequestBody LoginRequest request, HttpServletRequest httpRequest) {
-        String clientIp = resolveClientIp(httpRequest);
+    public ResponseEntity<TokenResponse> login(@Valid @RequestBody LoginRequest request) {
+        Authentication authentication = authenticationProvider.authenticate(
+                new UsernamePasswordAuthenticationToken(request.username(), request.password()));
 
-        try {
-            Authentication authentication = authenticationProvider.authenticate(
-                    new UsernamePasswordAuthenticationToken(request.username(), request.password()));
-
-            // The API knows no guest, so a session as "anonymous" would only collect 401s.
-            if (GuestAuthenticationToken.isGuestName(authentication.getName())) {
-                throw new BadCredentialsException("The account of anonymous access cannot log in");
-            }
-
-            // Successful login — clear any tracked failures for this IP
-            rateLimiter.clearFailures(clientIp);
-
-            Set<String> roles = authentication.getAuthorities().stream()
-                    .map(auth -> auth.getAuthority().replace("ROLE_", ""))
-                    .collect(Collectors.toSet());
-
-            String token = jwtTokenProvider.generateAccessToken(authentication.getName(), roles);
-            return ResponseEntity.ok(new TokenResponse(token));
-        } catch (BadCredentialsException e) {
-            rateLimiter.recordFailure(clientIp);
-            throw e;
+        // The API knows no guest, so a session as "anonymous" would only collect 401s.
+        if (GuestAuthenticationToken.isGuestName(authentication.getName())) {
+            throw new BadCredentialsException("The account of anonymous access cannot log in");
         }
-    }
 
-    private String resolveClientIp(HttpServletRequest request) {
-        String forwarded = request.getHeader("X-Forwarded-For");
-        if (forwarded != null && !forwarded.isBlank()) {
-            return forwarded.split(",")[0].trim();
-        }
-        return request.getRemoteAddr();
+        Set<String> roles = authentication.getAuthorities().stream()
+                .map(auth -> auth.getAuthority().replace("ROLE_", ""))
+                .collect(Collectors.toSet());
+
+        String token = jwtTokenProvider.generateAccessToken(authentication.getName(), roles);
+        return ResponseEntity.ok(new TokenResponse(token));
     }
 
     @PostMapping("/refresh")

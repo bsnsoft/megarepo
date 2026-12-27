@@ -15,6 +15,7 @@ import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.database.repository.UserJpaRepository;
 import de.bsnsoft.megarepo.format.docker.DockerAssets;
 import de.bsnsoft.megarepo.format.docker.DockerComponents;
+import de.bsnsoft.megarepo.format.docker.DockerGroup;
 import de.bsnsoft.megarepo.format.docker.DockerProperties;
 import de.bsnsoft.megarepo.format.docker.DockerProxy;
 import de.bsnsoft.megarepo.format.docker.DockerRequestHandler;
@@ -554,7 +555,7 @@ class AnonymousAccessAuthorizationTest {
         @Bean
         AuthController authController(
                 AuthenticationProvider provider, JwtTokenProvider tokenProvider, LoginRateLimiter rateLimiter) {
-            return new AuthController(provider, tokenProvider, rateLimiter);
+            return new AuthController(provider, tokenProvider);
         }
 
         @Bean
@@ -586,7 +587,8 @@ class AnonymousAccessAuthorizationTest {
                     blobStoreManager,
                     tokenProvider,
                     provider,
-                    mock(DownloadTracker.class));
+                    mock(DownloadTracker.class),
+                    mock(DockerGroup.class));
             var formats = new FormatRegistry();
             formats.register(plugin("raw", rawHandler));
             formats.register(plugin("docker", dockerHandler));

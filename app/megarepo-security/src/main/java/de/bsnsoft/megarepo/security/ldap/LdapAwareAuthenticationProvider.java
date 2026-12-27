@@ -3,6 +3,7 @@ package de.bsnsoft.megarepo.security.ldap;
 import de.bsnsoft.megarepo.core.security.UserStatus;
 import de.bsnsoft.megarepo.database.entity.UserEntity;
 import de.bsnsoft.megarepo.database.repository.UserJpaRepository;
+import de.bsnsoft.megarepo.security.auth.ratelimit.LoginRateLimiter;
 import org.springframework.security.authentication.AuthenticationProvider;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -33,14 +34,17 @@ public class LdapAwareAuthenticationProvider implements AuthenticationProvider {
     private final UserJpaRepository userJpaRepository;
     private final PasswordEncoder passwordEncoder;
     private final LdapAuthenticationService ldapAuthenticationService;
+    private final LoginRateLimiter rateLimiter;
 
     public LdapAwareAuthenticationProvider(
             UserJpaRepository userJpaRepository,
             PasswordEncoder passwordEncoder,
-            LdapAuthenticationService ldapAuthenticationService) {
+            LdapAuthenticationService ldapAuthenticationService,
+            LoginRateLimiter rateLimiter) {
         this.userJpaRepository = userJpaRepository;
         this.passwordEncoder = passwordEncoder;
         this.ldapAuthenticationService = ldapAuthenticationService;
+        this.rateLimiter = rateLimiter;
     }
 
     @Override
@@ -48,6 +52,20 @@ public class LdapAwareAuthenticationProvider implements AuthenticationProvider {
         String username = authentication.getName();
         String password = authentication.getCredentials().toString();
 
+        LoginRateLimiter.Attempt attempt = rateLimiter.attempt(username, password);
+        try {
+            Authentication authenticated = check(username, password);
+            attempt.succeeded(authenticated.getName());
+            return authenticated;
+        } catch (AuthenticationException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            attempt.undecided();
+            throw e;
+        }
+    }
+
+    private Authentication check(String username, String password) {
         // 1. A local account is authenticated against the local database only
         Optional<UserEntity> localUser = userJpaRepository.findById(username);
         if (localUser.isPresent()) {
