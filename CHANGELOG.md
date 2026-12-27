@@ -45,6 +45,13 @@
 - **The health check looks at the directories in use** — it checked a path from the
   configuration. It is `DOWN` if the blob store of any hosted or proxy repository is
   missing or not writable, and lists the directories for administrators.
+- **Restoring a backup by the documentation lost the artifacts** — the archive of
+  `tools/backup.sh` was unpacked one level too deep, so every download answered 404.
+  Script and instructions fit together now, and have been tested by restoring into an
+  empty environment. `backup.sh -c docker-compose.prod.yml` backs up a Compose
+  installation, which it could not do before, and a missing data directory is an error
+  instead of a backup without artifacts. **If you use the script, check its result
+  after the update.**
 
 ### Changed
 - **MegaRepo refuses to start on a database of a newer version** and says how to go on.
