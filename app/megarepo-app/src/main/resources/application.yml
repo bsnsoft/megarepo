@@ -33,6 +33,12 @@ spring:
     enabled: true
     locations: classpath:db/migration
     placeholder-replacement: false
+    # Refuse to start on a database that a newer version has migrated (Flyway's own
+    # default is "*:future", which lets it pass). See SchemaVersionGuard.
+    ignore-migration-patterns: ""
+    # Released migrations only ever get higher numbers. A database with a gap comes from
+    # a development branch and is not repaired silently.
+    out-of-order: false
   http:
     converters:
       # Spring Boot 4 defaults to Jackson 3 (tools.jackson). The code base still uses

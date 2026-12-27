@@ -36,6 +36,11 @@
 - **Helm: `springConfig` takes effect** — it was mounted where Spring Boot does not
   look for it.
 
+### Changed
+- **MegaRepo refuses to start on a database of a newer version** and says how to go on.
+  An older image used to start after a failed upgrade and work with tables it does not
+  know. This protects from 0.11.0 on; earlier versions only log a warning.
+
 ### Security
 - **An uploaded page cannot take over a session** — artifacts are served from the same
   origin as the web UI. A script in an uploaded HTML file could therefore read the
