@@ -128,8 +128,11 @@ class Lab:
         d = self.directory
         if not (d / "ca.crt").exists():
             sh("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "30", "-keyout", d / "ca.key",
-               "-out", d / "ca.crt", "-subj", "/CN=Environment Test CA")
-        (d / "names.cnf").write_text("subjectAltName=" + ",".join(f"DNS:{n}" for n in names))
+               "-out", d / "ca.crt", "-subj", "/CN=Environment Test CA", "-addext", "keyUsage=critical,keyCertSign,cRLSign",
+               "-addext", "basicConstraints=critical,CA:TRUE", "-addext", "subjectKeyIdentifier=hash")
+        # Python 3.13 and newer insist on everything the standard for certificates wants to be in them.
+        (d / "names.cnf").write_text("subjectAltName=" + ",".join(f"DNS:{n}" for n in names)
+                                     + "\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid\n")
         sh("openssl", "req", "-newkey", "rsa:2048", "-nodes", "-keyout", d / "server.key", "-out", d / "server.csr",
            "-subj", f"/CN={names[0]}")
         sh("openssl", "x509", "-req", "-in", d / "server.csr", "-CA", d / "ca.crt", "-CAkey", d / "ca.key",
