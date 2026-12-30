@@ -2,8 +2,12 @@ package de.bsnsoft.megarepo.app.config;
 
 import java.time.Duration;
 
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.autoconfigure.web.WebProperties;
 import org.springframework.boot.tomcat.servlet.TomcatServletWebServerFactory;
 import org.springframework.boot.web.server.WebServerFactoryCustomizer;
+import org.springframework.boot.webmvc.autoconfigure.error.ErrorViewResolver;
+import org.springframework.boot.webmvc.error.ErrorAttributes;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.CacheControl;
@@ -30,6 +34,12 @@ public class WebConfig implements WebMvcConfigurer {
             // a Tomcat thread indefinitely waiting for valid HTTP input.
             connector.setProperty("connectionTimeout", "10000");
         });
+    }
+
+    @Bean
+    public ErrorPage errorPage(
+            ErrorAttributes attributes, WebProperties webProperties, ObjectProvider<ErrorViewResolver> views) {
+        return new ErrorPage(attributes, webProperties.getError(), views.orderedStream().toList());
     }
 
     @Override
