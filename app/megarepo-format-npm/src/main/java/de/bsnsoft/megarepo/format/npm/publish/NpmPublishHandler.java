@@ -90,9 +90,14 @@ public class NpmPublishHandler {
             return publish(repo, packageName, request, tarballs);
         } catch (IOException e) {
             return unreadable(packageName, e);
-        } catch (IllegalArgumentException | DataIntegrityViolationException e) {
-            log.error("Failed to process npm publish for package={}: {}", packageName, e.getMessage());
+        } catch (IllegalArgumentException e) {
+            log.warn("Failed to process npm publish for package={}: {}", packageName, e.getMessage());
             return new ErrorResponse(400, "Invalid publish payload: " + e.getMessage());
+        } catch (DataIntegrityViolationException e) {
+            // The message is a statement of the database, which is not for the client.
+            log.error("Failed to process npm publish for package={}: {}", packageName, e.getMessage());
+            return new ErrorResponse(400, "Invalid publish payload: a value in it cannot be stored, "
+                    + "because it is too long for example");
         } catch (RuntimeException e) {
             // The blob stores wrap what goes wrong while they copy
             if (e.getCause() instanceof JsonProcessingException malformed) {
