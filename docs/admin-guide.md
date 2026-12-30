@@ -619,7 +619,7 @@ spring:
 ```yaml
 megarepo:
   license:
-    path: ./megarepo.license   # or set MEGAREPO_LICENSE_PATH
+    path: /etc/megarepo/megarepo.license   # or set MEGAREPO_LICENSE_PATH
 ```
 
 ---
@@ -769,6 +769,9 @@ After 10 different wrong passwords for an account from one address within 15 min
 ones from there are not checked any more but answered with **429** and `Retry-After`. This covers
 every way to send a password: the login page, Basic authentication (Maven, npm, pip, `curl`) and
 `docker login`. If an address tries many accounts, or an account is tried from many addresses, 3
+A license that is uploaded in the web UI is stored as `megarepo.license` in the data directory. It
+can be somewhere else:
+
 are enough.
 
 - **Nobody can lock an account.** Other addresses are not affected. An address the account has

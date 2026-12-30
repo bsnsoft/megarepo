@@ -35,6 +35,8 @@
   checksums in the headers, as every server that speaks S3 can read it.
 - **Blocked paths of a proxy repository** — a list that was changed together with the other settings of the
   repository, or by another instance, took effect after the next restart only.
+- **The license is still there after an update of the container** — it was stored beside the program, which is
+  not on a volume. It is in the data directory now. One that is still in the old place counts as before.
 - **More than 50 downloads at once from S3** — the next ones waited for ten seconds and were answered
   with 500.
 
