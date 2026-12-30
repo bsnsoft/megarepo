@@ -59,6 +59,19 @@ class ClientErrorsEndToEndTest extends HostedRepositoryTestBase {
         assertThat(missing.body()).contains("\"detail\":\"This needs a login, and the request contains none\"");
     }
 
+    /** Docker prints the whole body if it has any other type. */
+    @Test
+    @DisplayName("Docker gets application/json")
+    void dockerErrorType() throws Exception {
+        createHosted("errors-docker", "docker", Map.of());
+
+        var refusal = putAs("errors-docker/v2/app/manifests/1.0", "Authorization", basic("admin", "wrong"));
+
+        assertThat(refusal.statusCode()).isEqualTo(401);
+        assertThat(refusal.headers().firstValue("Content-Type")).contains("application/json");
+        assertThat(refusal.body()).contains("\"errors\":[{");
+    }
+
     /** dotnet prints no body. Without this header, "409 (Conflict)" was all there was to see. */
     @Test
     @DisplayName("NuGet clients are told the reason in the one place where they look")
@@ -72,7 +85,7 @@ class ClientErrorsEndToEndTest extends HostedRepositoryTestBase {
         assertThat(putAs(push, "no package".getBytes(), "Authorization", authorization()))
                 .satisfies(warns(400, "Invalid NuGet package"));
         assertThat(putAs(push, nupkg("Errors.Demo", "2.0.0"), "X-NuGet-ApiKey", "expired", "X-NuGet-Session-Id", "1"))
-                .satisfies(warns(401, "The user name or password is wrong, the token is no longer valid"));
+                .satisfies(warns(401, "The token is no longer valid"));
         assertThat(putAs("errors-login/file", "Authorization", basic("admin", "wrong")).headers().map())
                 .as("others").doesNotContainKey("X-NuGet-Warning");
     }
