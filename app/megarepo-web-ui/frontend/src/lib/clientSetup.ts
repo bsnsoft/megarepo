@@ -88,7 +88,7 @@ export function installGuides(repository: Repository, context: SetupContext): Gu
           snippets:
             kindOf(repository) === 'hosted'
               ? [mavenRepository(repository, context), mavenLogin(repository, context)]
-              : [mavenSettings(repository, context)],
+              : [mavenSettings(repository, context), MAVEN_SNAPSHOTS],
           note: kindOf(repository) === 'hosted' && insecure ? INSECURE_MAVEN : undefined,
         },
         { id: 'gradle', label: 'Gradle', snippets: [gradleRepository(repository, context)] },
@@ -435,6 +435,26 @@ function mavenSettings(repository: Repository, context: SetupContext): Snippet {
 </settings>`,
   };
 }
+
+/** A mirror gets only those requests that Maven would send anyway, and Maven Central has no snapshots. */
+const MAVEN_SNAPSHOTS: Snippet = {
+  title: 'Also in <settings>, if you use SNAPSHOT versions',
+  code: `<profiles>
+  <profile>
+    <id>snapshots</id>
+    <repositories>
+      <repository>
+        <id>central</id>
+        <url>https://repo.maven.apache.org/maven2</url>
+        <snapshots><enabled>true</enabled></snapshots>
+      </repository>
+    </repositories>
+  </profile>
+</profiles>
+<activeProfiles>
+  <activeProfile>snapshots</activeProfile>
+</activeProfiles>`,
+};
 
 function mavenRepository(repository: Repository, context: SetupContext): Snippet {
   return {

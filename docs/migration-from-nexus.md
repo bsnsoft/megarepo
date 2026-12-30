@@ -363,6 +363,23 @@ Replace Nexus URLs with MegaRepo URLs. The `/repository/{name}/` path pattern is
       <password>s3curePassw0rd</password>
     </server>
   </servers>
+
+  <!-- Without this, Maven does not even ask for SNAPSHOT versions -->
+  <profiles>
+    <profile>
+      <id>snapshots</id>
+      <repositories>
+        <repository>
+          <id>central</id>
+          <url>https://repo.maven.apache.org/maven2</url>
+          <snapshots><enabled>true</enabled></snapshots>
+        </repository>
+      </repositories>
+    </profile>
+  </profiles>
+  <activeProfiles>
+    <activeProfile>snapshots</activeProfile>
+  </activeProfiles>
 </settings>
 ```
 
