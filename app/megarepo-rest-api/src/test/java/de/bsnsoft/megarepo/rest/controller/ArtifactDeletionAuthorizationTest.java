@@ -397,11 +397,9 @@ class ArtifactDeletionAuthorizationTest {
                 RepositoryJpaRepository repositoryRepo,
                 BlobStoreJpaRepository blobStoreRepo,
                 GroupMemberJpaRepository groupMemberRepo,
-                ComponentJpaRepository componentRepo,
-                AssetJpaRepository assetRepo,
                 FormatRegistry formatRegistry) {
             return new RepositoryController(
-                    repositoryRepo, blobStoreRepo, groupMemberRepo, componentRepo, assetRepo, formatRegistry,
+                    repositoryRepo, blobStoreRepo, groupMemberRepo, TestSizes.empty(), formatRegistry,
                     new RepositoryAccess(mock(AccessData.class), null, null, null),
                     mock(UpstreamAvailability.class), mock(ProxySettingsValidator.class));
         }

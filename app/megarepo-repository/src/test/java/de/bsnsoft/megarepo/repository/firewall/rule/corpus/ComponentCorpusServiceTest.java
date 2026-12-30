@@ -15,7 +15,6 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
-import org.springframework.data.domain.Pageable;
 
 import java.time.Duration;
 import java.util.ArrayList;
@@ -89,7 +88,7 @@ class ComponentCorpusServiceTest {
             assertThat(service.corpus().size()).isEqualTo(1);
         }
 
-        verify(components, never()).findAllByIdNotNull(any(Pageable.class));
+        verify(components, never()).findNext(any(), any());
     }
 
     @Test
@@ -117,7 +116,7 @@ class ComponentCorpusServiceTest {
         // "not loaded yet" is a request to come back later.
         assertThat(corpus.isEmpty()).isTrue();
         assertThat(corpus.neverLoaded()).isFalse();
-        verify(components, never()).findAllByIdNotNull(any(Pageable.class));
+        verify(components, never()).findNext(any(), any());
     }
 
     @Test
@@ -127,7 +126,7 @@ class ComponentCorpusServiceTest {
         for (int i = 0; i < 50; i++) {
             fullPage.add(component(PROXY_REPOSITORY, "package-" + i, "1.0.0"));
         }
-        when(components.findAllByIdNotNull(any(Pageable.class))).thenReturn(fullPage);
+        when(components.findNext(any(), any())).thenReturn(fullPage);
 
         ComponentCorpusService service = service(new ComponentCorpusProperties(
                 true, Duration.ofMinutes(30), 50, 1000L));
@@ -156,7 +155,7 @@ class ComponentCorpusServiceTest {
     }
 
     private void givenComponents(ComponentEntity... entities) {
-        when(components.findAllByIdNotNull(any(Pageable.class))).thenReturn(List.of(entities));
+        when(components.findNext(any(), any())).thenReturn(List.of(entities));
     }
 
     private static ComponentEntity component(UUID repositoryId, String name, String version) {

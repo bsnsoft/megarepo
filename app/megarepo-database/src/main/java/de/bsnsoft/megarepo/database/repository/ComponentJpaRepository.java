@@ -1,6 +1,7 @@
 package de.bsnsoft.megarepo.database.repository;
 
 import de.bsnsoft.megarepo.database.entity.ComponentEntity;
+import org.springframework.data.domain.Limit;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -133,17 +134,16 @@ public interface ComponentJpaRepository extends JpaRepository<ComponentEntity, U
     List<ComponentEntity> findHostedNpmWithoutManifest(@Param("after") UUID after, @Param("limit") int limit);
 
     /**
-     * Paged scan for the CPE/purl comparison report.
+     * The components after an id, in the order of their ids, to go through all of them.
      *
-     * <p>Returns a {@link List} rather than a {@link Page} on purpose: Spring
-     * Data issues a {@code COUNT(*)} alongside every full {@code Page}, and the
-     * report walks the whole table. On a large instance that would be one
-     * sequential count per batch for a total this caller does not need — it
-     * stops when a batch comes back short. The {@code IdNotNull} predicate is
-     * always true and exists only because a derived query needs one.
+     * <p>Not by numbered pages: for each of them the database reads all pages before it again, which
+     * takes a hundred times as long for ten times as many components.
      */
-    List<ComponentEntity> findAllByIdNotNull(Pageable pageable);
+    @Query("SELECT c FROM ComponentEntity c WHERE c.id > :after ORDER BY c.id")
+    List<ComponentEntity> findNext(@Param("after") UUID after, Limit limit);
 
-    /** The same scan restricted to a set of repositories. */
-    List<ComponentEntity> findAllByRepositoryIdIn(List<UUID> repositoryIds, Pageable pageable);
+    /** The same restricted to a set of repositories. */
+    @Query("SELECT c FROM ComponentEntity c WHERE c.repositoryId IN :repositoryIds AND c.id > :after ORDER BY c.id")
+    List<ComponentEntity> findNext(
+            @Param("repositoryIds") List<UUID> repositoryIds, @Param("after") UUID after, Limit limit);
 }

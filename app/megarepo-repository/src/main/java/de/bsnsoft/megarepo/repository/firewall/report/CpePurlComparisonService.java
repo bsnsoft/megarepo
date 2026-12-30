@@ -16,9 +16,7 @@ import de.bsnsoft.megarepo.repository.firewall.identity.PurlBuilder;
 import de.bsnsoft.megarepo.repository.firewall.identity.VersionSchemes;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.data.domain.PageRequest;
-import org.springframework.data.domain.Pageable;
-import org.springframework.data.domain.Sort;
+import org.springframework.data.domain.Limit;
 import org.springframework.stereotype.Service;
 
 import java.time.Duration;
@@ -32,6 +30,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.UUID;
 
 /**
  * Runs both vulnerability matching methods over the stored components and
@@ -124,14 +123,15 @@ public class CpePurlComparisonService {
 
         boolean truncated = false;
         int pageSize = effective.pageSize();
-        int pageIndex = 0;
+        UUID last = new UUID(0, 0);
         long scanned = 0;
         while (scanned < effective.maxComponents()) {
-            List<ComponentEntity> page = loadPage(effective, pageIndex, pageSize);
+            List<ComponentEntity> page = loadPage(effective, last, pageSize);
             if (page.isEmpty()) {
                 break;
             }
             boolean lastPage = page.size() < pageSize;
+            last = page.getLast().getId();
 
             long remaining = effective.maxComponents() - scanned;
             if (page.size() > remaining) {
@@ -141,7 +141,6 @@ public class CpePurlComparisonService {
 
             compare(page, accumulator);
             scanned += page.size();
-            pageIndex++;
 
             if (lastPage) {
                 break;
@@ -176,14 +175,11 @@ public class CpePurlComparisonService {
                 notes(summary, effective, truncated));
     }
 
-    private List<ComponentEntity> loadPage(
-            ComparisonReportRequest request, int pageIndex, int pageSize) {
-        // Sorted by primary key so paging is stable even if components are being
-        // written while the report runs.
-        Pageable pageable = PageRequest.of(pageIndex, pageSize, Sort.by(Sort.Direction.ASC, "id"));
+    private List<ComponentEntity> loadPage(ComparisonReportRequest request, UUID after, int pageSize) {
+        // By primary key, so that components written while the report runs do not move others.
         return request.repositoryIds().isEmpty()
-                ? components.findAllByIdNotNull(pageable)
-                : components.findAllByRepositoryIdIn(request.repositoryIds(), pageable);
+                ? components.findNext(after, Limit.of(pageSize))
+                : components.findNext(request.repositoryIds(), after, Limit.of(pageSize));
     }
 
     private void compare(List<ComponentEntity> batch, Accumulator accumulator) {

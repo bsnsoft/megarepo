@@ -66,6 +66,11 @@
   by a pattern, MegaRepo loaded all entries of the repository at once.
 - NuGet search: a term that only matches a version, such as `2.0`, returns the package with all of its
   versions and the right latest one, not only with those that match.
+- With many artifacts, the pages of the web UI and `/actuator/prometheus` answer sooner. The numbers and
+  sizes of the repositories are counted with one query instead of three for each of them. If that takes
+  long, the figures are used again for up to a minute, so they can be that old. The list of names for
+  the repository firewall, which is built at every start and every half hour, is read in one pass; the time
+  for it grew with the square of the number of components.
 
 ## 0.12.0 (2026-12-27)
 

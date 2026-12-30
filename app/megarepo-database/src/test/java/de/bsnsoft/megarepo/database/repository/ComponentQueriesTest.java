@@ -8,10 +8,12 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.data.domain.Limit;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
@@ -92,6 +94,26 @@ class ComponentQueriesTest {
         assertThat(names).containsExactlyInAnyOrder("My_Package", "my.package");
         assertThat(assets.findByComponentNames(repository, names)).extracting(AssetEntity::getPath)
                 .containsExactlyInAnyOrder("packages/My_Package-1.0.tar.gz", "packages/my.package-2.0.tar.gz");
+    }
+
+    @Test
+    @DisplayName("page by page, each component once, even if some are deleted on the way")
+    void everyComponentOnce() {
+        for (int i = 0; i < 25; i++) {
+            component(repository, null, "c" + i, "1.0", 1);
+        }
+        component(other, null, "c", "1.0", 1);
+        var names = new ArrayList<String>();
+        var last = new UUID(0, 0);
+        for (var page = components.findNext(List.of(repository), last, Limit.of(10)); !page.isEmpty();
+                page = components.findNext(List.of(repository), last, Limit.of(10))) {
+            page.forEach(component -> names.add(component.getName()));
+            last = page.getLast().getId();
+            jdbcTemplate.update("DELETE FROM components WHERE id = ?", last);
+        }
+
+        assertThat(names).hasSize(25).doesNotHaveDuplicates();
+        assertThat(components.findNext(new UUID(0, 0), Limit.of(100))).hasSize(25 - 3 + 1);
     }
 
     private UUID repository(String name) {

@@ -53,17 +53,6 @@ public interface AssetJpaRepository extends JpaRepository<AssetEntity, UUID> {
             + "ORDER BY a.lastModified DESC")
     List<String> findNewestBlobRefs(@Param("blobStoreName") String blobStoreName, Limit limit);
 
-    @Query("SELECT COALESCE(SUM(a.size), 0) FROM AssetEntity a")
-    long sumTotalSize();
-
-    @Query("SELECT COUNT(a) FROM AssetEntity a WHERE a.repositoryId IN "
-            + "(SELECT r.id FROM RepositoryEntity r WHERE r.blobStoreName = :blobStoreName)")
-    long countByBlobStoreName(@Param("blobStoreName") String blobStoreName);
-
-    @Query("SELECT COALESCE(SUM(a.size), 0) FROM AssetEntity a WHERE a.repositoryId IN "
-            + "(SELECT r.id FROM RepositoryEntity r WHERE r.blobStoreName = :blobStoreName)")
-    long sumSizeByBlobStoreName(@Param("blobStoreName") String blobStoreName);
-
     /** The first assets of a repository in path order; continue with {@link #findNextByPath}. */
     List<AssetEntity> findByRepositoryIdOrderByPath(UUID repositoryId, Limit limit);
 
