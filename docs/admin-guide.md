@@ -346,7 +346,10 @@ megarepo:
     queue-capacity: 10000 # entries that may wait to be written
 ```
 
-Downloads, uploads, deletions and proxy fetches are recorded in the table `audit_log`. The
+Downloads, uploads, deletions and proxy fetches are recorded in the table `audit_log`. So are
+requests with `HEAD`, by which build tools ask whether a file is there or has changed: they have an
+action of their own, `HEAD`, and no size, since nothing was sent. Until 0.12.0 they were recorded as
+downloads. The
 task "Purge old audit log entries" deletes entries older than `retention-days`
 (`MEGAREPO_AUDIT_RETENTION_DAYS`) every day at 04:00 UTC, and not before 24 hours have
 passed since the installation or upgrade that introduced it.
@@ -1052,7 +1055,7 @@ A cleanup policy deletes the files that meet all of its criteria:
 | Criterion | Deletes |
 |---|---|
 | `lastBlobUpdated` | what was stored more than this many days ago |
-| `lastDownloaded` | what has not been downloaded for this many days, or was never downloaded and is that old |
+| `lastDownloaded` | what has not been downloaded for this many days, or was never downloaded and is that old. A `HEAD` request counts: a client that already has the file only asks whether it is still current |
 | `releaseType` | only `RELEASES` or only `PRERELEASES` |
 | `retainNVersions` | what is not among this many newest versions of a component. Selects nothing in Docker repositories |
 | `regex` | files whose whole path matches the regular expression |
@@ -1690,8 +1693,9 @@ docker compose logs -f megarepo
 
 ### Metrics
 
-The `/api/v1/metrics` endpoint provides repository and system metrics for monitoring dashboards.
-For Prometheus and Grafana, see [monitoring.md](monitoring.md).
+The `/api/v1/metrics` endpoint provides repository and system metrics for monitoring dashboards, and
+`/api/v1/metrics/throughput?window=60` the downloads, uploads and proxy fetches of the last 60 minutes,
+from the audit log. For Prometheus and Grafana, see [monitoring.md](monitoring.md).
 
 ---
 

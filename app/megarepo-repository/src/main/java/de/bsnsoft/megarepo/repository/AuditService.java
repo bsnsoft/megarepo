@@ -51,6 +51,15 @@ public class AuditService {
         add("DOWNLOAD", user, repo, path, null, format, size, ip, durationMs);
     }
 
+    /**
+     * A client has asked with HEAD whether a file is there, or has changed. No content was sent, so
+     * this is not a download. It needs the same permission as one, though, which is why {@code
+     * RepositoryPermissionPreview} has to know about it.
+     */
+    public void logHead(String user, String repo, String path, String format, String ip, long durationMs) {
+        add("HEAD", user, repo, path, null, format, null, ip, durationMs);
+    }
+
     public void logUpload(String user, String repo, String path, String format, long size, String ip) {
         add("UPLOAD", user, repo, path, null, format, size, ip, null);
     }
@@ -69,10 +78,6 @@ public class AuditService {
             String ip,
             long durationMs) {
         add("PROXY_FETCH", user, repo, path, sourceUrl, format, size, ip, durationMs);
-    }
-
-    public void logCacheHit(String user, String repo, String path, String format, String ip) {
-        add("CACHE_HIT", user, repo, path, null, format, null, ip, null);
     }
 
     /**

@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+- **A `HEAD` request is not a download any more** in the audit log, the live view and
+  `GET /api/v1/metrics/throughput`. Build tools ask that way whether a file has changed, and each time
+  counted as a download of the whole file. Such requests are recorded with the action `HEAD`. The
+  preview of repository permissions still includes them, because they need the permission to read, and
+  they still count as use for cleanup policies. Entries from before the upgrade stay as they are.
+- `GET /api/v1/metrics/throughput` has no field `cacheHitRatio` any more. It was always 0. The counters
+  for Prometheus have the numbers, see [docs/monitoring.md](docs/monitoring.md).
+
 ## 0.12.0 (2026-12-27)
 
 Before upgrading, read [Breaking Changes](docs/upgrade-guide.md#breaking-changes) in the upgrade guide.

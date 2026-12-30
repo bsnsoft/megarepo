@@ -20,6 +20,7 @@ import type { AuditLogXO, Repository } from '../../types/api';
 /** What the server records; see AuditService. */
 const ACTIONS: Record<string, { label: string; variant: BadgeVariant }> = {
   DOWNLOAD: { label: 'Download', variant: 'default' },
+  HEAD: { label: 'Check without download', variant: 'default' },
   UPLOAD: { label: 'Upload', variant: 'success' },
   DELETE: { label: 'Delete', variant: 'danger' },
   PROXY_FETCH: { label: 'Fetched from upstream', variant: 'info' },

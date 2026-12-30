@@ -254,15 +254,17 @@ public class RepositoryRouter {
         writeResponse(formatResponse, request, response);
 
         if (formatResponse instanceof ContentResponse content) {
-            if (!"HEAD".equalsIgnoreCase(request.getMethod())) {
-                RepositoryMetrics.countDownload();
-            }
             long durationMs = System.currentTimeMillis() - startTime;
             String user = currentUser(request);
             String ip = clientIp(request);
-            auditService.logDownload(user, repo.name(), path, repo.format(), content.contentLength(), ip, durationMs);
-            activityBroadcaster.broadcast(new ActivityEvent(
-                    Instant.now(), user, "DOWNLOAD", repo.name(), path, repo.format(), content.contentLength(), durationMs, null));
+            if ("HEAD".equalsIgnoreCase(request.getMethod())) {
+                auditService.logHead(user, repo.name(), path, repo.format(), ip, durationMs);
+            } else {
+                RepositoryMetrics.countDownload();
+                auditService.logDownload(user, repo.name(), path, repo.format(), content.contentLength(), ip, durationMs);
+                activityBroadcaster.broadcast(new ActivityEvent(
+                        Instant.now(), user, "DOWNLOAD", repo.name(), path, repo.format(), content.contentLength(), durationMs, null));
+            }
 
             // Repository firewall observation — AUDIT (osTicket #155155).
             //

@@ -89,23 +89,15 @@ public class MetricsService {
         long downloads = auditLogJpaRepository.countByActionAndTimestampAfter("DOWNLOAD", since);
         long uploads = auditLogJpaRepository.countByActionAndTimestampAfter("UPLOAD", since);
         long proxyFetches = auditLogJpaRepository.countByActionAndTimestampAfter("PROXY_FETCH", since);
-        long cacheHits = auditLogJpaRepository.countByActionAndTimestampAfter("CACHE_HIT", since);
 
         long bytesDownloaded = auditLogJpaRepository.sumSizeByActionAndTimestampAfter("DOWNLOAD", since);
         long bytesUploaded = auditLogJpaRepository.sumSizeByActionAndTimestampAfter("UPLOAD", since);
-
-        double cacheHitRatio = 0.0;
-        long totalCacheRequests = cacheHits + proxyFetches;
-        if (totalCacheRequests > 0) {
-            cacheHitRatio = (double) cacheHits / totalCacheRequests;
-        }
 
         return new ThroughputMetrics(
                 downloads / minutes,
                 uploads / minutes,
                 proxyFetches / minutes,
                 bytesDownloaded,
-                bytesUploaded,
-                cacheHitRatio);
+                bytesUploaded);
     }
 }

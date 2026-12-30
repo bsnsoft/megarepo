@@ -16,8 +16,8 @@ import org.springframework.stereotype.Service;
 
 import java.time.Duration;
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -29,13 +29,16 @@ import java.util.stream.Collectors;
  * Who would lose access if repository permissions were enforced now.
  *
  * <p>Compares what accounts have done lately, according to the audit log, with what their
- * roles allow. The audit log knows downloads, uploads and deletions; looking around in the web
- * UI and changing repositories is not in it.
+ * roles allow. The audit log knows downloads, HEAD requests, uploads and deletions; looking around
+ * in the web UI and changing repositories is not in it.
  */
 @Service
 public class RepositoryPermissionPreview {
 
     public static final Duration PERIOD = Duration.ofDays(30);
+
+    /** Both need the permission to read. Some accounts only ever ask whether a file is there. */
+    private static final Set<String> READS = Set.of("DOWNLOAD", "HEAD");
 
     /**
      * Something an account has done and may not be able to do any more.
@@ -53,7 +56,13 @@ public class RepositoryPermissionPreview {
             RepositoryAction permission,
             long requests,
             Instant lastAt,
-            boolean certain) {}
+            boolean certain) {
+
+        private Loss and(Loss other) {
+            return new Loss(userId, guest, repository, format, permission, requests + other.requests,
+                    lastAt.isAfter(other.lastAt) ? lastAt : other.lastAt, certain);
+        }
+    }
 
     /**
      * @param since the start of the period
@@ -95,31 +104,35 @@ public class RepositoryPermissionPreview {
                 .filter(AnonymousAccessSettingsEntity::isEnabled)
                 .map(AnonymousAccessSettingsEntity::getUserId);
 
-        List<Loss> losses = new ArrayList<>();
+        // Downloads and HEAD requests are counted separately, and lack the same permission.
+        Map<List<Object>, Loss> losses = new HashMap<>();
         for (AccountActivity activity : auditLogRepository.summarizeActivitySince(since)) {
             RepositoryEntity repository = repositories.get(activity.getRepository());
             String userId = activity.getUserId();
             boolean guest = GuestAuthenticationToken.isGuestName(userId);
-            if (repository == null || (guest && (guestAccount.isEmpty() || !"DOWNLOAD".equals(activity.getAction())))) {
+            if (repository == null || (guest && (guestAccount.isEmpty() || !READS.contains(activity.getAction())))) {
                 continue; // Not possible today either.
             }
             Optional<Set<String>> roles = guest
                     ? Optional.of(rolesOfGuest(guestAccount.get()))
                     : accessData.account(userId).map(Account::roles); // Empty if it cannot log in any more.
-            roles.flatMap(ids -> loss(activity, repository, ids, guest)).ifPresent(losses::add);
+            roles.flatMap(ids -> loss(activity, repository, ids, guest)).ifPresent(loss ->
+                    losses.merge(List.of(loss.userId(), loss.repository(), loss.permission()), loss, Loss::and));
         }
-        losses.sort(Comparator.comparing(Loss::userId)
-                .thenComparing(Loss::repository)
-                .thenComparing(Loss::permission));
+        List<Loss> sorted = losses.values().stream()
+                .sorted(Comparator.comparing(Loss::userId)
+                        .thenComparing(Loss::repository)
+                        .thenComparing(Loss::permission))
+                .toList();
 
         Instant oldest = auditLogRepository.findOldestTimestamp().orElseGet(Instant::now);
-        return new Preview(since, oldest.isAfter(since) ? oldest : null, losses);
+        return new Preview(since, oldest.isAfter(since) ? oldest : null, sorted);
     }
 
     private Optional<Loss> loss(AccountActivity activity, RepositoryEntity repository, Set<String> roles, boolean guest) {
         boolean certain = true;
         RepositoryAction missing = null;
-        if ("DOWNLOAD".equals(activity.getAction())) {
+        if (READS.contains(activity.getAction())) {
             missing = may(roles, RepositoryAction.READ, repository) ? null : RepositoryAction.READ;
         } else if ("DELETE".equals(activity.getAction())) {
             missing = may(roles, RepositoryAction.DELETE, repository) ? null : RepositoryAction.DELETE;

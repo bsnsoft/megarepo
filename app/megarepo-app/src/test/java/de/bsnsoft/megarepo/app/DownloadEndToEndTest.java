@@ -143,6 +143,9 @@ class DownloadEndToEndTest {
     @DisplayName("an upload is not undone by downloads of the same file at the same time")
     void uploadsSurviveDownloads() throws Exception {
         var path = "maven-snapshots/com/example/a/1.0-SNAPSHOT/maven-metadata.xml";
+        // Without a file of the version there is nothing the metadata could be about.
+        assertThat(send("PUT", "maven-snapshots/com/example/a/1.0-SNAPSHOT/a-1.0-SNAPSHOT.jar", "x").statusCode())
+                .isEqualTo(201);
         assertThat(send("PUT", path, "round 0").statusCode()).isEqualTo(201);
         int downloads = 4;
         var together = new CyclicBarrier(downloads + 1);
@@ -193,8 +196,26 @@ class DownloadEndToEndTest {
         assertThat(metric("megarepo_proxy_cache_hits_total") - hits).isEqualTo(2);
     }
 
+    /**
+     * The date stays: Gradle and Docker only ask whether the copy they have is still the current one,
+     * and a cleanup policy must not take a file that is in daily use for forgotten.
+     */
     @Test
     @Order(4)
+    @DisplayName("a HEAD request is no download, but shows that a file is in use")
+    void headIsNoDownload() throws Exception {
+        send("PUT", "raw-hosted/checked.txt", "content");
+        send("HEAD", "raw-hosted/checked.txt", null);
+
+        awaitValue("SELECT string_agg(action || ' ' || coalesce(size, 0), ', ' ORDER BY id) FROM audit_log "
+                + "WHERE path = 'checked.txt'", "UPLOAD 7, HEAD 0");
+        awaitValue("SELECT last_downloaded IS NOT NULL FROM assets WHERE path = 'checked.txt'", "t");
+        assertThat(request("GET", "/api/v1/metrics/throughput", null).body())
+                .contains("\"bytesDownloaded\"").doesNotContain("cacheHitRatio");
+    }
+
+    @Test
+    @Order(5)
     @DisplayName("every download is in the audit log once the application has shut down")
     void auditIsComplete() throws Exception {
         send("PUT", "raw-hosted/audited.txt", "x");

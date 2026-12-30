@@ -115,20 +115,17 @@ class AuditServiceTest {
     }
 
     @Test
-    void logCacheHit_createsCorrectEntity() {
-        auditService.logCacheHit("admin", "maven-central", "org/example/lib-1.0.pom", "maven2", "10.0.0.1");
+    void logHead_isNoDownloadAndHasNoSize() {
+        auditService.logHead("gradle", "maven-central", "org/example/lib-1.0.pom", "maven2", "10.0.0.1", 3L);
 
         AuditLogEntity saved = written();
-        assertNotNull(saved.getTimestamp());
-        assertEquals("admin", saved.getUserId());
-        assertEquals("CACHE_HIT", saved.getAction());
+        assertEquals("gradle", saved.getUserId());
+        assertEquals("HEAD", saved.getAction());
         assertEquals("maven-central", saved.getRepository());
         assertEquals("org/example/lib-1.0.pom", saved.getPath());
-        assertEquals("maven2", saved.getFormat());
         assertNull(saved.getSize());
         assertEquals("10.0.0.1", saved.getIpAddress());
-        assertNull(saved.getDurationMs());
-        assertNull(saved.getSourceUrl());
+        assertEquals(3L, saved.getDurationMs());
     }
 
     /** The address comes from X-Forwarded-For. A long one used to keep the entry out of the log. */

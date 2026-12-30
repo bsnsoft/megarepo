@@ -437,6 +437,19 @@ class RepositoryRouterTest {
         verify(content).close();
     }
 
+    /** Every check for a new version counted as a download of the whole file. */
+    @Test
+    void handleHead_isNoDownload() throws IOException {
+        givenArtifactInHostedRepository();
+        when(request.getMethod()).thenReturn("HEAD");
+
+        router.handleGet("my-repo", request, response);
+
+        verify(auditService).logHead(any(), eq("my-repo"), eq("artifact.jar"), eq("maven2"), any(), Mockito.anyLong());
+        verify(auditService, never()).logDownload(any(), any(), any(), any(), Mockito.anyLong(), any(), Mockito.anyLong());
+        verify(activityBroadcaster, never()).broadcast(any());
+    }
+
     @Test
     void handleGet_closesTheContent_whenItFailsBeforeWriting() throws IOException {
         InputStream content = givenArtifactInHostedRepository();

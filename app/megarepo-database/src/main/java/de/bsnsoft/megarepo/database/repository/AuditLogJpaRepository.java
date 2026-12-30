@@ -41,10 +41,10 @@ public interface AuditLogJpaRepository extends JpaRepository<AuditLogEntity, Lon
         Instant getLastAt();
     }
 
-    /** Downloads, uploads and deletions since then, per account and repository. */
+    /** Downloads, HEAD requests, uploads and deletions since then, per account and repository. */
     @Query("SELECT a.userId AS userId, a.action AS action, a.repository AS repository, "
             + "COUNT(a) AS requests, MAX(a.timestamp) AS lastAt FROM AuditLogEntity a "
-            + "WHERE a.timestamp >= :since AND a.userId IS NOT NULL AND a.action IN ('DOWNLOAD', 'UPLOAD', 'DELETE') "
+            + "WHERE a.timestamp >= :since AND a.userId IS NOT NULL AND a.action IN ('DOWNLOAD', 'HEAD', 'UPLOAD', 'DELETE') "
             + "GROUP BY a.userId, a.action, a.repository")
     List<AccountActivity> summarizeActivitySince(@Param("since") Instant since);
 
