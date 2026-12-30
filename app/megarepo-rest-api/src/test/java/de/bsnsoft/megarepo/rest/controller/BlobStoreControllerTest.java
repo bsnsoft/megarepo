@@ -1,5 +1,6 @@
 package de.bsnsoft.megarepo.rest.controller;
 
+import de.bsnsoft.megarepo.core.exception.MegaRepoException;
 import de.bsnsoft.megarepo.rest.Jackson2MockMvc;
 import de.bsnsoft.megarepo.database.entity.BlobStoreEntity;
 import de.bsnsoft.megarepo.database.entity.RepositoryEntity;
@@ -12,6 +13,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.time.Instant;
@@ -20,11 +22,14 @@ import java.util.Map;
 
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.hasSize;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -90,6 +95,21 @@ class BlobStoreControllerTest {
         mockMvc.perform(get("/api/v1/blobstores"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$", hasSize(0)));
+    }
+
+    @Test
+    void createS3BlobStore_refusesABucketThatCannotBeUsed() throws Exception {
+        doThrow(new MegaRepoException("S3 error while storing blob: Access Denied")).when(blobStoreManager).tryS3(any());
+
+        mockMvc.perform(post("/api/v1/blobstores/s3").contentType(MediaType.APPLICATION_JSON).content("""
+                        {"name": "s3", "bucket": "artifacts", "region": "eu-central-1", "accessKeyId": "AKIA1",
+                         "secretAccessKey": "wrong"}
+                        """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message", containsString("artifacts")))
+                .andExpect(jsonPath("$.message", containsString("Access Denied")));
+
+        verify(blobStoreJpaRepository, never()).save(any());
     }
 
     @Test

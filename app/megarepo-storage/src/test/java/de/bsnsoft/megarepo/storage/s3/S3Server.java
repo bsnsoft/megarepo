@@ -71,8 +71,8 @@ enum S3Server {
         @Override
         void configure(GenericContainer<?> container) {
             container.withEnv("ROOT_ACCESS_KEY", ACCESS_KEY).withEnv("ROOT_SECRET_KEY", SECRET_KEY)
-                    .withCreateContainerCmdModifier(create -> create.withVolumes(new Volume("/data")))
-                    .withCommand("--region", REGION, "posix", "/data");
+                    .withCreateContainerCmdModifier(create -> create.withVolumes(new Volume("/data"), new Volume("/iam")))
+                    .withCommand("--region", REGION, "--iam-dir", "/iam", "posix", "/data");
         }
     };
 

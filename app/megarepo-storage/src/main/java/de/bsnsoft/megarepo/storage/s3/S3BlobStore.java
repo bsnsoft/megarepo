@@ -19,6 +19,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
+import software.amazon.awssdk.awscore.AwsRequestOverrideConfiguration;
 import software.amazon.awssdk.core.ResponseInputStream;
 import software.amazon.awssdk.core.exception.SdkException;
 import software.amazon.awssdk.core.sync.RequestBody;
@@ -42,6 +43,7 @@ import java.io.InputStream;
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.HashSet;
 import java.util.Map;
@@ -52,7 +54,7 @@ import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-public class S3BlobStore implements BlobStore {
+public class S3BlobStore implements BlobStore, AutoCloseable {
 
     private static final Logger log = LoggerFactory.getLogger(S3BlobStore.class);
 
@@ -63,11 +65,22 @@ public class S3BlobStore implements BlobStore {
             "([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(\\.bytes|\\.properties)");
     private static final int BUFFER_SIZE = 64 * 1024;
 
+    /**
+     * For requests without much content, including the repetitions by the client. A server that
+     * accepts connections and does not answer would hold every request for a minute and a half
+     * otherwise, and with it the threads that serve all other repositories. Reading and writing
+     * begins with such a request.
+     */
+    private static final AwsRequestOverrideConfiguration SHORT = AwsRequestOverrideConfiguration.builder()
+            .apiCallTimeout(Duration.ofSeconds(30))
+            .build();
+
     private final String name;
     private final OutboundNetwork network;
     private final ObjectMapper objectMapper;
 
     private S3BlobStoreConfig config;
+    private OutboundS3HttpClient httpClient;
     private S3Client s3Client;
     private MultipartUploads multipartUploads;
 
@@ -107,8 +120,9 @@ public class S3BlobStore implements BlobStore {
     void init(Map<String, Object> config, long partSize) {
         this.config = S3BlobStoreConfig.fromMap(config);
 
+        this.httpClient = new OutboundS3HttpClient(network, this.config.useOutboundProxy());
         S3ClientBuilder builder = S3Client.builder()
-                .httpClient(new OutboundS3HttpClient(network, this.config.useOutboundProxy()))
+                .httpClient(httpClient)
                 .region(Region.of(this.config.region()))
                 .credentialsProvider(StaticCredentialsProvider.create(
                         AwsBasicCredentials.create(this.config.accessKeyId(), this.config.secretAccessKey())));
@@ -124,6 +138,13 @@ public class S3BlobStore implements BlobStore {
 
         this.s3Client = builder.build();
         this.multipartUploads = new MultipartUploads(s3Client, this.config.bucket(), partSize);
+    }
+
+    /** Closes its connections. Not for a blob store in use: that ends the downloads that are running. */
+    @Override
+    public void close() {
+        s3Client.close();
+        httpClient.close(); // The client only closes one that it has made itself.
     }
 
     @Override
@@ -146,7 +167,8 @@ public class S3BlobStore implements BlobStore {
             // The object with the content is the blob. It comes last, so a blob that is
             // there is complete.
             uploading = true;
-            s3Client.putObject(putRequest(propsKey, "application/json"), RequestBody.fromBytes(propsBytes));
+            s3Client.putObject(putRequest(propsKey, "application/json").toBuilder().overrideConfiguration(SHORT).build(),
+                    RequestBody.fromBytes(propsBytes));
             if (multipartUploads.isWorthIt(properties.size())) {
                 multipartUploads.upload(bytesKey, contentType, spoolFile, properties.size());
             } else {
@@ -218,6 +240,7 @@ public class S3BlobStore implements BlobStore {
             GetObjectRequest propsRequest = GetObjectRequest.builder()
                     .bucket(config.bucket())
                     .key(propsKey)
+                    .overrideConfiguration(SHORT)
                     .build();
             byte[] propsBytes;
             try (InputStream propsStream = s3Client.getObject(propsRequest)) {
@@ -257,7 +280,8 @@ public class S3BlobStore implements BlobStore {
     }
 
     private void deleteObject(String key) {
-        s3Client.deleteObject(DeleteObjectRequest.builder().bucket(config.bucket()).key(key).build());
+        s3Client.deleteObject(DeleteObjectRequest.builder()
+                .bucket(config.bucket()).key(key).overrideConfiguration(SHORT).build());
     }
 
     @Override
@@ -268,6 +292,7 @@ public class S3BlobStore implements BlobStore {
             s3Client.headObject(HeadObjectRequest.builder()
                     .bucket(config.bucket())
                     .key(bytesKey)
+                    .overrideConfiguration(SHORT)
                     .build());
             return true;
         } catch (NoSuchKeyException e) {

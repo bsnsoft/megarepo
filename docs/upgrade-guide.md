@@ -919,6 +919,12 @@ The names of the LDAP accounts 'JDoe' (ACTIVE), 'jdoe' (DISABLED) differ only in
 Somebody whose account was locked may have used another one since. If a line names a locked account, the
 audit log says what was done under the other names.
 
+### S3 Blob Stores Are Tried Before They Are Created
+
+*Since the release after 0.12.0.* `POST /api/v1/blobstores/s3` stores, reads and deletes a small object, and answers
+400 with the reason if that does not work. It used to answer 201, and the first upload failed. If a script creates the blob
+store before the bucket, change the order.
+
 ### Passwords Are Not Checked With Every Request
 
 *Since 0.12.0.* Build tools send their password with every request, and MegaRepo checked it every

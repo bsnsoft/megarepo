@@ -307,6 +307,88 @@ curl -s http://localhost:8080/api/v1/admin/blob-store-checks -H "Authorization: 
     "orphanedExamples": ["vol-12/chap-345/0f8d…"],
     "orphanedBlobsRemoved": false, "removalPreventedBy": null,
     "assetsWithoutContent": 0,
+### Blob Stores on S3
+
+Artifacts can be in a bucket, at Amazon or on a server of your own that speaks S3. Create the
+bucket and a key for it, then the blob store: *Repository → Blob Stores → Create Blob Store*, type
+S3, or
+
+```bash
+curl -X POST http://localhost:8080/api/v1/blobstores/s3 \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"name": "team", "bucket": "megarepo", "region": "eu-central-1", "prefix": "team/",
+       "accessKeyId": "...", "secretAccessKey": "...", "endpoint": "https://s3.example.com"}'
+```
+
+- **Endpoint** is the address of your own server; leave it out for Amazon. MegaRepo puts the bucket
+  into the path then (`https://s3.example.com/megarepo/...`). A server that only knows buckets as
+  host names (`https://megarepo.s3.example.com/...`) cannot be used.
+- **Region** has to be the one that the server is configured with, also if it is your own.
+- **Prefix** is put in front of every key, so that several blob stores can share a bucket.
+- MegaRepo stores, reads and deletes a small object before it creates the blob store. If that does
+  not work, the answer has the reason, and nothing is created.
+- The server may be in a private network. If its certificate is from an authority of your own, add
+  that under *Security → SSL Certificates* first, see [below](#certificates-of-other-servers).
+- An upload passes through a temporary file, because S3 wants to know the size in advance. The
+  JVM's temporary directory (`-Djava.io.tmpdir`, `/tmp` by default) needs space for the largest
+  artifacts, several at the same time.
+
+**Permissions.** The key needs these, no more:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    { "Effect": "Allow",
+      "Action": ["s3:ListBucket", "s3:ListBucketMultipartUploads"],
+      "Resource": "arn:aws:s3:::megarepo" },
+    { "Effect": "Allow",
+      "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject",
+                 "s3:AbortMultipartUpload", "s3:ListMultipartUploadParts"],
+      "Resource": "arn:aws:s3:::megarepo/*" }
+  ]
+}
+```
+
+| Without | |
+|---|---|
+| `s3:PutObject` | Nothing can be uploaded |
+| `s3:GetObject` | Nothing can be downloaded, and nothing larger than 100 MB uploaded |
+| `s3:DeleteObject` | Files that are no longer used stay in the bucket |
+| `s3:ListBucket` | The task **Check blob stores** fails |
+| `s3:ListBucketMultipartUploads`, `s3:ListMultipartUploadParts`, `s3:AbortMultipartUpload` | Parts that a killed upload leaves behind stay, see below; the log has a warning |
+
+Without one of the first three, no blob store can be created.
+
+**Another key.** The settings of a blob store cannot be changed in the web UI yet. To replace its
+key, change it in the database. MegaRepo uses it after at most 30 seconds, without a restart:
+
+```sql
+UPDATE blob_stores SET config = config || '{"accessKeyId": "...", "secretAccessKey": "..."}'
+WHERE name = 'team';
+```
+
+**If the server is away**, requests for artifacts in the bucket are answered with 500, after 30 seconds
+at the latest if it does not answer at all. Everything else goes on, and MegaRepo continues by
+itself when the server is back.
+
+**Which servers.** MegaRepo is tested with SeaweedFS 4.59, Garage 2.6.0, versitygw 1.12.0 and RustFS
+1.1.0. Tests with Amazon itself are not part of that. These are known limits there:
+
+- MegaRepo needs an access key. It does not use the role of an EC2 instance or a pod.
+- In a bucket with versioning, a deleted object stays as an old version and still costs money. Let a
+  lifecycle rule remove old versions (`NoncurrentVersionExpiration`) after a few days.
+- If the bucket encrypts with a key of your own in KMS, the access key needs permissions for that as well.
+
+#### Large Objects on S3
+
+S3 takes at most 5 GB in one request, so objects of more than 100 MB are uploaded in parts. The
+object appears in the bucket when all parts are there, and not before. If an upload fails, its
+parts are removed at once. If MegaRepo is killed during one, they stay behind: S3 lists them
+nowhere among the objects, and still charges for them. The task **Check blob stores** removes
+them, once they are older than the grace period. A lifecycle rule of the bucket
+(`AbortIncompleteMultipartUpload`) does the same job.
+
     "remainsRemoved": 2, "remainsBytes": 1048576,
     "foreignFiles": 0, "foreignBytes": 0, "foreignExamples": []
   },
@@ -1565,28 +1647,8 @@ Proxy repositories cache remote artifacts locally. Cached artifacts are stored i
   the response starts
 
 Artifacts are streamed from the upstream into the blob store and served from there; they are
-never held in memory. A transfer that breaks off is not cached. An S3 blob store needs the
-size of an object before the upload, so the content passes through a temporary file: provide
-enough space for the largest artifacts in the JVM's temporary directory
-(`-Djava.io.tmpdir`, `/tmp` by default).
-
-#### Large Objects on S3
-
-S3 takes at most 5 GB in one request, so objects of more than 100 MB are uploaded in parts. The
-object appears in the bucket when all parts are there, and not before. If an upload fails, its
-parts are removed at once. If MegaRepo is killed during one, they stay behind: S3 lists them
-nowhere among the objects, and still charges for them. The task **Check blob stores** removes
-them, once they are older than the grace period.
-
-The account needs these permissions for it, in addition to those for reading, writing and
-deleting objects and listing the bucket: `s3:AbortMultipartUpload`, `s3:ListMultipartUploadParts`
-and `s3:ListBucketMultipartUploads`. Without them uploads still work, but parts that are left
-behind stay, and the log has a warning. A lifecycle rule of the bucket
-(`AbortIncompleteMultipartUpload`) does the same job.
-
-A server that speaks S3 but does not know its checksums needs
-`AWS_REQUEST_CHECKSUM_CALCULATION=when_required` in the environment of MegaRepo, for small and
-for large objects alike.
+never held in memory. A transfer that breaks off is not cached. Those for an S3 blob store pass through
+a [temporary file](#blob-stores-on-s3).
 
 #### When an Upstream Cannot Be Reached
 

@@ -1,12 +1,18 @@
 package de.bsnsoft.megarepo.storage;
 
+import de.bsnsoft.megarepo.core.exception.MegaRepoException;
 import de.bsnsoft.megarepo.core.network.OutboundNetwork;
+import de.bsnsoft.megarepo.core.storage.Blob;
+import de.bsnsoft.megarepo.core.storage.BlobContent;
+import de.bsnsoft.megarepo.core.storage.BlobRef;
 import de.bsnsoft.megarepo.core.storage.BlobStore;
 import de.bsnsoft.megarepo.core.storage.BlobStoreType;
 import de.bsnsoft.megarepo.storage.file.BlobStoreDirectories;
 import de.bsnsoft.megarepo.storage.file.FileBlobStore;
 import de.bsnsoft.megarepo.storage.s3.S3BlobStore;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -65,5 +71,24 @@ public class BlobStoreManager {
     /** All blob stores that are initialized, by name. */
     public List<BlobStore> list() {
         return stores.values().stream().sorted(Comparator.comparing(BlobStore::getName)).toList();
+    /**
+     * Tries whether a bucket can be used, by storing, reading and deleting a small object. Otherwise the
+     * first upload would be the first to find out.
+     *
+     * @throws MegaRepoException if not, with the reason
+     */
+    public void tryS3(Map<String, Object> config) {
+        try (S3BlobStore store = new S3BlobStore("test", network)) {
+            store.init(config);
+            BlobRef ref = store.write(BlobContent.of("MegaRepo".getBytes(StandardCharsets.US_ASCII)), "text/plain").ref();
+            try (Blob blob = store.get(ref).orElseThrow(() -> new MegaRepoException("The object just stored is not there"))) {
+                blob.inputStream().readAllBytes();
+            } catch (IOException e) {
+                throw new MegaRepoException("S3 error while reading: " + e.getMessage(), e);
+            }
+            store.delete(ref);
+        }
+    }
+
     }
 }
