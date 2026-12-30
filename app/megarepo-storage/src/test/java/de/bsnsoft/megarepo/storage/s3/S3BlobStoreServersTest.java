@@ -5,6 +5,7 @@ import de.bsnsoft.megarepo.core.storage.Blob;
 import de.bsnsoft.megarepo.core.storage.BlobContent;
 import de.bsnsoft.megarepo.core.storage.BlobRef;
 import de.bsnsoft.megarepo.core.storage.BlobStoreVisitor;
+import de.bsnsoft.megarepo.core.storage.TemporaryFiles;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
@@ -112,7 +113,7 @@ abstract class Contract {
     }
 
     private S3BlobStore store(String prefix) {
-        var store = new S3BlobStore("s3", new OutboundNetwork());
+        var store = new S3BlobStore("s3", new OutboundNetwork(), new TemporaryFiles());
         Map<String, Object> config = new HashMap<>(settings);
         config.put("prefix", prefix);
         store.init(config, PART);

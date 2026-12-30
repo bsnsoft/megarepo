@@ -280,7 +280,8 @@ public abstract class BaseIntegrationTest {
      */
     protected void purgeRepositoryContent(UUID repositoryId) {
         new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
-            assetJpaRepository.deleteAll(assetJpaRepository.findAllByRepositoryId(repositoryId));
+            assetJpaRepository.deleteAll(
+                    assetJpaRepository.findByRepositoryId(repositoryId, Pageable.unpaged()).getContent());
             componentJpaRepository.deleteAll(
                     componentJpaRepository.findByRepositoryId(repositoryId, Pageable.unpaged()).getContent());
             negativeCacheJpaRepository.deleteByRepositoryId(repositoryId);

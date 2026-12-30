@@ -1,110 +1,85 @@
 # MegaRepo Load Tests
 
-Performance and load tests for MegaRepo using [k6](https://k6.io).
+Two scripts. Both run MegaRepo, PostgreSQL and everything else they need on this machine, listen on
+127.0.0.1 only, ask no public server for anything, and delete what they have created.
 
-## Prerequisites
+| Script | Question it answers |
+|---|---|
+| `soak.py` | Does it stay as fast and as small as at the start while a team works with it for hours, and does it go on by itself after a disturbance without losing anything? |
+| `large.py` | What do the upgrade, requests and the nightly tasks cost with hundreds of thousands of artifacts, and more or less than in another version? |
 
-Install k6:
+They need Java 21, Python 3.9 and the programs of PostgreSQL 16 or newer (`initdb`, `pg_ctl`, `psql`)
+in the `PATH`. With OpenLDAP (`slapd`) half of the developers in `soak.py` log in through a directory.
 
-```bash
-# macOS
-brew install k6
-
-# Debian/Ubuntu
-sudo gpg -k
-sudo gpg --no-default-keyring --keyring /usr/share/keyrings/k6-archive-keyring.gpg \
-  --keyserver hkp://keyserver.ubuntu.com:80 --recv-keys C5AD17C747E3415A3642D57D77C6C491D6AC1D68
-echo "deb [signed-by=/usr/share/keyrings/k6-archive-keyring.gpg] https://dl.k6.io/deb stable main" \
-  | sudo tee /etc/apt/sources.list.d/k6.list
-sudo apt-get update && sudo apt-get install k6
-
-# Docker (no install needed)
-docker run --rm -i grafana/k6 run - <scripts/full-load.js
-```
-
-MegaRepo must be running and accessible. Default: `http://localhost:8080`.
-
-## Quick Start
+## soak.py
 
 ```bash
-export PASSWORD='<password>'
-
-# Run the full load test against local MegaRepo
-./run.sh
-
-# Run against a remote instance
-./run.sh http://megarepo.example.com
-
-# Run just the smoke test
-./run.sh http://localhost:8080 smoke
+./gradlew -p ../../app :megarepo-app:bootJar
+python3 soak.py run ../../app/megarepo-app/build/libs/megarepo.jar --minutes 130 --directory /var/tmp/soak
 ```
 
-## k6 Test Scripts
+**The load** is a team at work: builds that download through groups, from hosted repositories and
+from proxies, publications in all formats, people who search and browse, administrators, tokens that
+run out, accounts without permission, downloads that are broken off. Images, packages and files are
+small, old versions are deleted by cleanup policies, and what belongs to the night (cleanup, compact,
+blob store check) happens every five minutes. So the disk does not fill up, however long it runs.
 
-| Script | Description | VUs | Duration |
-|--------|-------------|-----|----------|
-| `scripts/api-smoke.js` | Smoke test all API endpoints (repos, users, search, status, license) | 1 | ~10s |
-| `scripts/upload-download.js` | Upload Maven artifacts (POM + JAR), download them back, search | 1-10 | ~2 min |
-| `scripts/browse-heavy.js` | Simulate concurrent users browsing repos, searching, viewing status | 1-20 | ~2.5 min |
-| `scripts/full-load.js` | Combined workload: 40% upload/download, 30% browse, 30% search | 1-50 | ~8 min |
+**The disturbances** (`FAULTS` in `soak.py`), spread over the run:
 
-## Configuration
+| | |
+|---|---|
+| PostgreSQL | stopped for 45 seconds; killed; connections cut in the middle of `COMMIT` |
+| Upstream | answers after 20 seconds; is gone; hangs up in the middle of a file |
+| Disk of the blob store | full for a minute |
+| MegaRepo | `SIGTERM` and `SIGKILL`, both in the middle of uploads |
+| LDAP server | gone for 75 seconds |
+| Clock | two hours back; 40 days ahead for three minutes (Linux, with `--faketime`) |
 
-All scripts accept environment variables:
+**What is checked.** Every publication and deletion that was acknowledged is written down, and at the
+end every file is downloaded and compared. While it runs, every answer is checked: content against its
+checksum, status against what the account may do. Errors that come outside of a disturbance and the
+two minutes after it are listed separately; there should be none. In the end the blob store check must
+find no missing and no superfluous file.
 
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `BASE_URL` | `http://localhost:8080` | MegaRepo base URL |
-| `USERNAME` | `admin` | Login username |
-| `PASSWORD` | none, required | Login password |
+**The report** shows, for each fifth of the run, memory after a garbage collection, threads, open
+files, database connections, table sizes, and response times by kind of request.
+`python3 soak.py report --directory /var/tmp/soak` prints it again.
 
-Pass via k6:
+The blobs are on a file system of 500 MB, because it is filled on purpose. On macOS the script creates
+it. On Linux, give it one, or that disturbance is left out:
 
 ```bash
-k6 run --env BASE_URL=http://megarepo:8080 --env USERNAME=testuser --env PASSWORD=secret scripts/full-load.js
+mount -t tmpfs -o size=500m tmpfs /mnt/soak
+python3 soak.py run megarepo.jar --minutes 130 --directory /var/tmp/soak --disk /mnt/soak \
+  --faketime /usr/lib/x86_64-linux-gnu/faketime/libfaketimeMT.so.1
 ```
 
-## Thresholds
+`--everything-on-the-disk` puts the database and the temporary files on the same small file system,
+like an installation with a single volume. `--minutes 5 --no-faults` is a quick look at the response
+times. The run ends early if less than 15 GB are free on the disk (`--min-free-gb`) or if it takes
+more than 3 GB itself (`--max-gb`). `SOAK_PORT` is the first of the five ports it uses, 18090 if not set.
 
-The tests include built-in pass/fail thresholds:
-
-- **API smoke**: p95 latency < 500ms, error rate < 1%
-- **Upload/download**: upload p95 < 1000ms, download p95 < 500ms, errors < 5% (upload) / 1% (download)
-- **Browse-heavy**: browse p95 < 500ms, search p95 < 800ms, errors < 1%
-- **Full load**: upload p95 < 1000ms, download p95 < 500ms, search p95 < 800ms, overall p95 < 1000ms, errors < 1%
-
-## Running Individual Scripts
+## large.py
 
 ```bash
-export PASSWORD='<password>'
-k6 run --env BASE_URL=http://localhost:8080 scripts/api-smoke.js
-k6 run --env BASE_URL=http://localhost:8080 scripts/upload-download.js
-k6 run --env BASE_URL=http://localhost:8080 scripts/browse-heavy.js
-k6 run --env BASE_URL=http://localhost:8080 scripts/full-load.js
+python3 large.py --jar megarepo.jar --compare megarepo-0.12.0.jar --directory /var/tmp/large
 ```
 
-## Legacy Shell Script
+It fills the recorded installation of 0.11.0 that the upgrade tests use with 300,000 assets and 1.5 million
+audit entries (`--assets`, `--audit`), and measures the upgrade, typical requests, the background tasks,
+and changes that affect a lot at once. With `--compare` it does all of this with two versions in turns,
+on the same data. That is the way to see what a change is worth.
 
-The `load-test.sh` bash script provides a simpler curl-based load test that does not require k6.
+Times depend on the machine and on what else it does. So the tables also have what does not:
 
-### Prerequisites (legacy)
+- **statements** and **blocks**: the SQL statements of a request, and the blocks of 8 KB that PostgreSQL
+  reads for them. If these grow with the number of artifacts, the request will be slow one day.
+- **MB**: the memory that MegaRepo allocates for it.
 
-- `curl` installed
-- A proxy repository named `maven-central-proxy` pointing to Maven Central
-- A hosted repository named `raw-hosted` of format `raw`
+`<directory>.plans.log` has the plans of all statements that took longer than 200 ms, with the
+blocks of every step, and `<directory>.json` the figures.
 
-### Usage (legacy)
+It takes twice the size of the database while it runs, 2.5 GB with the default numbers. The invented
+artifacts have no content, so downloads are not measured here.
 
-```bash
-export MEGAREPO_PASS='<password>'
-./load-test.sh
-
-MEGAREPO_URL=http://megarepo:8080 CONCURRENCY=20 REQUESTS=200 ./load-test.sh
-```
-
-### Legacy tests
-
-1. **Concurrent proxy fetches** -- N concurrent downloads of the same Maven artifact through a proxy
-2. **Sequential uploads** -- N sequential file uploads to a hosted raw repository
-3. **Concurrent mixed workload** -- Alternating reads and writes in parallel
-4. **Burst upload** -- 2xN concurrent uploads with larger payloads
+The figures of the current version are in [docs/admin-guide.md](../../docs/admin-guide.md#sizing).

@@ -20,6 +20,7 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
@@ -224,6 +225,31 @@ class TaskRunnerTest {
     }
 
     @Test
+    @DisplayName("a moment without memory does not cost a task its lease")
+    void leaseIsExtendedAfterAnError() throws Exception {
+        var task = dueTask(TYPE);
+        var first = new AtomicBoolean(true);
+        var instance = new TaskRunner(tasks, new TaskRunStore(jdbcTemplate) {
+            @Override
+            Optional<String> renew(UUID taskId, UUID runId, Duration lease) {
+                if (first.getAndSet(false)) {
+                    throw new OutOfMemoryError("Java heap space");
+                }
+                return super.renew(taskId, runId, lease);
+            }
+        }, SHORT_LEASE);
+        instance.registerHandler(TYPE, this::waitForEnd);
+        instance.start();
+        instances.add(instance);
+        instance.runIfDue(task);
+
+        Thread.sleep(SHORT_LEASE.toMillis() * 3 / 2);
+
+        instance.releaseAbandonedRuns();
+        assertThat(state(task)).isEqualTo("RUNNING");
+    }
+
+    @Test
     @DisplayName("a task whose instance has died runs again once the lease has ended")
     void abandonedTaskIsFreed() {
         var task = dueTask(TYPE);
@@ -244,6 +270,25 @@ class TaskRunnerTest {
         assertThat(load(task).getMessage()).contains("stopped responding");
         assertThat(instance.runIfDue(task)).isTrue();
         await(() -> runs.get() == 1);
+    }
+
+    @Test
+    @DisplayName("a clock that was ahead when a task ran, or its instance died, keeps no task from running")
+    void clockSetRight() {
+        var task = dueTask(TYPE);
+        var store = new TaskRunStore(jdbcTemplate);
+        assertThat(store.claim(task, UUID.randomUUID(), LONG_LEASE, true)).isTrue();
+        jdbcTemplate.update("""
+                UPDATE scheduled_tasks SET lease_until = lease_until + INTERVAL '40 days',
+                    next_run = date_trunc('day', now()) + INTERVAL '40 days 1 hour'
+                """);
+        var instance = instance(LONG_LEASE, () -> {});
+
+        var scheduler = new MegaRepoTaskScheduler(tasks, instance, store);
+        scheduler.checkAndRunDueTasks();
+
+        assertThat(state(task)).isEqualTo("WAITING");
+        assertThat(load(task).getNextRun()).isBefore(Instant.now().plus(1, ChronoUnit.DAYS));
     }
 
     @Test

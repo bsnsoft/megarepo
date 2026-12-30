@@ -111,6 +111,22 @@ class WriteBehindQueueTest {
     }
 
     @Test
+    @DisplayName("a moment without memory does not end the writing")
+    void outOfMemory() {
+        var first = new AtomicBoolean(true);
+        queue = queue(100, items -> {
+            if (first.getAndSet(false)) {
+                throw new OutOfMemoryError("Java heap space");
+            }
+            store(items);
+        });
+        queue.add(1);
+        queue.close();
+
+        assertThat(written).containsExactly(1);
+    }
+
+    @Test
     @DisplayName("an item the database refuses does not take the others with it")
     void refusedItem() {
         queue = queue(100, items -> {

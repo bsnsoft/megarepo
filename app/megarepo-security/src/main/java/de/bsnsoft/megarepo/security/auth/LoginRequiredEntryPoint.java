@@ -1,5 +1,6 @@
 package de.bsnsoft.megarepo.security.auth;
 
+import de.bsnsoft.megarepo.core.format.RefusedUpload;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.http.HttpHeaders;
@@ -31,7 +32,7 @@ public class LoginRequiredEntryPoint implements AuthenticationEntryPoint {
         // Without a login this is a question. NuGet always waits for it and sends the package again then,
         // so there is no point in receiving all of it now.
         if (!reason.equals(NO_LOGIN)) {
-            ClientRefusal.drain(request);
+            RefusedUpload.drain(request, response);
         }
         response.setHeader(HttpHeaders.WWW_AUTHENTICATE, "Basic realm=\"MegaRepo\"");
         ClientRefusal.write(request, response, HttpStatus.UNAUTHORIZED, "UNAUTHORIZED", reason);

@@ -11,9 +11,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
-import org.springframework.data.domain.PageRequest;
-import org.springframework.data.domain.Pageable;
-import org.springframework.data.domain.Sort;
+import org.springframework.data.domain.Limit;
 import org.springframework.stereotype.Service;
 
 import java.time.Duration;
@@ -190,16 +188,15 @@ public class ComponentCorpusService {
         }
 
         ComponentNameCorpus.Builder builder = ComponentNameCorpus.builder();
-        int pageIndex = 0;
+        UUID last = new UUID(0, 0);
         long rowsRead = 0;
         boolean truncated = false;
         while (true) {
-            Pageable page = PageRequest.of(
-                    pageIndex, properties.batchSize(), Sort.by(Sort.Direction.ASC, "id"));
-            List<ComponentEntity> batch = components.findAllByIdNotNull(page);
+            List<ComponentEntity> batch = components.findNext(last, Limit.of(properties.batchSize()));
             if (batch.isEmpty()) {
                 break;
             }
+            last = batch.getLast().getId();
             for (ComponentEntity component : batch) {
                 RepositoryEntity repository = byId.get(component.getRepositoryId());
                 boolean hosted = repository != null
@@ -220,7 +217,6 @@ public class ComponentCorpusService {
                         rowsRead);
                 break;
             }
-            pageIndex++;
         }
         return builder.scanned(rowsRead).truncated(truncated).build(Instant.now());
     }

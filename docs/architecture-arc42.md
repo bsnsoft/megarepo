@@ -697,13 +697,13 @@ cache (`NegativeCacheService`) prevents repeated upstream requests for missing
 artifacts. If scaling to multiple instances, use PostgreSQL advisory locks for
 distributed fetch coordination.
 
-### Risk 5: No Automated Performance Testing (LOW)
+### Risk 5: Load Tests Are Run by Hand (LOW)
 
-**What**: No load tests or performance benchmarks in CI. The p95 < 200ms quality
-goal is not validated automatically.
+**What**: `test-projects/load-test` has a load test over hours with disturbances and one with a
+database of a million artifacts. Nothing runs them automatically, and the p95 < 200ms quality
+goal is not validated in CI: the runners are shared, so their times say little.
 
-**Impact**: Performance regressions could ship undetected. Proxy caching behavior
-under load is untested.
+**Impact**: A performance regression is only noticed if somebody runs them.
 
-**Mitigation**: Add a Gatling or k6 test suite targeting cached downloads, proxy
-fetches, and search queries. Run as a nightly CI job, not on every commit.
+**Mitigation**: Run both before a release, on a machine that is idle, and compare the figures with
+those in the [admin guide](admin-guide.md#sizing).

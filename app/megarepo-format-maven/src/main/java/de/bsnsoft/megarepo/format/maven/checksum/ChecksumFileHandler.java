@@ -8,6 +8,9 @@ import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import org.springframework.stereotype.Component;
 
 import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.Optional;
@@ -47,13 +50,35 @@ public class ChecksumFileHandler {
             return new NotFoundResponse("Checksum not available for: " + path);
         }
 
-        byte[] bytes = checksumValue.getBytes(StandardCharsets.UTF_8);
+        return text(checksumValue);
+    }
+
+    private static FormatResponse text(String checksum) {
+        byte[] bytes = checksum.getBytes(StandardCharsets.UTF_8);
         return new ContentResponse(
                 new ByteArrayInputStream(bytes),
                 "text/plain",
                 bytes.length,
                 Map.of(),
                 Map.of());
+    }
+
+    /** The checksum of what a client gets, for a file that is not delivered as it is stored. */
+    public FormatResponse checksumOf(FormatResponse file, String checksumPath) {
+        if (!(file instanceof ContentResponse content)) {
+            return file;
+        }
+        try (InputStream ignored = content.content()) {
+            String checksum = content.checksums().get(getChecksumExtension(checksumPath).substring(1));
+            return checksum == null ? new NotFoundResponse("Checksum not available for: " + checksumPath) : text(checksum);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    /** What the checksum is of. */
+    public String originalPath(String checksumPath) {
+        return checksumPath.substring(0, checksumPath.length() - getChecksumExtension(checksumPath).length());
     }
 
     public boolean isChecksumPath(String path) {

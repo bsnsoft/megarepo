@@ -10,7 +10,9 @@ import de.bsnsoft.megarepo.core.repository.RepositoryType;
 import de.bsnsoft.megarepo.core.storage.Blob;
 import de.bsnsoft.megarepo.database.entity.AssetEntity;
 import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
+import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
 import de.bsnsoft.megarepo.format.maven.checksum.ChecksumFileHandler;
+import de.bsnsoft.megarepo.format.maven.metadata.HostedMetadata;
 import de.bsnsoft.megarepo.format.maven.metadata.MavenMetadataGenerator;
 import de.bsnsoft.megarepo.format.maven.metadata.MavenMetadataMerger;
 import de.bsnsoft.megarepo.format.maven.policy.LayoutValidator;
@@ -40,6 +42,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -98,7 +101,8 @@ class MavenRequestHandlerTest {
         LayoutValidator layoutValidator = new LayoutValidator();
         handler = new MavenRequestHandler(
                 assetRepository, assetStore, extractor, checksumFileHandler,
-                policyEnforcer, layoutValidator, metadataMerger, metadataGenerator);
+                policyEnforcer, layoutValidator, metadataMerger, metadataGenerator,
+                new HostedMetadata(mock(ComponentJpaRepository.class)));
     }
 
     // --- GET tests ---
@@ -299,14 +303,16 @@ class MavenRequestHandlerTest {
     }
 
     @Test
-    void mergeMetadata_closesTheMemberStreams() throws Exception {
-        InputStream member = spy(new ByteArrayInputStream("<metadata/>".getBytes()));
-        when(metadataGenerator.serializeToXml(any())).thenReturn("<metadata/>");
+    void mergeMetadata_onlyOneMemberHasIt_passesItOnAsItIs() throws Exception {
+        byte[] metadata = "<metadata><something>MegaRepo does not know</something></metadata>".getBytes();
+        InputStream member = spy(new ByteArrayInputStream(metadata));
 
-        handler.mergeMetadata(HOSTED_REPO, "com/example/app/maven-metadata.xml",
-                List.of(new ContentResponse(member, "application/xml", 11, Map.of(), Map.of())));
+        var merged = handler.mergeMetadata(HOSTED_REPO, "com/example/app/maven-metadata.xml", List.of(
+                new NotFoundResponse("not here"),
+                new ContentResponse(member, "application/xml", metadata.length, Map.of(), Map.of()))).orElseThrow();
 
         verify(member).close();
+        assertArrayEquals(metadata, ((ContentResponse) merged).content().readAllBytes());
     }
 
     private void givenCachedJar(Instant lastModified, FormatResponse served) {

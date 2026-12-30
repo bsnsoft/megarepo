@@ -54,7 +54,7 @@ class CpePurlComparisonServiceWritesNothingTest {
         AdvisoryAffectedJpaRepository advisoryAffected = mock(AdvisoryAffectedJpaRepository.class);
         AdvisoryJpaRepository advisories = mock(AdvisoryJpaRepository.class);
 
-        when(components.findAllByIdNotNull(any())).thenReturn(List.of(maven("com.acme", "util", "1.0")));
+        when(components.findNext(any(), any())).thenReturn(List.of(maven("com.acme", "util", "1.0")));
         when(cveAffected.findByProductIn(any())).thenReturn(List.of());
         when(cveEntries.findAllById(any())).thenReturn(List.of());
         when(advisoryAffected.findByPurlCoordinates(any(), any(), any())).thenReturn(List.of());
@@ -80,7 +80,7 @@ class CpePurlComparisonServiceWritesNothingTest {
         AdvisoryAffectedJpaRepository advisoryAffected = mock(AdvisoryAffectedJpaRepository.class);
         AdvisoryJpaRepository advisories = mock(AdvisoryJpaRepository.class);
 
-        when(components.findAllByIdNotNull(any())).thenReturn(List.of());
+        when(components.findNext(any(), any())).thenReturn(List.of());
 
         CpePurlComparisonService service = service(
                 components, cveAffected, cveEntries, advisoryAffected, advisories);

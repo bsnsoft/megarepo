@@ -40,6 +40,16 @@ class ProxyCacheCheckerTest {
         assertTrue(checker.isExpired(asset, repo));
     }
 
+    /** It would stay as it is until the clock is right again. */
+    @Test
+    void assetStoredWithAClockThatWasAhead_isExpired() {
+        RepositoryConfig repo = createProxyRepo(Map.of());
+
+        assertTrue(checker.isExpired(createAsset(Instant.now().plus(40, ChronoUnit.DAYS)), repo));
+        assertTrue(checker.isMetadataExpired(createAsset(Instant.now().plus(40, ChronoUnit.DAYS)), repo));
+        assertFalse(checker.isExpired(createAsset(Instant.now().plus(5, ChronoUnit.SECONDS)), repo));
+    }
+
     @Test
     void defaultTtl_whenConfigMissing_uses1440Minutes() {
         AssetEntity asset = createAsset(Instant.now().minus(1000, ChronoUnit.MINUTES));

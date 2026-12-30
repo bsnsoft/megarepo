@@ -23,8 +23,6 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
-import java.io.IOException;
-import java.io.OutputStream;
 import java.sql.Timestamp;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -107,10 +105,8 @@ public class AssetStore {
      * Stores an upload.
      *
      * @return {@link CreatedResponse} with the path of the first file, or the refusal. A refused
-     *     upload has changed nothing, and its content has been read to the end: a client that is
-     *     still sending when the connection closes reports a broken pipe instead of the reason
-     * @throws UploadBlockedException if the firewall refuses it. Nothing has changed, but the
-     *     content may not have been read
+     *     upload has changed nothing, and its content may not have been read
+     * @throws UploadBlockedException if the firewall refuses it; the same applies
      */
     public FormatResponse store(AssetUpload upload) {
         return store(List.of(upload), components -> {});
@@ -125,7 +121,6 @@ public class AssetStore {
     public FormatResponse store(List<AssetUpload> uploads, Consumer<List<UUID>> afterwards) {
         Optional<FormatResponse> refusal = refusal(uploads);
         if (refusal.isPresent()) {
-            uploads.forEach(AssetStore::skipContent);
             return refusal.get();
         }
         uploads.stream().filter(upload -> !upload.isIdentifiedByDigest()).forEach(this::askFirewall);
@@ -193,18 +188,6 @@ public class AssetStore {
     public void askFirewall(AssetUpload upload) {
         if (upload.component() != null) {
             firewall.check(upload.repository(), upload.path(), upload.component(), () -> null);
-        }
-    }
-
-    private static void skipContent(AssetUpload upload) {
-        for (AssetUpload.File file : upload.files()) {
-            if (file.content() != null) {
-                try {
-                    file.content().writeTo(OutputStream.nullOutputStream());
-                } catch (IOException e) {
-                    // The client is gone, so there is nobody left to answer.
-                }
-            }
         }
     }
 
@@ -416,6 +399,11 @@ public class AssetStore {
             }
             return existed;
         });
+    }
+
+    /** Deletes those of the components that have no assets, and returns how many of them there were. */
+    public int deleteEmptyComponents(Collection<UUID> componentIds) {
+        return inTransaction(List.of(), rows -> rows.deleteEmptyComponents(componentIds));
     }
 
     /** Deletes these assets, and returns how many of them there were. */

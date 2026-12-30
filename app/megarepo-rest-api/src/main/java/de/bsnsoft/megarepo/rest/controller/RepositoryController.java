@@ -8,11 +8,10 @@ import de.bsnsoft.megarepo.core.security.RepositoryAction;
 import de.bsnsoft.megarepo.core.security.SecretAttributes;
 import de.bsnsoft.megarepo.database.entity.GroupMemberEntity;
 import de.bsnsoft.megarepo.database.entity.RepositoryEntity;
-import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.database.repository.BlobStoreJpaRepository;
-import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
 import de.bsnsoft.megarepo.database.repository.GroupMemberJpaRepository;
 import de.bsnsoft.megarepo.database.repository.RepositoryJpaRepository;
+import de.bsnsoft.megarepo.repository.RepositorySizes;
 import de.bsnsoft.megarepo.repository.proxy.ProxySettingsValidator;
 import de.bsnsoft.megarepo.repository.proxy.UpstreamAvailability;
 import de.bsnsoft.megarepo.repository.routing.RoutingRules;
@@ -48,8 +47,7 @@ public class RepositoryController {
     private final RepositoryJpaRepository repositoryJpaRepository;
     private final BlobStoreJpaRepository blobStoreJpaRepository;
     private final GroupMemberJpaRepository groupMemberJpaRepository;
-    private final ComponentJpaRepository componentJpaRepository;
-    private final AssetJpaRepository assetJpaRepository;
+    private final RepositorySizes sizes;
     private final FormatRegistry formatRegistry;
     private final RepositoryAccess repositoryAccess;
     private final UpstreamAvailability upstreamAvailability;
@@ -59,8 +57,7 @@ public class RepositoryController {
             RepositoryJpaRepository repositoryJpaRepository,
             BlobStoreJpaRepository blobStoreJpaRepository,
             GroupMemberJpaRepository groupMemberJpaRepository,
-            ComponentJpaRepository componentJpaRepository,
-            AssetJpaRepository assetJpaRepository,
+            RepositorySizes sizes,
             FormatRegistry formatRegistry,
             RepositoryAccess repositoryAccess,
             UpstreamAvailability upstreamAvailability,
@@ -68,8 +65,7 @@ public class RepositoryController {
         this.repositoryJpaRepository = repositoryJpaRepository;
         this.blobStoreJpaRepository = blobStoreJpaRepository;
         this.groupMemberJpaRepository = groupMemberJpaRepository;
-        this.componentJpaRepository = componentJpaRepository;
-        this.assetJpaRepository = assetJpaRepository;
+        this.sizes = sizes;
         this.formatRegistry = formatRegistry;
         this.repositoryAccess = repositoryAccess;
         this.upstreamAvailability = upstreamAvailability;
@@ -79,9 +75,10 @@ public class RepositoryController {
     @GetMapping
     public ResponseEntity<List<RepositoryXO>> list() {
         var visibility = repositoryAccess.visibility();
+        var current = sizes.current();
         var repos = repositoryJpaRepository.findAll().stream()
                 .filter(repo -> visibility.names(repo) || mayChange(repo))
-                .map(repo -> toXO(repo, visibility))
+                .map(repo -> toXO(repo, visibility, current.of(repo.getId())))
                 .toList();
         return ResponseEntity.ok(repos);
     }
@@ -410,6 +407,11 @@ public class RepositoryController {
     }
 
     private RepositoryXO toXO(RepositoryEntity entity, RepositoryAccess.Visibility visibility) {
+        return toXO(entity, visibility, sizes.of(entity.getId()));
+    }
+
+    private RepositoryXO toXO(
+            RepositoryEntity entity, RepositoryAccess.Visibility visibility, RepositorySizes.Size size) {
         String url = "/repository/" + entity.getName();
 
         // For group repos, include member names in attributes
@@ -417,11 +419,6 @@ public class RepositoryController {
         if ("GROUP".equalsIgnoreCase(entity.getType())) {
             attrs = groupAttributes(entity, visibility);
         }
-
-        long componentCount = componentJpaRepository.countByRepositoryId(entity.getId());
-        long assetCount = assetJpaRepository.countByRepositoryId(entity.getId());
-        Long totalSizeOrNull = assetJpaRepository.sumSizeByRepositoryId(entity.getId());
-        long totalSize = totalSizeOrNull != null ? totalSizeOrNull : 0L;
 
         return new RepositoryXO(
                 entity.getName(),
@@ -431,9 +428,9 @@ public class RepositoryController {
                 entity.isOnline(),
                 entity.getBlobStoreName(),
                 SecretAttributes.redact(attrs),
-                componentCount,
-                assetCount,
-                totalSize,
+                size.components(),
+                size.assets(),
+                size.bytes(),
                 upstreamAvailability.outageOf(entity.getName()).orElse(null),
                 permissions(entity));
     }

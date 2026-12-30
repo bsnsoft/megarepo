@@ -1,6 +1,7 @@
 package de.bsnsoft.megarepo.format.docker;
 
 import de.bsnsoft.megarepo.core.repository.RepositoryType;
+import de.bsnsoft.megarepo.core.storage.TemporaryFiles;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -178,7 +179,8 @@ class DockerGarbageCollectorTest extends DockerRegistryTest {
     @DisplayName("an upload is given up when nothing arrives any more, not when it takes long")
     void idleUploads() throws IOException {
         var impatient = new DockerUploads(
-                new DockerProperties(new DockerProperties.Gc(Duration.ofMillis(300)), new DockerProperties.Proxy(List.of())));
+                new DockerProperties(new DockerProperties.Gc(Duration.ofMillis(300)), new DockerProperties.Proxy(List.of())),
+                new TemporaryFiles(temporaryDirectory));
         var slow = impatient.start(hosted.id(), "app");
         var abandoned = impatient.start(hosted.id(), "app");
 

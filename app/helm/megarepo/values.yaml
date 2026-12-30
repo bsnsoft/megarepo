@@ -150,12 +150,13 @@ auth:
 # Example:
 #   env:
 #     SPRING_PROFILES_ACTIVE: production
-#     JAVA_OPTS: "-Xmx768m"
 #     # Initial password of "admin". Only used while nobody has chosen one yet.
 #     MEGAREPO_SECURITY_DEFAULT_ADMIN_PASSWORD: "<password>"
 #     # Signing key of the login tokens, >= 32 random characters.
 #     MEGAREPO_SECURITY_JWT_SECRET: "<random string>"
-env: {}
+env:
+  # The heap gets half of resources.limits.memory. MegaRepo needs up to 400 MB in addition to it.
+  JAVA_OPTS: "-XX:MaxRAMPercentage=50.0"
 
 # Spring Boot application properties injected via ConfigMap.
 # These are mounted as application-k8s.yml and activated via

@@ -6,10 +6,13 @@ import de.bsnsoft.megarepo.database.entity.AssetEntity;
 import de.bsnsoft.megarepo.database.entity.RepositoryEntity;
 import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.database.repository.RepositoryJpaRepository;
+import de.bsnsoft.megarepo.repository.AuditService;
+import de.bsnsoft.megarepo.repository.RepositoryRouter;
 import de.bsnsoft.megarepo.repository.assets.AssetStore;
 import de.bsnsoft.megarepo.rest.dto.common.PageResponse;
 import de.bsnsoft.megarepo.rest.dto.component.AssetXO;
 import de.bsnsoft.megarepo.security.rbac.RepositoryAccess;
+import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.http.ResponseEntity;
@@ -33,16 +36,19 @@ public class AssetController {
     private final RepositoryJpaRepository repositoryJpaRepository;
     private final AssetStore assetStore;
     private final RepositoryAccess repositoryAccess;
+    private final AuditService auditService;
 
     public AssetController(
             AssetJpaRepository assetJpaRepository,
             RepositoryJpaRepository repositoryJpaRepository,
             AssetStore assetStore,
-            RepositoryAccess repositoryAccess) {
+            RepositoryAccess repositoryAccess,
+            AuditService auditService) {
         this.assetJpaRepository = assetJpaRepository;
         this.repositoryJpaRepository = repositoryJpaRepository;
         this.assetStore = assetStore;
         this.repositoryAccess = repositoryAccess;
+        this.auditService = auditService;
     }
 
     @GetMapping
@@ -80,10 +86,16 @@ public class AssetController {
     }
 
     @DeleteMapping("/{id}")
-    public ResponseEntity<Void> delete(@PathVariable UUID id) {
+    public ResponseEntity<Void> delete(@PathVariable UUID id, HttpServletRequest request) {
+        var asset = assetJpaRepository
+                .findById(id)
+                .orElseThrow(() -> new NotFoundException("Asset not found: " + id));
         if (!assetStore.delete(id)) {
             throw new NotFoundException("Asset not found: " + id);
         }
+        repositoryJpaRepository.findById(asset.getRepositoryId()).ifPresent(repo -> auditService.logDelete(
+                RepositoryRouter.currentUser(request), repo.getName(), asset.getPath(), repo.getFormat(),
+                RepositoryRouter.clientIp(request)));
         return ResponseEntity.noContent().build();
     }
 

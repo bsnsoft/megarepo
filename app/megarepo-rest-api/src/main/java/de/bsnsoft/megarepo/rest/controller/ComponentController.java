@@ -8,12 +8,15 @@ import de.bsnsoft.megarepo.database.entity.AssetEntity;
 import de.bsnsoft.megarepo.database.entity.RepositoryEntity;
 import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
 import de.bsnsoft.megarepo.database.repository.RepositoryJpaRepository;
+import de.bsnsoft.megarepo.repository.AuditService;
 import de.bsnsoft.megarepo.repository.ComponentAssetFinder;
+import de.bsnsoft.megarepo.repository.RepositoryRouter;
 import de.bsnsoft.megarepo.repository.assets.AssetStore;
 import de.bsnsoft.megarepo.repository.group.GroupMemberResolver;
 import de.bsnsoft.megarepo.rest.dto.common.PageResponse;
 import de.bsnsoft.megarepo.rest.dto.component.ComponentXO;
 import de.bsnsoft.megarepo.security.rbac.RepositoryAccess;
+import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.http.ResponseEntity;
@@ -52,6 +55,7 @@ public class ComponentController {
     private final ComponentAssetFinder componentAssetFinder;
     private final ComponentViews componentViews;
     private final RepositoryAccess repositoryAccess;
+    private final AuditService auditService;
 
     public ComponentController(
             ComponentJpaRepository componentJpaRepository,
@@ -61,7 +65,8 @@ public class ComponentController {
             AssetStore assetStore,
             ComponentAssetFinder componentAssetFinder,
             ComponentViews componentViews,
-            RepositoryAccess repositoryAccess) {
+            RepositoryAccess repositoryAccess,
+            AuditService auditService) {
         this.componentJpaRepository = componentJpaRepository;
         this.repositoryJpaRepository = repositoryJpaRepository;
         this.repositoryConfigService = repositoryConfigService;
@@ -70,6 +75,7 @@ public class ComponentController {
         this.componentAssetFinder = componentAssetFinder;
         this.componentViews = componentViews;
         this.repositoryAccess = repositoryAccess;
+        this.auditService = auditService;
     }
 
     @GetMapping
@@ -156,16 +162,21 @@ public class ComponentController {
     }
 
     @DeleteMapping("/{id}")
-    public ResponseEntity<Void> delete(@PathVariable UUID id) {
+    public ResponseEntity<Void> delete(@PathVariable UUID id, HttpServletRequest request) {
         var component = componentJpaRepository
                 .findById(id)
                 .orElseThrow(() -> new NotFoundException("Component not found: " + id));
         // Without its tag an image would disappear from the component list only, and could still be
         // pulled. Its layers can belong to other tags as well: the garbage collection takes those.
         var unlinked = componentAssetFinder.unlinkedMainAsset(component).map(AssetEntity::getId);
+        var files = componentAssetFinder.summary(component);
         if (!assetStore.deleteComponent(id, unlinked.stream().toList())) {
             throw new NotFoundException("Component not found: " + id);
         }
+        repositoryJpaRepository.findById(component.getRepositoryId()).ifPresent(repo -> files.forEach(file ->
+                auditService.logDelete(
+                        RepositoryRouter.currentUser(request), repo.getName(), file.getPath(), repo.getFormat(),
+                        RepositoryRouter.clientIp(request))));
         return ResponseEntity.noContent().build();
     }
 

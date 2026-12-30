@@ -450,10 +450,9 @@ class OperationalAdminAuthorizationTest {
         @Bean
         BlobStoreController blobStoreController(
                 BlobStoreJpaRepository repo,
-                AssetJpaRepository assetRepo,
                 RepositoryJpaRepository repositoryRepo,
                 BlobStoreManager manager) {
-            return new BlobStoreController(repo, assetRepo, repositoryRepo, manager);
+            return new BlobStoreController(repo, TestSizes.empty(), repositoryRepo, manager);
         }
 
         @Bean

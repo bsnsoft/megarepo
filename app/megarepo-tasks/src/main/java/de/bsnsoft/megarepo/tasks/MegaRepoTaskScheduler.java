@@ -8,6 +8,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.scheduling.support.CronExpression;
 import org.springframework.stereotype.Component;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Set;
 import java.util.UUID;
@@ -32,6 +33,8 @@ public class MegaRepoTaskScheduler {
 
     private static final Logger log = LoggerFactory.getLogger(MegaRepoTaskScheduler.class);
 
+    private static final Duration LONGEST_FIRST_DELAY = Duration.ofDays(1);
+
     private final ScheduledTaskJpaRepository taskRepository;
     private final TaskRunner taskRunner;
     private final TaskRunStore store;
@@ -50,8 +53,9 @@ public class MegaRepoTaskScheduler {
     public void checkAndRunDueTasks() {
         taskRunner.releaseAbandonedRuns();
 
-        var now = Instant.now();
         var tasks = taskRepository.findAll();
+        // After the tasks were read, so that no next run can have been calculated later than this.
+        var now = store.now();
 
         for (var task : tasks) {
             if (!task.isEnabled() || !TaskRunStore.WAITING.equals(task.getCurrentState())) {
@@ -70,8 +74,31 @@ public class MegaRepoTaskScheduler {
                 } catch (Exception e) {
                     log.error("Failed to run scheduled task '{}': {}", task.getName(), e.getMessage(), e);
                 }
+            } else {
+                correctNextRun(task, now);
             }
         }
+    }
+
+    /**
+     * A next run is the first slot after the time it was calculated at. So if there is a slot between
+     * now and then, it was calculated later than now: by a clock that was ahead and has been set
+     * right since. The task would wait until that clock is right again, which can take years.
+     *
+     * <p>Not so in the first day: migrations let a new task wait for up to that long, whatever its
+     * schedule says, so that there is time to look at its settings before it deletes something.
+     */
+    private void correctNextRun(ScheduledTaskEntity task, Instant now) {
+        var cron = task.getCronExpression();
+        if (!task.getNextRun().isAfter(now.plus(LONGEST_FIRST_DELAY))
+                || cron == null || !CronExpression.isValidExpression(cron)) {
+            return;
+        }
+        taskRunner.calculateNextRun(cron, now)
+                .filter(next -> next.isBefore(task.getNextRun()))
+                .filter(next -> store.correctNextRun(task.getId(), task.getNextRun(), next))
+                .ifPresent(next -> log.warn("Task '{}' was to run at {}, which a wrong clock must have set. It runs at {}",
+                        task.getName(), task.getNextRun(), next));
     }
 
     /**
@@ -90,7 +117,7 @@ public class MegaRepoTaskScheduler {
             }
             return;
         }
-        var next = taskRunner.calculateNextRun(cron, Instant.now()).orElse(null);
+        var next = taskRunner.calculateNextRun(cron, store.now()).orElse(null);
         if (next == null) {
             return;
         }

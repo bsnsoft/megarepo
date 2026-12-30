@@ -59,6 +59,13 @@ public class DockerImageAssets implements ComponentAssets {
         return all;
     }
 
+    @Override
+    public boolean deleteIfGone(ComponentEntity component) {
+        return assets.removeFromLists(
+                component.getRepositoryId(),
+                List.of(DockerAssets.manifestPath(image(component), component.getVersion()))) > 0;
+    }
+
     private static String image(ComponentEntity component) {
         String namespace = component.getNamespace();
         return namespace == null || namespace.isEmpty()

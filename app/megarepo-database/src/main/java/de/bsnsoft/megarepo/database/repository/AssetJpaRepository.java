@@ -26,9 +26,13 @@ public interface AssetJpaRepository extends JpaRepository<AssetEntity, UUID> {
 
     Page<AssetEntity> findByRepositoryId(UUID repositoryId, Pageable pageable);
 
-    List<AssetEntity> findAllByRepositoryId(UUID repositoryId);
-
     Page<AssetEntity> findByComponentId(UUID componentId, Pageable pageable);
+
+    /** The files of all versions of some components. */
+    @Query("SELECT a FROM AssetEntity a JOIN ComponentEntity c ON a.componentId = c.id "
+            + "WHERE c.repositoryId = :repositoryId AND c.name IN :names ORDER BY a.path")
+    List<AssetEntity> findByComponentNames(
+            @Param("repositoryId") UUID repositoryId, @Param("names") Collection<String> names);
 
     long countByRepositoryId(UUID repositoryId);
 
@@ -49,17 +53,6 @@ public interface AssetJpaRepository extends JpaRepository<AssetEntity, UUID> {
             + "ORDER BY a.lastModified DESC")
     List<String> findNewestBlobRefs(@Param("blobStoreName") String blobStoreName, Limit limit);
 
-    @Query("SELECT COALESCE(SUM(a.size), 0) FROM AssetEntity a")
-    long sumTotalSize();
-
-    @Query("SELECT COUNT(a) FROM AssetEntity a WHERE a.repositoryId IN "
-            + "(SELECT r.id FROM RepositoryEntity r WHERE r.blobStoreName = :blobStoreName)")
-    long countByBlobStoreName(@Param("blobStoreName") String blobStoreName);
-
-    @Query("SELECT COALESCE(SUM(a.size), 0) FROM AssetEntity a WHERE a.repositoryId IN "
-            + "(SELECT r.id FROM RepositoryEntity r WHERE r.blobStoreName = :blobStoreName)")
-    long sumSizeByBlobStoreName(@Param("blobStoreName") String blobStoreName);
-
     /** The first assets of a repository in path order; continue with {@link #findNextByPath}. */
     List<AssetEntity> findByRepositoryIdOrderByPath(UUID repositoryId, Limit limit);
 
@@ -77,6 +70,8 @@ public interface AssetJpaRepository extends JpaRepository<AssetEntity, UUID> {
      * <p>Writes this one column only. A download that saved the whole entity would also
      * write back the blob it has read, and undo an upload that happened in between.
      *
+     * <p>A date from the future comes from a clock that was ahead, and is corrected.
+     *
      * <p>Rows locked by somebody else are skipped instead of waited for: their
      * next download is noted.
      */
@@ -87,7 +82,8 @@ public interface AssetJpaRepository extends JpaRepository<AssetEntity, UUID> {
             WHERE id IN (
                 SELECT id FROM assets
                 WHERE id IN (:ids)
-                  AND (last_downloaded IS NULL OR last_downloaded < now() - INTERVAL '1 day')
+                  AND (last_downloaded IS NULL OR last_downloaded < now() - INTERVAL '1 day'
+                       OR last_downloaded > now() + INTERVAL '1 day')
                 FOR UPDATE SKIP LOCKED)
             """, nativeQuery = true)
     int markDownloaded(@Param("ids") Collection<UUID> ids);

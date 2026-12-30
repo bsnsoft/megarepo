@@ -11,8 +11,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.data.domain.PageImpl;
-import org.springframework.data.domain.Pageable;
 
 import java.io.IOException;
 import java.util.List;
@@ -21,8 +19,6 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -39,11 +35,11 @@ class NugetSearchServiceTest {
 
     @Test
     void search_groupsByPackageAndReturnsLatestVersion() throws IOException {
-        when(componentRepository.findByRepositoryId(eq(REPO_ID), any(Pageable.class)))
-                .thenReturn(new PageImpl<>(List.of(
-                        component("pkg.a", "1.0.0", Map.of("originalId", "Pkg.A", "description", "Package A")),
-                        component("pkg.a", "2.0.0", Map.of("originalId", "Pkg.A", "description", "Package A v2")),
-                        component("pkg.b", "0.1.0", Map.of("originalId", "Pkg.B")))));
+        when(componentRepository.findNames(REPO_ID)).thenReturn(List.of("pkg.a", "pkg.b"));
+        when(componentRepository.findByRepositoryIdAndNameIn(REPO_ID, List.of("pkg.a", "pkg.b"))).thenReturn(List.of(
+                component("pkg.b", "0.1.0", Map.of("originalId", "Pkg.B")),
+                component("pkg.a", "2.0.0", Map.of("originalId", "Pkg.A", "description", "Package A v2")),
+                component("pkg.a", "1.0.0", Map.of("originalId", "Pkg.A", "description", "Package A"))));
 
         var response = new NugetSearchService(componentRepository)
                 .search(REPO, null, 0, 20, "https://repo.example.com/repository/nuget-hosted");
@@ -64,9 +60,9 @@ class NugetSearchServiceTest {
 
     @Test
     void search_withQuery_usesFilter() throws IOException {
-        when(componentRepository.findByRepositoryIdAndFilter(eq(REPO_ID), eq("json"), any(Pageable.class)))
-                .thenReturn(new PageImpl<>(List.of(
-                        component("newtonsoft.json", "13.0.3", Map.of("originalId", "Newtonsoft.Json")))));
+        when(componentRepository.findNames(REPO_ID, "json")).thenReturn(List.of("newtonsoft.json"));
+        when(componentRepository.findByRepositoryIdAndNameIn(REPO_ID, List.of("newtonsoft.json"))).thenReturn(List.of(
+                component("newtonsoft.json", "13.0.3", Map.of("originalId", "Newtonsoft.Json"))));
 
         var response = new NugetSearchService(componentRepository)
                 .search(REPO, "json", 0, 20, "https://repo.example.com/repository/nuget-hosted");
@@ -78,11 +74,9 @@ class NugetSearchServiceTest {
 
     @Test
     void search_appliesSkipAndTake() throws IOException {
-        when(componentRepository.findByRepositoryId(eq(REPO_ID), any(Pageable.class)))
-                .thenReturn(new PageImpl<>(List.of(
-                        component("a", "1.0.0", Map.of()),
-                        component("b", "1.0.0", Map.of()),
-                        component("c", "1.0.0", Map.of()))));
+        when(componentRepository.findNames(REPO_ID)).thenReturn(List.of("a", "b", "c"));
+        when(componentRepository.findByRepositoryIdAndNameIn(REPO_ID, List.of("b")))
+                .thenReturn(List.of(component("b", "1.0.0", Map.of())));
 
         var response = new NugetSearchService(componentRepository)
                 .search(REPO, null, 1, 1, "https://repo.example.com/repository/nuget-hosted");

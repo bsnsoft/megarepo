@@ -203,6 +203,13 @@ export interface MissingBlobsResponse {
   continuationToken: string | null;
 }
 
+/** Components that lost their last file in an earlier version. */
+export interface EmptyComponents {
+  count: number;
+  /** The first of them. */
+  examples: { repository: string; format: string; namespace: string | null; name: string; version: string; createdAt: string }[];
+}
+
 export interface AuditLogXO {
   id: number;
   timestamp: string;

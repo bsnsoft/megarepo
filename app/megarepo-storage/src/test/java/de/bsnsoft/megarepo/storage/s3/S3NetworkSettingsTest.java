@@ -5,6 +5,7 @@ import com.sun.net.httpserver.HttpsServer;
 import de.bsnsoft.megarepo.core.network.OutboundNetwork;
 import de.bsnsoft.megarepo.core.network.OutboundProxy;
 import de.bsnsoft.megarepo.core.storage.BlobProperties;
+import de.bsnsoft.megarepo.core.storage.TemporaryFiles;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -44,6 +45,9 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  */
 @Timeout(60)
 class S3NetworkSettingsTest {
+
+    @TempDir
+    private Path temporaryDirectory;
 
     private static final String PASSWORD = "changeit";
 
@@ -179,7 +183,7 @@ class S3NetworkSettingsTest {
                 "bucket", "bucket", "region", "eu-central-1", "accessKeyId", "key", "secretAccessKey", "secret",
                 "endpoint", "https://s3.corp.example"));
         config.putAll(more);
-        var store = new S3BlobStore("s3", network);
+        var store = new S3BlobStore("s3", network, new TemporaryFiles(temporaryDirectory));
         store.init(config);
         return store;
     }

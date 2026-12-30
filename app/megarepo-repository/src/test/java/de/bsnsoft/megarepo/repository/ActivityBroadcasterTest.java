@@ -6,10 +6,15 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
+import java.time.Duration;
 import java.time.Instant;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ActivityBroadcasterTest {
 
@@ -63,13 +68,10 @@ class ActivityBroadcasterTest {
 
         emitter.complete();
 
-        // After completion callback fires, emitter is removed
-        // The CopyOnWriteArrayList callback removes it
         var event = createEvent("DELETE", "raw-hosted", "admin");
         broadcaster.broadcast(event);
 
-        // The dead emitter should have been cleaned up during broadcast
-        assertEquals(0, broadcaster.subscriberCount());
+        awaitNoSubscribers();
     }
 
     @Test
@@ -83,7 +85,66 @@ class ActivityBroadcasterTest {
         var event = createEvent("DOWNLOAD", "maven-releases", "anonymous");
         broadcaster.broadcast(event);
 
-        assertEquals(0, broadcaster.subscriberCount());
+        awaitNoSubscribers();
+    }
+
+    /** Writing to a connection nobody reads from blocks until it times out. */
+    @Test
+    void broadcast_doesNotWaitForAWatcherThatDoesNotRead() throws Exception {
+        var blocked = new CountDownLatch(1);
+        var released = new CountDownLatch(1);
+        broadcaster = new ActivityBroadcaster(new ObjectMapper() {
+            @Override
+            public String writeValueAsString(Object value) {
+                blocked.countDown();
+                try {
+                    released.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                return "{}";
+            }
+        });
+        broadcaster.subscribe();
+
+        assertTimeoutPreemptively(Duration.ofSeconds(10), () -> {
+            for (int i = 0; i < 5_000; i++) {
+                broadcaster.broadcast(createEvent("DOWNLOAD", "maven-releases", "anonymous"));
+            }
+        });
+
+        assertTrue(blocked.await(10, TimeUnit.SECONDS));
+        released.countDown();
+    }
+
+    @Test
+    void shutdown_endsTheStreams() {
+        SseEmitter before = broadcaster.subscribe();
+
+        broadcaster.close();
+
+        assertTimeoutPreemptively(Duration.ofSeconds(10), () -> awaitCompleted(before));
+        assertTimeoutPreemptively(Duration.ofSeconds(10), () -> awaitCompleted(broadcaster.subscribe()));
+    }
+
+    /** Only a completed emitter refuses to send. */
+    private static void awaitCompleted(SseEmitter emitter) throws Exception {
+        while (true) {
+            try {
+                emitter.send("still open");
+            } catch (IllegalStateException e) {
+                return;
+            }
+            Thread.sleep(10);
+        }
+    }
+
+    private void awaitNoSubscribers() {
+        assertTimeoutPreemptively(Duration.ofSeconds(10), () -> {
+            while (broadcaster.subscriberCount() > 0) {
+                Thread.sleep(10);
+            }
+        });
     }
 
     private static ActivityEvent createEvent(String action, String repository, String user) {

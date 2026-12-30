@@ -155,6 +155,20 @@ the data of an installation of the previous release.
 
 Breaking changes are listed here and flagged in the release notes.
 
+### What Counts as a Download, and Which Versions Are Listed
+
+*Since the release after 0.12.0.* Nothing has to be done for this, but figures and answers change:
+
+- Requests with `HEAD` have the action `HEAD` in the audit log. They used to be recorded as `DOWNLOAD`,
+  with the size of the file although nothing was sent. If you evaluate `GET /api/v1/audit` or its export,
+  there are fewer downloads from the day of the upgrade on. Older entries stay as they are.
+- `GET /api/v1/metrics/throughput` has no field `cacheHitRatio` any more. It was always 0.
+- `maven-metadata.xml` of a hosted repository lists only versions that are there. If none is left, the
+  answer is `404`. It used to go on listing versions that were deleted.
+- A Maven group passes on the metadata of a single member as it is, and in the order of Maven if it
+  merges several. `<release>` used to be a release candidate if there was one for the newest release.
+- Deletions in the web UI and through `/api/v1/components` and `/api/v1/assets` are in the audit log now.
+
 ### Repository Permissions Can Be Enforced
 
 *Since 0.12.0.* Roles and their privileges could always be managed, but nothing checked them:
@@ -214,7 +228,7 @@ The list of policies shows these repositories now.
   manifest in `assets`, which used to be empty.
 - Whoever deletes the last file of a component, or a Docker tag, deletes the component as well. It used
   to stay in the list and in the search without files. Those that earlier versions left there stay, and
-  can be deleted in the web UI.
+  can be [deleted](admin-guide.md#components-without-files) in the web UI.
 - `GET /api/v1/search` finds all components, in pages of 50 (`continuationToken`, `total`), and looks
   for every word of `q` in group, name and version. It used to look at the names of the first 50
   components of each repository.

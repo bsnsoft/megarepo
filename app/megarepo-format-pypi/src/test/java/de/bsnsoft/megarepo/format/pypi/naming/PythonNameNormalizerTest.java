@@ -61,6 +61,12 @@ class PythonNameNormalizerTest {
     }
 
     @Test
+    void spellingsOf_nothingInANameIsAnOperator() {
+        assertEquals("^my[-_.]+lib$", normalizer.spellingsOf("my-lib"));
+        assertEquals("^c\\+\\+\\(é\\)$", normalizer.spellingsOf("c++(é)"));
+    }
+
+    @Test
     void normalize_hyphenatedName() {
         assertEquals("some-lib", normalizer.normalize("some-lib"));
     }

@@ -7,11 +7,13 @@ import de.bsnsoft.megarepo.database.repository.NegativeCacheJpaRepository;
 import de.bsnsoft.megarepo.repository.assets.AssetStore;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.data.domain.Limit;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.regex.Pattern;
@@ -20,6 +22,9 @@ import java.util.regex.Pattern;
 public class CacheService {
 
     private static final Logger log = LoggerFactory.getLogger(CacheService.class);
+
+    /** A proxy can have more files than there is memory for their entries. */
+    private static final int BATCH = 1_000;
 
     private final AssetJpaRepository assetRepository;
     private final NegativeCacheJpaRepository negativeCacheRepository;
@@ -67,10 +72,15 @@ public class CacheService {
 
     public int invalidateByPattern(RepositoryConfig repo, String patternStr) {
         Pattern pattern = Pattern.compile(patternStr);
-        List<UUID> matching = assetRepository.findAllByRepositoryId(repo.id()).stream()
-                .filter(asset -> pattern.matcher(asset.getPath()).matches())
-                .map(AssetEntity::getId)
-                .toList();
+        List<UUID> matching = new ArrayList<>();
+        List<AssetEntity> assets = assetRepository.findByRepositoryIdOrderByPath(repo.id(), Limit.of(BATCH));
+        while (!assets.isEmpty()) {
+            assets.stream()
+                    .filter(asset -> pattern.matcher(asset.getPath()).matches())
+                    .map(AssetEntity::getId)
+                    .forEach(matching::add);
+            assets = assetRepository.findNextByPath(repo.id(), assets.getLast().getPath(), Limit.of(BATCH));
+        }
         int count = assetStore.deleteAll(matching);
         log.info("Invalidated {} cached assets matching pattern '{}' for repo={}", count, patternStr, repo.name());
         return count;

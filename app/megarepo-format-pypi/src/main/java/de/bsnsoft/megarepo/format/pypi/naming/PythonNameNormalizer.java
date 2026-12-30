@@ -15,4 +15,9 @@ public class PythonNameNormalizer {
         }
         return name.toLowerCase().replaceAll("[-_.]+", "-");
     }
+
+    /** @return a regular expression for PostgreSQL that finds what is normalized to this name, ignoring case */
+    public String spellingsOf(String normalizedName) {
+        return "^" + normalizedName.replaceAll("([^\\p{L}\\p{N}-])", "\\\\$1").replace("-", "[-_.]+") + "$";
+    }
 }

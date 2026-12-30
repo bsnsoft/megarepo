@@ -78,12 +78,6 @@ class RepositoryControllerTest {
     private de.bsnsoft.megarepo.database.repository.GroupMemberJpaRepository groupMemberJpaRepository;
 
     @Mock
-    private de.bsnsoft.megarepo.database.repository.ComponentJpaRepository componentJpaRepository;
-
-    @Mock
-    private de.bsnsoft.megarepo.database.repository.AssetJpaRepository assetJpaRepository;
-
-    @Mock
     private FormatRegistry formatRegistry;
 
     @Mock
@@ -91,7 +85,7 @@ class RepositoryControllerTest {
 
     @BeforeEach
     void setUp() {
-        var controller = new RepositoryController(repositoryJpaRepository, blobStoreJpaRepository, groupMemberJpaRepository, componentJpaRepository, assetJpaRepository, formatRegistry,
+        var controller = new RepositoryController(repositoryJpaRepository, blobStoreJpaRepository, groupMemberJpaRepository, TestSizes.empty(), formatRegistry,
                 new RepositoryAccess(mock(AccessData.class), null, null, null), upstreamAvailability,
                 new ProxySettingsValidator(new RemoteHttpClient(
                         Duration.ofSeconds(1), Duration.ofSeconds(1), "MegaRepo/test", 0, OutboundProxyProperties.disabled(), network),

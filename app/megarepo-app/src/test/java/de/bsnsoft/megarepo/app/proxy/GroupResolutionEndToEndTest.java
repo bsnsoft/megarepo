@@ -20,6 +20,7 @@ import org.junit.jupiter.params.provider.EnumSource.Mode;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.data.domain.Pageable;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.containers.PostgreSQLContainer;
@@ -149,8 +150,10 @@ class GroupResolutionEndToEndTest {
                 <versioning><versions><version>1.0</version></versions></versioning></metadata>""";
         String broken = proxy("maven2", Fault.SERVER_ERROR);
         String withFailure = group(broken, hosted("maven2"));
+        put(hostedOf(withFailure), "com/acme/lib/1.0/lib-1.0.jar", "content");
         put(hostedOf(withFailure), path, metadata);
         String complete = group(proxy("maven2", Fault.NOT_FOUND), hosted("maven2"));
+        put(hostedOf(complete), "com/acme/lib/1.0/lib-1.0.jar", "content");
         put(hostedOf(complete), path, metadata);
 
         HttpResponse<byte[]> incomplete = get(withFailure, path);
@@ -255,7 +258,7 @@ class GroupResolutionEndToEndTest {
         }
         UUID proxyId = idOf(proxyOf(group));
         assertThat(components.countByRepositoryId(proxyId)).isEqualTo(1);
-        assertThat(assets.findAllByRepositoryId(proxyId))
+        assertThat(assets.findByRepositoryId(proxyId, Pageable.unpaged()).getContent())
                 .hasSize(20)
                 .extracting(AssetEntity::getComponentId)
                 .doesNotContainNull()

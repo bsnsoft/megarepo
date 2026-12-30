@@ -3,9 +3,7 @@ package de.bsnsoft.megarepo.rest.controller;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import de.bsnsoft.megarepo.core.format.FormatRegistry;
 import de.bsnsoft.megarepo.database.entity.RepositoryEntity;
-import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.database.repository.BlobStoreJpaRepository;
-import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
 import de.bsnsoft.megarepo.database.repository.GroupMemberJpaRepository;
 import de.bsnsoft.megarepo.database.repository.RepositoryJpaRepository;
 import de.bsnsoft.megarepo.repository.proxy.ProxySettingsValidator;
@@ -68,7 +66,7 @@ class RepositoryCredentialsTest {
 
         mockMvc = Jackson2MockMvc.standaloneSetup(new RepositoryController(
                         repositories, blobStores, mock(GroupMemberJpaRepository.class),
-                        mock(ComponentJpaRepository.class), mock(AssetJpaRepository.class), formats,
+                        TestSizes.empty(), formats,
                         new RepositoryAccess(mock(AccessData.class), null, null, null),
                         mock(UpstreamAvailability.class), mock(ProxySettingsValidator.class)))
                 .setControllerAdvice(new GlobalExceptionHandler())

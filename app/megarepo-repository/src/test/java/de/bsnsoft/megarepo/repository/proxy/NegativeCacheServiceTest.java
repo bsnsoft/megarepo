@@ -72,6 +72,23 @@ class NegativeCacheServiceTest {
     }
 
     @Test
+    void entryOfAClockThatWasAhead_returnsFalseAndDeletes() {
+        UUID repoId = UUID.randomUUID();
+        String path = "com/example/missing-1.0.jar";
+
+        NegativeCacheEntry entry = new NegativeCacheEntry();
+        entry.setRepositoryId(repoId);
+        entry.setPath(path);
+        entry.setCachedAt(Instant.now().plus(40, ChronoUnit.DAYS));
+        entry.setExpiresAt(Instant.now().plus(41, ChronoUnit.DAYS));
+
+        when(negativeCacheRepository.findByRepositoryIdAndPath(repoId, path)).thenReturn(Optional.of(entry));
+
+        assertFalse(service.isNegativelyCached(repoId, path));
+        verify(negativeCacheRepository).delete(entry);
+    }
+
+    @Test
     void noEntry_returnsFalse() {
         UUID repoId = UUID.randomUUID();
         String path = "com/example/nothing.jar";

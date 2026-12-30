@@ -6,6 +6,7 @@ import de.bsnsoft.megarepo.core.exception.MegaRepoException;
 import de.bsnsoft.megarepo.core.storage.BlobRef;
 import de.bsnsoft.megarepo.core.storage.BlobStore;
 import de.bsnsoft.megarepo.core.storage.BlobStoreVisitor;
+import de.bsnsoft.megarepo.core.storage.TemporaryFiles;
 import de.bsnsoft.megarepo.database.entity.InstanceSecretEntity;
 import de.bsnsoft.megarepo.database.repository.InstanceSecretJpaRepository;
 import de.bsnsoft.megarepo.repository.assets.BlobDeletions.Waiting;
@@ -64,6 +65,7 @@ public class BlobStoreCheck {
     private final BlobDeletions deletions;
     private final InstanceSecretJpaRepository instanceSecrets;
     private final StorageProperties properties;
+    private final TemporaryFiles temporaryFiles;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     public BlobStoreCheck(
@@ -71,12 +73,14 @@ public class BlobStoreCheck {
             BlobStoreManager blobStores,
             BlobDeletions deletions,
             InstanceSecretJpaRepository instanceSecrets,
-            StorageProperties properties) {
+            StorageProperties properties,
+            TemporaryFiles temporaryFiles) {
         this.jdbc = jdbc;
         this.blobStores = blobStores;
         this.deletions = deletions;
         this.instanceSecrets = instanceSecrets;
         this.properties = properties;
+        this.temporaryFiles = temporaryFiles;
     }
 
     /**
@@ -103,11 +107,13 @@ public class BlobStoreCheck {
     }
 
     /**
-     * Checks all blob stores.
+     * Checks all blob stores, and deletes what a killed process has left in the directory for temporary
+     * files: uploads that were on their way to one of them.
      *
      * @throws MegaRepoException if one of them could not be checked; the others have been by then
      */
     public void run() {
+        temporaryFiles.removeAbandoned();
         List<String> failures = new ArrayList<>();
         for (BlobStore blobStore : blobStores.list()) {
             try {

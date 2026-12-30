@@ -1,6 +1,7 @@
 package de.bsnsoft.megarepo.database.repository;
 
 import de.bsnsoft.megarepo.database.entity.ComponentEntity;
+import org.springframework.data.domain.Limit;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -10,8 +11,10 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 @Repository
@@ -45,6 +48,47 @@ public interface ComponentJpaRepository extends JpaRepository<ComponentEntity, U
             Pageable pageable);
 
     List<ComponentEntity> findByRepositoryIdAndNamespaceAndName(UUID repositoryId, String namespace, String name);
+
+    /** Only the versions: there can be thousands, and nobody needs the attributes of all of them. */
+    @Query("SELECT c.version FROM ComponentEntity c "
+            + "WHERE c.repositoryId = :repositoryId AND c.namespace = :namespace AND c.name = :name")
+    Set<String> findVersions(
+            @Param("repositoryId") UUID repositoryId, @Param("namespace") String namespace, @Param("name") String name);
+
+    /** Each name once, however many versions there are. */
+    @Query("SELECT DISTINCT c.name FROM ComponentEntity c WHERE c.repositoryId = :repositoryId ORDER BY c.name")
+    List<String> findNames(@Param("repositoryId") UUID repositoryId);
+
+    /** The names of those that {@link #findByRepositoryIdAndFilter} finds. */
+    @Query("SELECT DISTINCT c.name FROM ComponentEntity c WHERE c.repositoryId = :repositoryId "
+            + "AND (LOWER(c.name) LIKE LOWER(CONCAT('%', :filter, '%')) "
+            + "OR LOWER(c.namespace) LIKE LOWER(CONCAT('%', :filter, '%')) "
+            + "OR LOWER(c.version) LIKE LOWER(CONCAT('%', :filter, '%'))) ORDER BY c.name")
+    List<String> findNames(@Param("repositoryId") UUID repositoryId, @Param("filter") String filter);
+
+    /** @param pattern a regular expression of PostgreSQL. Upper and lower case are the same */
+    @Query(nativeQuery = true, value = """
+            SELECT DISTINCT name FROM components WHERE repository_id = :repositoryId AND name ~* :pattern
+            """)
+    List<String> findNamesLike(@Param("repositoryId") UUID repositoryId, @Param("pattern") String pattern);
+
+    List<ComponentEntity> findByRepositoryIdAndNameIn(UUID repositoryId, Collection<String> names);
+
+    /** All versions of a component but the {@code keep} that were created last, for every component. */
+    @Query(nativeQuery = true, value = """
+            SELECT id FROM (
+                SELECT id, row_number() OVER (PARTITION BY namespace, name ORDER BY created_at DESC, id) AS position
+                FROM components WHERE repository_id = :repositoryId) AS versions
+            WHERE position > :keep
+            """)
+    Set<UUID> findSurplusVersions(@Param("repositoryId") UUID repositoryId, @Param("keep") int keep);
+
+    boolean existsByRepositoryIdAndNamespace(UUID repositoryId, String namespace);
+
+    boolean existsByRepositoryIdAndNamespaceAndName(UUID repositoryId, String namespace, String name);
+
+    boolean existsByRepositoryIdAndNamespaceAndNameAndVersion(
+            UUID repositoryId, String namespace, String name, String version);
 
     long countByRepositoryId(UUID repositoryId);
 
@@ -90,17 +134,16 @@ public interface ComponentJpaRepository extends JpaRepository<ComponentEntity, U
     List<ComponentEntity> findHostedNpmWithoutManifest(@Param("after") UUID after, @Param("limit") int limit);
 
     /**
-     * Paged scan for the CPE/purl comparison report.
+     * The components after an id, in the order of their ids, to go through all of them.
      *
-     * <p>Returns a {@link List} rather than a {@link Page} on purpose: Spring
-     * Data issues a {@code COUNT(*)} alongside every full {@code Page}, and the
-     * report walks the whole table. On a large instance that would be one
-     * sequential count per batch for a total this caller does not need — it
-     * stops when a batch comes back short. The {@code IdNotNull} predicate is
-     * always true and exists only because a derived query needs one.
+     * <p>Not by numbered pages: for each of them the database reads all pages before it again, which
+     * takes a hundred times as long for ten times as many components.
      */
-    List<ComponentEntity> findAllByIdNotNull(Pageable pageable);
+    @Query("SELECT c FROM ComponentEntity c WHERE c.id > :after ORDER BY c.id")
+    List<ComponentEntity> findNext(@Param("after") UUID after, Limit limit);
 
-    /** The same scan restricted to a set of repositories. */
-    List<ComponentEntity> findAllByRepositoryIdIn(List<UUID> repositoryIds, Pageable pageable);
+    /** The same restricted to a set of repositories. */
+    @Query("SELECT c FROM ComponentEntity c WHERE c.repositoryId IN :repositoryIds AND c.id > :after ORDER BY c.id")
+    List<ComponentEntity> findNext(
+            @Param("repositoryIds") List<UUID> repositoryIds, @Param("after") UUID after, Limit limit);
 }

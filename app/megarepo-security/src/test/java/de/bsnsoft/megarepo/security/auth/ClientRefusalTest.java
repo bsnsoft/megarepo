@@ -1,5 +1,6 @@
 package de.bsnsoft.megarepo.security.auth;
 
+import de.bsnsoft.megarepo.core.format.RefusedUpload;
 import jakarta.servlet.http.HttpServlet;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -41,7 +42,7 @@ class ClientRefusalTest {
         server = factory.getWebServer(context -> context.addServlet("refusing", new HttpServlet() {
             @Override
             protected void doPut(HttpServletRequest request, HttpServletResponse response) throws IOException {
-                ClientRefusal.drain(request, LIMIT);
+                RefusedUpload.drain(request, response, LIMIT);
                 answered.countDown();
                 ClientRefusal.write(request, response, HttpStatus.UNAUTHORIZED, "UNAUTHORIZED", "The password is wrong");
             }

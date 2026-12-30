@@ -116,7 +116,7 @@ public class TaskRunner implements SmartLifecycle {
 
     /** Frees tasks whose instance has died. */
     void releaseAbandonedRuns() {
-        var names = store.releaseAbandoned(RESULT_ERROR, "The instance running this task stopped responding");
+        var names = store.releaseAbandoned(lease, RESULT_ERROR, "The instance running this task stopped responding");
         for (var name : names) {
             log.warn("Task '{}' was abandoned by the instance running it and is free again", name);
         }
@@ -248,8 +248,9 @@ public class TaskRunner implements SmartLifecycle {
                         run.interrupt(Interruption.STOP_REQUESTED);
                     }
                 }
-            } catch (RuntimeException e) {
-                log.warn("Could not extend the lease of task '{}': {}", run.name, e.getMessage());
+            } catch (RuntimeException | OutOfMemoryError e) {
+                // Whatever got out of here would end all further renewals.
+                log.warn("Could not extend the lease of task '{}': {}", run.name, e.toString());
                 if (asked - run.leaseRenewedAt >= lease.toNanos()) {
                     // Another instance may be running the task by now.
                     run.interrupt(Interruption.LEASE_LOST);

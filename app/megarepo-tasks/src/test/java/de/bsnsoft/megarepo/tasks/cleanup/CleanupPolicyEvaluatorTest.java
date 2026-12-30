@@ -8,20 +8,18 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.data.domain.PageImpl;
-import org.springframework.data.domain.Pageable;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -206,8 +204,7 @@ class CleanupPolicyEvaluatorTest {
         var comp4 = createComponent(repoId, "com.example", "lib", "4.0", Instant.parse("2025-04-01T00:00:00Z"));
         var comp5 = createComponent(repoId, "com.example", "lib", "5.0", Instant.parse("2025-05-01T00:00:00Z"));
 
-        when(componentRepository.findByRepositoryId(eq(repoId), eq(Pageable.unpaged())))
-                .thenReturn(new PageImpl<>(List.of(comp1, comp2, comp3, comp4, comp5)));
+        when(componentRepository.findSurplusVersions(repoId, 3)).thenReturn(Set.of(comp1.getId(), comp2.getId()));
 
         // Create matching assets - all old enough to pass the lastBlobUpdated criteria
         var asset1 = createAssetWithComponent("com/example/lib/1.0/lib-1.0.jar", comp1.getId(), repoId);
@@ -240,8 +237,7 @@ class CleanupPolicyEvaluatorTest {
         var comp1 = createComponent(repoId, "com.example", "lib", "1.0", Instant.parse("2025-01-01T00:00:00Z"));
         var comp2 = createComponent(repoId, "com.example", "lib", "2.0", Instant.parse("2025-02-01T00:00:00Z"));
 
-        when(componentRepository.findByRepositoryId(eq(repoId), eq(Pageable.unpaged())))
-                .thenReturn(new PageImpl<>(List.of(comp1, comp2)));
+        when(componentRepository.findSurplusVersions(repoId, 3)).thenReturn(Set.of());
 
         var asset1 = createAssetWithComponent("com/example/lib/1.0/lib-1.0.jar", comp1.getId(), repoId);
         var asset2 = createAssetWithComponent("com/example/lib/2.0/lib-2.0.jar", comp2.getId(), repoId);
@@ -263,8 +259,7 @@ class CleanupPolicyEvaluatorTest {
 
         var comp1 = createComponent(repoId, "com.example", "lib", "1.0", Instant.parse("2025-01-01T00:00:00Z"));
 
-        when(componentRepository.findByRepositoryId(eq(repoId), eq(Pageable.unpaged())))
-                .thenReturn(new PageImpl<>(List.of(comp1)));
+        when(componentRepository.findSurplusVersions(repoId, 1)).thenReturn(Set.of(comp1.getId()));
 
         // Asset without componentId should not be deleted by retainNVersions
         var asset = createAsset("com/example/lib/metadata.xml");
@@ -295,8 +290,7 @@ class CleanupPolicyEvaluatorTest {
         var compB2 = createComponent(repoId, "org.other", "libB", "2.0", Instant.parse("2025-02-01T00:00:00Z"));
         var compB3 = createComponent(repoId, "org.other", "libB", "3.0", Instant.parse("2025-03-01T00:00:00Z"));
 
-        when(componentRepository.findByRepositoryId(eq(repoId), eq(Pageable.unpaged())))
-                .thenReturn(new PageImpl<>(List.of(compA1, compA2, compA3, compB1, compB2, compB3)));
+        when(componentRepository.findSurplusVersions(repoId, 2)).thenReturn(Set.of(compA1.getId(), compB1.getId()));
 
         var assetA1 = createAssetWithComponent("com/example/libA/1.0/libA-1.0.jar", compA1.getId(), repoId);
         var assetA2 = createAssetWithComponent("com/example/libA/2.0/libA-2.0.jar", compA2.getId(), repoId);

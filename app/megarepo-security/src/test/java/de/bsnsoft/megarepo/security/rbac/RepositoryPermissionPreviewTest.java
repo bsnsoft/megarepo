@@ -111,6 +111,26 @@ class RepositoryPermissionPreviewTest {
                         tuple("adds", RepositoryAction.EDIT, false), tuple("edits", RepositoryAction.ADD, false));
     }
 
+    /** Until 0.12.0 the audit log called a HEAD request a download, and so it was in the preview. */
+    @Test
+    @DisplayName("who only asks whether a file is there needs the permission to read as well")
+    void headRequests() {
+        tables.withdraw("reader");
+        tables.user("monitoring", "publisher");
+        tables.user("gradle", "publisher");
+        did("monitoring", "HEAD", "releases");
+        did("gradle", "HEAD", "releases");
+        did("gradle", "DOWNLOAD", "releases");
+        did("anonymous", "HEAD", "releases");
+
+        assertThat(preview.preview().losses())
+                .extracting(Loss::userId, Loss::repository, Loss::permission, Loss::requests)
+                .containsExactly(
+                        tuple("anonymous", "releases", RepositoryAction.READ, 3L),
+                        tuple("gradle", "releases", RepositoryAction.READ, 6L),
+                        tuple("monitoring", "releases", RepositoryAction.READ, 3L));
+    }
+
     @Test
     @DisplayName("the guest is judged by the roles it borrows, and only for downloads")
     void guest() {

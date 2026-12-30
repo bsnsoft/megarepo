@@ -693,17 +693,22 @@ class ProxyFetchServiceTest {
         assertEquals(1, blobStore.count());
     }
 
+    /**
+     * It was cached and served as it was. After a hiccup of the database, pip downloaded from the
+     * upstream directly until the page expired, past the firewall or into a wall.
+     */
     @Test
-    void failingRewriter_cachesTheUpstreamDocumentUnchanged() throws IOException {
+    void failingRewriter_neitherCachesNorServesTheUpstreamDocument() throws IOException {
         RepositoryConfig repo = createProxyRepo();
         givenUpstream(repo, "simple/numpy", new ByteArrayInputStream("upstream".getBytes()), 8);
 
-        var response = (ContentResponse) service.fetchAndCache(repo, "simple/numpy", null,
+        FormatResponse response = service.fetchAndCache(repo, "simple/numpy", null,
                 ProxyFetchService.FetchOptions.rewriting(document -> {
                     throw new IllegalStateException("cannot store the mapping");
                 })).orElseThrow();
 
-        assertEquals("upstream", new String(response.content().readAllBytes()));
+        assertTrue(response.isServerError());
+        assertEquals(0, blobStore.count());
     }
 
     @Test

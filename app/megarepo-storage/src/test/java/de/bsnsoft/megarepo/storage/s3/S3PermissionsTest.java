@@ -5,6 +5,7 @@ import de.bsnsoft.megarepo.core.network.OutboundNetwork;
 import de.bsnsoft.megarepo.core.storage.BlobContent;
 import de.bsnsoft.megarepo.core.storage.BlobRef;
 import de.bsnsoft.megarepo.core.storage.BlobStoreVisitor;
+import de.bsnsoft.megarepo.core.storage.TemporaryFiles;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
@@ -89,7 +90,7 @@ class S3PermissionsTest {
     private static S3BlobStore store(String prefix) {
         Map<String, Object> config = new HashMap<>(settings);
         config.putAll(Map.of("accessKeyId", USER, "secretAccessKey", SECRET, "prefix", prefix));
-        var store = new S3BlobStore("s3", new OutboundNetwork());
+        var store = new S3BlobStore("s3", new OutboundNetwork(), new TemporaryFiles());
         store.init(config, PART);
         return store;
     }

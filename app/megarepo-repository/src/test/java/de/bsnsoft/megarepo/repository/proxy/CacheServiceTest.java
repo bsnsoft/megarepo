@@ -22,6 +22,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -110,7 +112,9 @@ class CacheServiceTest {
         AssetEntity snapshot1 = createAsset("com/example/1.0-SNAPSHOT/artifact.jar", "default@blob-s1");
         AssetEntity release1 = createAsset("com/example/1.0/artifact.jar", "default@blob-r1");
         AssetEntity snapshot2 = createAsset("com/other/2.0-SNAPSHOT/other.jar", "default@blob-s2");
-        when(assetRepository.findAllByRepositoryId(REPO_ID)).thenReturn(List.of(snapshot1, release1, snapshot2));
+        when(assetRepository.findByRepositoryIdOrderByPath(eq(REPO_ID), any())).thenReturn(List.of(snapshot1, release1));
+        when(assetRepository.findNextByPath(eq(REPO_ID), eq(release1.getPath()), any())).thenReturn(List.of(snapshot2));
+        when(assetRepository.findNextByPath(eq(REPO_ID), eq(snapshot2.getPath()), any())).thenReturn(List.of());
         when(assetStore.deleteAll(List.of(snapshot1.getId(), snapshot2.getId()))).thenReturn(2);
 
         assertEquals(2, service.invalidateByPattern(createProxyRepo(), ".*SNAPSHOT.*"));

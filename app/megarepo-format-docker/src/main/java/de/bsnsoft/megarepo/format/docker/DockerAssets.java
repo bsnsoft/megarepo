@@ -421,17 +421,22 @@ public class DockerAssets {
         });
     }
 
-    /** Removes the entries of deleted tags and manifests from the component list and the search. */
-    void removeFromLists(UUID repositoryId, Collection<String> deletedPaths) {
-        assetStore.inTransaction(List.of(), rows -> {
-            removeFromLists(rows, repositoryId, new TreeSet<>(deletedPaths));
-            return null;
-        });
+    /**
+     * Removes the entries of deleted tags and manifests from the component list and the search.
+     *
+     * @return how many there were
+     */
+    int removeFromLists(UUID repositoryId, Collection<String> deletedPaths) {
+        return assetStore.inTransaction(
+                List.of(), rows -> removeFromLists(rows, repositoryId, new TreeSet<>(deletedPaths)));
     }
 
-    private void removeFromLists(AssetRows rows, UUID repositoryId, Set<String> deletedPaths) {
-        deletedPaths.forEach(path -> coordinateExtractor.extractFromPath(path)
-                .ifPresent(coordinates -> rows.deleteComponent(repositoryId, coordinates, path)));
+    private int removeFromLists(AssetRows rows, UUID repositoryId, Set<String> deletedPaths) {
+        return (int) deletedPaths.stream()
+                .filter(path -> coordinateExtractor.extractFromPath(path)
+                        .filter(coordinates -> rows.deleteComponent(repositoryId, coordinates, path))
+                        .isPresent())
+                .count();
     }
 
     /** Deletes a layer or config from this image. Other images keep theirs. */

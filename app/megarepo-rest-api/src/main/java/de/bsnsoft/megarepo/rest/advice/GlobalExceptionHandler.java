@@ -10,6 +10,7 @@ import de.bsnsoft.megarepo.rest.dto.common.ErrorResponse;
 import de.bsnsoft.megarepo.security.auth.ratelimit.TooManyLoginAttemptsException;
 import de.bsnsoft.megarepo.security.rbac.RepositoryAccessDeniedException;
 import jakarta.validation.ConstraintViolationException;
+import org.apache.catalina.connector.ClientAbortException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -24,6 +25,7 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.ServletRequestBindingException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.context.request.async.AsyncRequestNotUsableException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.multipart.support.MissingServletRequestPartException;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
@@ -236,9 +238,28 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ErrorResponse> handleGeneric(Exception ex) {
+        if (isCausedByTheClient(ex)) {
+            // A build that was cancelled, for example. There is nobody left to read an answer, and
+            // nothing in it that an operator would have to look at.
+            log.info("The client has closed the connection before the end of the transfer");
+            return ResponseEntity.badRequest().build();
+        }
         log.error("Unhandled exception: {}", ex.getMessage(), ex);
         return buildResponse(
                 HttpStatus.INTERNAL_SERVER_ERROR, "Internal Server Error", "An unexpected error occurred");
+    }
+
+    /**
+     * Whether it was the connection to the client that broke. A broken connection to the database, to S3
+     * or to an upstream has the same messages, so only the types of the web server count.
+     */
+    private static boolean isCausedByTheClient(Throwable failure) {
+        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+            if (cause instanceof ClientAbortException || cause instanceof AsyncRequestNotUsableException) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private ResponseEntity<ErrorResponse> buildResponse(HttpStatus status, String error, String message) {

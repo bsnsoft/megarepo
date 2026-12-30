@@ -7,6 +7,7 @@ import de.bsnsoft.megarepo.core.storage.BlobContent;
 import de.bsnsoft.megarepo.core.storage.BlobRef;
 import de.bsnsoft.megarepo.core.storage.BlobStore;
 import de.bsnsoft.megarepo.core.storage.BlobStoreType;
+import de.bsnsoft.megarepo.core.storage.TemporaryFiles;
 import de.bsnsoft.megarepo.storage.file.BlobStoreDirectories;
 import de.bsnsoft.megarepo.storage.file.FileBlobStore;
 import de.bsnsoft.megarepo.storage.s3.S3BlobStore;
@@ -27,17 +28,20 @@ public class BlobStoreManager {
     private final Map<String, BlobStore> stores = new ConcurrentHashMap<>();
     private final BlobStoreDirectories directories;
     private final OutboundNetwork network;
+    private final TemporaryFiles temporaryFiles;
     /** Asked for a blob store that is not there yet; {@link #create}s it if there is one of that name. */
     private volatile Consumer<String> loader = name -> {};
 
-    /** Without settings for the network, for stores in directories. */
+    /** For stores in directories only. */
     public BlobStoreManager(BlobStoreDirectories directories) {
-        this(directories, new OutboundNetwork());
+        this(directories, new OutboundNetwork(), null);
     }
 
-    public BlobStoreManager(BlobStoreDirectories directories, OutboundNetwork network) {
+    public BlobStoreManager(
+            BlobStoreDirectories directories, OutboundNetwork network, TemporaryFiles temporaryFiles) {
         this.directories = directories;
         this.network = network;
+        this.temporaryFiles = temporaryFiles;
     }
 
     /** Another instance may have created a blob store since this one was started. */
@@ -60,7 +64,7 @@ public class BlobStoreManager {
     public BlobStore create(String name, BlobStoreType type, Map<String, Object> config) {
         BlobStore store = switch (type) {
             case FILE -> new FileBlobStore(name);
-            case S3 -> new S3BlobStore(name, network);
+            case S3 -> new S3BlobStore(name, network, temporaryFiles);
         };
         if (type == BlobStoreType.FILE) {
             config = new HashMap<>(config);
@@ -78,7 +82,7 @@ public class BlobStoreManager {
      * @throws MegaRepoException if not, with the reason
      */
     public void tryS3(Map<String, Object> config) {
-        try (S3BlobStore store = new S3BlobStore("test", network)) {
+        try (S3BlobStore store = new S3BlobStore("test", network, temporaryFiles)) {
             store.init(config);
             BlobRef ref = store.write(BlobContent.of("MegaRepo".getBytes(StandardCharsets.US_ASCII)), "text/plain").ref();
             try (Blob blob = store.get(ref).orElseThrow(() -> new MegaRepoException("The object just stored is not there"))) {

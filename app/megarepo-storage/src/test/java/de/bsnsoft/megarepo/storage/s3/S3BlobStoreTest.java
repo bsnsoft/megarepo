@@ -5,8 +5,10 @@ import de.bsnsoft.megarepo.core.storage.Blob;
 import de.bsnsoft.megarepo.core.storage.BlobRef;
 import de.bsnsoft.megarepo.core.storage.BlobStoreType;
 import de.bsnsoft.megarepo.core.storage.BlobStoreVisitor;
+import de.bsnsoft.megarepo.core.storage.TemporaryFiles;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
 import software.amazon.awssdk.core.ResponseInputStream;
 import software.amazon.awssdk.core.exception.SdkClientException;
@@ -59,6 +61,9 @@ import static org.mockito.Mockito.when;
 
 class S3BlobStoreTest {
 
+    @TempDir
+    private Path temporaryDirectory;
+
     private S3Client s3Client;
     private S3BlobStore store;
     private S3BlobStoreConfig config;
@@ -67,7 +72,7 @@ class S3BlobStoreTest {
     void setUp() {
         s3Client = mock(S3Client.class);
         config = new S3BlobStoreConfig("test-bucket", "eu-central-1", "AKID", "SECRET", null, "prefix/", true);
-        store = new S3BlobStore("s3-test", s3Client, config, Long.MAX_VALUE);
+        store = new S3BlobStore("s3-test", s3Client, config, Long.MAX_VALUE, new TemporaryFiles(temporaryDirectory));
         when(s3Client.listMultipartUploads(any(ListMultipartUploadsRequest.class)))
                 .thenReturn(ListMultipartUploadsResponse.builder().build());
     }
@@ -385,9 +390,9 @@ class S3BlobStoreTest {
         return store.get(new BlobRef("s3-test", "blob")).orElseThrow().inputStream();
     }
 
-    private static List<Path> spoolFiles() throws IOException {
-        try (Stream<Path> files = Files.list(Path.of(System.getProperty("java.io.tmpdir")))) {
-            return files.filter(file -> file.getFileName().toString().startsWith("megarepo-s3-")).toList();
+    private List<Path> spoolFiles() throws IOException {
+        try (Stream<Path> files = Files.walk(temporaryDirectory)) {
+            return files.filter(file -> file.getFileName().toString().endsWith(".tmp")).toList();
         }
     }
 

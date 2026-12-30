@@ -42,9 +42,6 @@ class BlobStoreControllerTest {
     private BlobStoreJpaRepository blobStoreJpaRepository;
 
     @Mock
-    private de.bsnsoft.megarepo.database.repository.AssetJpaRepository assetJpaRepository;
-
-    @Mock
     private RepositoryJpaRepository repositoryJpaRepository;
 
     @Mock
@@ -53,7 +50,7 @@ class BlobStoreControllerTest {
     @BeforeEach
     void setUp() {
         var controller = new BlobStoreController(
-                blobStoreJpaRepository, assetJpaRepository, repositoryJpaRepository, blobStoreManager);
+                blobStoreJpaRepository, TestSizes.empty(), repositoryJpaRepository, blobStoreManager);
         mockMvc = Jackson2MockMvc.standaloneSetup(controller)
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .build();

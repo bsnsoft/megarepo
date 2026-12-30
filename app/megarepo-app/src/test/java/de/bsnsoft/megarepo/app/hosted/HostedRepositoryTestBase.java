@@ -154,6 +154,28 @@ public abstract class HostedRepositoryTestBase {
         }
     }
 
+    /** Announces that many bytes, sends half of them and hangs up. */
+    protected void sendHalf(String method, String path, int length) throws IOException {
+        try (Socket socket = new Socket("localhost", port)) {
+            OutputStream out = socket.getOutputStream();
+            out.write((method + " " + path + " HTTP/1.1\r\nHost: localhost\r\n"
+                    + "Authorization: " + authorization() + "\r\nContent-Length: " + length + "\r\n\r\n")
+                    .getBytes(StandardCharsets.US_ASCII));
+            out.write(new byte[length / 2]);
+            out.flush();
+        }
+    }
+
+    /** Begins a download and hangs up. */
+    protected void readALittle(String path) throws IOException {
+        try (Socket socket = new Socket("localhost", port)) {
+            socket.setReceiveBufferSize(10_000);
+            socket.getOutputStream().write(("GET " + path + " HTTP/1.1\r\nHost: localhost\r\n"
+                    + "Authorization: " + authorization() + "\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
+            socket.getInputStream().readNBytes(1000);
+        }
+    }
+
     protected Response delete(String path) {
         return send("DELETE", path, null);
     }

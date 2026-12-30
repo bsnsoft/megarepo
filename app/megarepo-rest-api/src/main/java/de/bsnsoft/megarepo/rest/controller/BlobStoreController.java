@@ -7,9 +7,9 @@ import de.bsnsoft.megarepo.core.security.SecretAttributes;
 import de.bsnsoft.megarepo.core.storage.BlobStoreType;
 import de.bsnsoft.megarepo.database.entity.BlobStoreEntity;
 import de.bsnsoft.megarepo.database.entity.RepositoryEntity;
-import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.database.repository.BlobStoreJpaRepository;
 import de.bsnsoft.megarepo.database.repository.RepositoryJpaRepository;
+import de.bsnsoft.megarepo.repository.RepositorySizes;
 import de.bsnsoft.megarepo.rest.dto.blobstore.BlobStoreXO;
 import de.bsnsoft.megarepo.rest.dto.blobstore.CreateFileBlobStoreRequest;
 import de.bsnsoft.megarepo.rest.dto.blobstore.CreateS3BlobStoreRequest;
@@ -42,25 +42,26 @@ public class BlobStoreController {
     private static final Logger log = LoggerFactory.getLogger(BlobStoreController.class);
 
     private final BlobStoreJpaRepository blobStoreJpaRepository;
-    private final AssetJpaRepository assetJpaRepository;
+    private final RepositorySizes sizes;
     private final RepositoryJpaRepository repositoryJpaRepository;
     private final BlobStoreManager blobStoreManager;
 
     public BlobStoreController(
             BlobStoreJpaRepository blobStoreJpaRepository,
-            AssetJpaRepository assetJpaRepository,
+            RepositorySizes sizes,
             RepositoryJpaRepository repositoryJpaRepository,
             BlobStoreManager blobStoreManager) {
         this.blobStoreJpaRepository = blobStoreJpaRepository;
-        this.assetJpaRepository = assetJpaRepository;
+        this.sizes = sizes;
         this.repositoryJpaRepository = repositoryJpaRepository;
         this.blobStoreManager = blobStoreManager;
     }
 
     @GetMapping
     public ResponseEntity<List<BlobStoreXO>> list() {
+        var current = sizes.current();
         var stores = blobStoreJpaRepository.findAll().stream()
-                .map(this::toXO)
+                .map(store -> toXO(store, current))
                 .toList();
         return ResponseEntity.ok(stores);
     }
@@ -142,7 +143,9 @@ public class BlobStoreController {
         if (!blobStoreJpaRepository.existsById(name)) {
             throw new NotFoundException("Blob store not found: " + name);
         }
-        List<String> repositories = repositoryNames(name);
+        List<String> repositories = repositoryJpaRepository.findByBlobStoreNameOrderByName(name).stream()
+                .map(RepositoryEntity::getName)
+                .toList();
         if (!repositories.isEmpty()) {
             throw new ConflictException("Blob store '%s' is used by %s. Delete these repositories first"
                     .formatted(name, String.join(", ", repositories)));
@@ -153,15 +156,13 @@ public class BlobStoreController {
         return ResponseEntity.noContent().build();
     }
 
-    private List<String> repositoryNames(String blobStore) {
-        return repositoryJpaRepository.findByBlobStoreNameOrderByName(blobStore).stream()
-                .map(RepositoryEntity::getName)
-                .toList();
+    private BlobStoreXO toXO(BlobStoreEntity entity) {
+        return toXO(entity, sizes.current());
     }
 
-    private BlobStoreXO toXO(BlobStoreEntity entity) {
-        long blobCount = assetJpaRepository.countByBlobStoreName(entity.getName());
-        long totalSize = assetJpaRepository.sumSizeByBlobStoreName(entity.getName());
+    private BlobStoreXO toXO(BlobStoreEntity entity, RepositorySizes.Sizes current) {
+        List<RepositoryEntity> repositories = repositoryJpaRepository.findByBlobStoreNameOrderByName(entity.getName());
+        var size = current.of(repositories.stream().map(RepositoryEntity::getId).toList());
 
         Optional<File> directory = blobStoreManager.directory(entity.getName())
                 .map(Path::toFile)
@@ -170,11 +171,11 @@ public class BlobStoreController {
         return new BlobStoreXO(
                 entity.getName(),
                 entity.getType(),
-                blobCount,
-                totalSize,
+                size.assets(),
+                size.bytes(),
                 directory.map(File::getUsableSpace).orElse(null),
                 directory.map(File::getTotalSpace).orElse(null),
-                repositoryNames(entity.getName()),
+                repositories.stream().map(RepositoryEntity::getName).toList(),
                 SecretAttributes.redact(entity.getConfig()));
     }
 }

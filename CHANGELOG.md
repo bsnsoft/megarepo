@@ -25,6 +25,11 @@ containerd, Podman, Buildah, Skopeo, crane, Helm, npm, pnpm, Yarn, Maven 3 and 4
 - **A deleted account loses its sessions also where the search starts at the root of the domain** — Active
   Directory adds references to other servers to such a search. MegaRepo took them for an error, so
   the sessions went on for 24 hours, with all roles.
+- **pip does not download past MegaRepo after a failure of the database** — if the database was away while an
+  index page of a PyPI proxy was being fetched, the page was cached with the links of the upstream. Until
+  it expired (5 minutes by default), pip fetched packages from there directly, past the firewall, or not
+  at all in a closed network. Such a page is neither cached nor served now; pip gets the expired
+  one or an error, and tries again.
 
 ### Added
 - **Build tools say why they are refused** — an answer 401 for a repository was a web page or had no text at
@@ -37,6 +42,26 @@ containerd, Podman, Buildah, Skopeo, crane, Helm, npm, pnpm, Yarn, Maven 3 and 4
   set it up, a button in *Security → LDAP* fills in the settings, and *Verify* looks for users and
   groups and says what is wrong. It only tried the login so far. All of it is tested against a domain
   controller of Samba now.
+- **Components without files can be deleted all at once** — versions before 0.12.0 left them in the lists and
+  in the search when the last file of a component was deleted. If there are any, *System → Missing Content*
+  shows them, with a button to delete them (`GET` and `DELETE /api/v1/admin/empty-components`). Nothing
+  is deleted by itself.
+
+### Changed
+- **A `HEAD` request is not a download any more** in the audit log, the live view and
+  `GET /api/v1/metrics/throughput`. Build tools ask that way whether a file has changed, and each time
+  counted as a download of the whole file. Such requests are recorded with the action `HEAD`. The
+  preview of repository permissions still includes them, because they need the permission to read, and
+  they still count as use for cleanup policies. Entries from before the upgrade stay as they are.
+- `GET /api/v1/metrics/throughput` has no field `cacheHitRatio` any more. It was always 0. The counters
+  for Prometheus have the numbers, see [docs/monitoring.md](docs/monitoring.md).
+- `docker-compose.prod.yml` and the Helm chart give MegaRepo a minute to stop, so that running uploads
+  and downloads can finish. Docker's default of 10 seconds broke them off. If you have your own Compose
+  file, add `stop_grace_period: 1m`.
+- **The Compose file and the Helm chart give half of the memory of the container to the heap** (Compose: three
+  quarters, Helm: a quarter, as Java does by itself). In addition to the heap MegaRepo needs about 350 MB, so with the limit of
+  1 GB in the Compose file, the container was killed as soon as the heap was used up. If you set
+  `JAVA_OPTS` yourself, nothing changes; [Sizing](docs/admin-guide.md#sizing) has the figures.
 
 ### Fixed
 - **`docker push` works with every Docker** — it ended with "unauthorized" for Docker 28 and older and for
@@ -107,6 +132,58 @@ containerd, Podman, Buildah, Skopeo, crane, Helm, npm, pnpm, Yarn, Maven 3 and 4
   not on a volume. It is in the data directory now. One that is still in the old place counts as before.
 - **More than 50 downloads at once from S3** — the next ones waited for ten seconds and were answered
   with 500.
+- **Deleted versions are no longer offered to Maven** — `maven-metadata.xml` went on listing them,
+  whether they were deleted by a cleanup policy, in the web UI or through the API. A build with a
+  version range or `LATEST` chose such a version and failed. This also applies to versions that were
+  deleted before the upgrade.
+- **Cleanup policies keep `maven-metadata.xml`** as long as there is a version of the artifact. A policy
+  with `lastDownloaded` deleted it, because builds with fixed versions never ask for it, and the next
+  `mvn deploy` began a new list with only its own version.
+- **Temporary files of a killed process are deleted** — an upload that was running when MegaRepo was
+  killed left its file in the directory for temporary files, with S3 as well as with `docker push` and
+  uploads by form (web UI, twine, NuGet). Nobody deleted it. Now the next start does, and the task
+  **Check blob stores**. Files of a process that is still running are not touched, and those that
+  earlier versions have left behind go when they are 24 hours old.
+- **Deletions in the web UI and through the management API are in the audit log** — only those by a client
+  of the repository, such as `npm unpublish`, were. This also goes into the preview of repository permissions.
+- A client that hangs up in the middle of a transfer, such as a cancelled build, no longer leaves an `ERROR`
+  with a stack trace in the log.
+- A clock that was ahead for a while no longer leaves traces when it is right again. Tasks that ran in
+  the meantime had their next run on a date in the future and did not run until then, cached index
+  pages of an upstream were not refreshed, and "not found" answers stayed. All of these are now
+  recognised and corrected within a minute, or with the next request.
+- `GET /api/v1/activity/stream`: a client that no longer reads its stream does not hold up downloads
+  and uploads any more, and open streams do not delay a shutdown by 30 seconds, which is longer than
+  Docker waits by default.
+- Maven groups: the prefixes of plugins reach the client. With a group as the only repository,
+  `mvn versions:display-dependency-updates` and the like failed with "No plugin found for prefix".
+- Maven groups: if two members have the same snapshot, its newest files are named. So far the answer
+  named none, and Maven asked for files that do not exist.
+- Maven groups: versions are in the order of Maven, so a release candidate no longer counts as newer
+  than its release, and `RELEASE` and `LATEST` are right.
+- Snapshots uploaded in the web UI work with Gradle. Their `maven-metadata.xml` named files that do
+  not exist, also for a snapshot deployed by `mvn deploy` before. Upload such a snapshot once more to
+  correct it.
+- Large repositories no longer fill the memory. For the index and every project page of a hosted PyPI repository,
+  for the NuGet search, for cleanup policies that keep a number of versions, and for deleting cached files
+  by a pattern, MegaRepo loaded all entries of the repository at once.
+- NuGet search: a term that only matches a version, such as `2.0`, returns the package with all of its
+  versions and the right latest one, not only with those that match.
+- With many artifacts, the pages of the web UI and `/actuator/prometheus` answer sooner. The numbers and
+  sizes of the repositories are counted with one query instead of three for each of them. If that takes
+  long, the figures are used again for up to a minute, so they can be that old. The list of names for
+  the repository firewall, which is built at every start and every half hour, is read in one pass; the time
+  for it grew with the square of the number of components.
+- If the memory runs out for a moment, the audit log and running background tasks go on. The thread that
+  writes the audit log ended, and up to 10,000 entries were never written.
+- **The database machine may disappear without a word** — if it loses its power or the network, or fails over to
+  another one, MegaRepo notices within a minute. Whoever was waiting for an answer at that moment waited for
+  ever: requests kept their connections until the pool was used up, and if it hit the threads in the
+  background, no nightly task ran any more until the next restart. If you set `socketFactory` or
+  `tcpKeepAlive` in your JDBC URL, your values apply.
+- A client whose upload is refused by the write policy or the firewall keeps its connection for 30 seconds at most
+  if it goes on sending. An upload into a proxy or an offline repository is read as well, so that the client
+  gets the reason and no broken pipe.
 
 ## 0.12.0 (2026-12-27)
 

@@ -23,6 +23,7 @@ services:
       db:
         condition: service_healthy
     restart: unless-stopped
+    stop_grace_period: 1m
 
   db:
     image: postgres:16-alpine
@@ -123,7 +124,7 @@ Key values in `values.yaml`:
 | `externalDatabase.password` | `""` | The password itself, instead of a Secret of your own |
 | `ingress.enabled` | `false` | Enable Ingress resource |
 | `resources.requests.memory` | `256Mi` | Memory request |
-| `resources.limits.memory` | `1Gi` | Memory limit |
+| `resources.limits.memory` | `1Gi` | Memory limit. The heap gets half of it, see [Sizing](#sizing) |
 
 For TLS with Ingress:
 
@@ -186,6 +187,67 @@ Requirements: Java 21+, PostgreSQL 16+.
 4. Read the initial password of `admin` from
    `/var/lib/megarepo/data/admin.password` and log in.
 
+### Stopping
+
+On `SIGTERM` MegaRepo accepts no new requests, gives running uploads and downloads up to 30 seconds to
+finish, interrupts background tasks, which start again later, and writes the last audit entries. That
+takes less than a second if nothing is going on, 30 seconds if a transfer does not come to an end, and less than
+a minute if the database does not answer either.
+
+Docker kills a container after 10 seconds unless it is told otherwise, so set `stop_grace_period: 1m` as
+above, or use `docker stop -t 60`. The Helm chart does the same. For systemd, the default of 90 seconds
+is enough; `SuccessExitStatus=143` tells it that this is not a failure.
+
+If the process is killed, nothing that was acknowledged is lost, except audit entries of the last
+moment. Uploads that were on their way have to be repeated. What they leave on the disk is deleted
+with the next start or by the task "Check blob stores".
+
+### Sizing
+
+What MegaRepo needs depends on how much is going on at the same time, hardly on how many artifacts there
+are. These figures are from the [load test](../test-projects/load-test/README.md): 14 builds, 4
+publishers and the web UI, in all formats and mostly through groups and proxies, about 70 requests a second for
+two hours, with `-Xmx512m`.
+
+| | |
+|---|---|
+| Heap in use after a garbage collection | 75 MB, the same at the end as at the beginning |
+| Memory of the process | 300 to 600 MB |
+| Threads, open files and connections | up to 60, up to 80 |
+| Connections to PostgreSQL | up to 20 for each instance (`spring.datasource.hikari.maximum-pool-size`). The default of PostgreSQL, `max_connections = 100`, is enough for four |
+
+Files are streamed, so their size does not matter: with a heap of 130 MB, files of 100 MB go in and out in
+every format.
+
+**The limit of a container.** If the heap is used up to its limit, the process needs about 350 MB in
+addition to it. So the Compose file and the Helm chart give half of the memory to the heap: with a
+limit of 1 GB, that is 512 MB, enough for the load above. The same load without a container also ran with
+256 MB.
+
+**The database.** An artifact is usually one or two files. With all indexes:
+
+| | Each | |
+|---|---|---|
+| File | 1.5 KB | a million files are 1.5 GB |
+| Component (a version of a package) | 0.4 KB | |
+| Entry of the audit log | 0.3 KB | every upload, deletion and download is one, and is kept for 180 days. With 100,000 downloads a day, that is 5 GB |
+
+So the audit log is usually the largest part. If that is too much, keep it for a shorter time:
+[Audit Log](#audit-log).
+
+**Disk for the artifacts.** Files that are deleted or replaced stay for 24 hours, until the task "Compact
+blob store" runs after that. If the disk is full, uploads and first downloads through a proxy fail with
+an error, and everything else goes on. If the database is on the same disk, changes of any kind fail.
+As soon as there is space again, everything works again, and nothing has to be restarted unless
+PostgreSQL has stopped because of it, see [below](#the-disk-of-the-database-is-full).
+
+**A large installation.** With 300,000 files, 210,000 components and 1.5 million audit entries, the database
+has 1 GB. Requests of build tools were answered in 5 to 40 ms there, and the pages of the web UI in a third
+of a second at most, except for these, which read a large part of the tables: the audit log filtered by
+a path (3 seconds), the preview of a cleanup policy (3 seconds) and missing content (8 seconds). The
+nightly tasks took less than 15 seconds each, and no download waited for longer than 0.15 seconds meanwhile.
+The machine was busy with other work at the time.
+
 ---
 
 ## 2. Configuration Reference
@@ -201,6 +263,10 @@ spring:
     username: megarepo
     password: megarepo
 ```
+
+MegaRepo checks every half minute whether the other end of a connection is still there while it waits
+for an answer. If the machine of the database has disappeared, it gives up after a minute and
+connects again. This needs `tcpKeepAlive`, which is on; the JDBC URL can change it.
 
 ### Initial Admin Password
 
@@ -397,7 +463,7 @@ replaced, or its repository is deleted, only the entry goes at once. The file fo
 | Task | When | What it does |
 |---|---|---|
 | **Compact blob store** | daily at 02:00 | Deletes the files of artifacts that were deleted or replaced more than 24 hours ago, unless another artifact uses the same file, as Docker images do |
-| **Check blob stores** | Sundays at 05:00 | Compares the files with the database, in both directions, and reports. Removes what is left of transfers that broke off |
+| **Check blob stores** | Sundays at 05:00 | Compares the files with the database, in both directions, and reports. Removes what is left of transfers that broke off, also from the directory for temporary files |
 
 The 24 hours are `megarepo.storage.deletion-grace-period`. They let a download finish that is
 running, and they are the reason why a database backup made before the files still matches them:
@@ -451,6 +517,19 @@ MegaRepo has not written are never deleted**; they are listed as `foreignFiles`.
 `GET /api/v1/admin/missing-blobs` [lists them](#finding-damaged-images), for repositories of every
 format.
 
+### Components Without Files
+
+Before 0.12.0, a component stayed in the lists and in the search when its last file was deleted, and
+nobody could download it. New ones do not come up any more. *System → Missing Content* shows those that
+are left, and can delete them; without any it does not mention them. With the API:
+
+```bash
+curl -s http://localhost:8080/api/v1/admin/empty-components -H "Authorization: Bearer $TOKEN"   # count and examples
+curl -s -X DELETE http://localhost:8080/api/v1/admin/empty-components -H "Authorization: Bearer $TOKEN"
+```
+
+A component that has a file is never deleted by this, also if the file arrives at the same moment.
+
 ### Audit Log
 
 ```yaml
@@ -460,10 +539,15 @@ megarepo:
     queue-capacity: 10000 # entries that may wait to be written
 ```
 
-Downloads, uploads, deletions and proxy fetches are recorded in the table `audit_log`. The
+Downloads, uploads, deletions and proxy fetches are recorded in the table `audit_log`. So are
+requests with `HEAD`, by which build tools ask whether a file is there or has changed: they have an
+action of their own, `HEAD`, and no size, since nothing was sent. Until 0.12.0 they were recorded as
+downloads. The
 task "Purge old audit log entries" deletes entries older than `retention-days`
 (`MEGAREPO_AUDIT_RETENTION_DAYS`) every day at 04:00 UTC, and not before 24 hours have
 passed since the installation or upgrade that introduced it.
+
+What the cleanup policies delete is not in it; the log of the application has the numbers.
 
 Entries are written in the background, so they appear a moment after the request. When the
 queue is full, requests wait for their entry to be written instead; entries are not
@@ -1296,7 +1380,7 @@ A cleanup policy deletes the files that meet all of its criteria:
 | Criterion | Deletes |
 |---|---|
 | `lastBlobUpdated` | what was stored more than this many days ago |
-| `lastDownloaded` | what has not been downloaded for this many days, or was never downloaded and is that old |
+| `lastDownloaded` | what has not been downloaded for this many days, or was never downloaded and is that old. A `HEAD` request counts: a client that already has the file only asks whether it is still current |
 | `releaseType` | only `RELEASES` or only `PRERELEASES` |
 | `retainNVersions` | what is not among this many newest versions of a component. Selects nothing in Docker repositories |
 | `regex` | files whose whole path matches the regular expression |
@@ -1314,6 +1398,10 @@ curl -X POST http://localhost:8080/api/v1/cleanup-policies \
   -d '{"name": "old-snapshots", "format": "maven2",
        "criteria": {"lastDownloaded": 90}, "repositories": ["maven-snapshots"]}'
 ```
+
+In a Maven repository, the `maven-metadata.xml` of an artifact stays as long as there is a version
+of it. Builds with fixed versions never ask for that file, but the next `mvn deploy` needs it.
+Versions that have been deleted, by a policy or in another way, are not listed in it any more.
 
 The task "Cleanup repositories" applies the policies, every day at 01:00. A policy with a
 criterion that MegaRepo does not know, for instance one copied from Nexus, deletes nothing
@@ -1733,6 +1821,13 @@ Artifacts are streamed from the upstream into the blob store and served from the
 never held in memory. A transfer that breaks off is not cached. Those for an S3 blob store pass through
 a [temporary file](#blob-stores-on-s3).
 
+The JVM's temporary directory (`-Djava.io.tmpdir`, `/tmp` by default) is also used by `docker push`,
+whose layers arrive in pieces, and by uploads through the web UI, twine and NuGet. MegaRepo has a
+directory of its own in there, `megarepo-<id>`, which no other user can read. It is deleted when MegaRepo
+ends. If MegaRepo was killed, the next start deletes it, or the task **Check blob stores**. It tells by a
+lock on `megarepo-<id>.lock` whether the owner is still running, so several instances can share the
+directory.
+
 #### When an Upstream Cannot Be Reached
 
 After a failed connection or a timeout, MegaRepo skips that upstream for
@@ -1925,8 +2020,9 @@ docker compose logs -f megarepo
 
 ### Metrics
 
-The `/api/v1/metrics` endpoint provides repository and system metrics for monitoring dashboards.
-For Prometheus and Grafana, see [monitoring.md](monitoring.md).
+The `/api/v1/metrics` endpoint provides repository and system metrics for monitoring dashboards, and
+`/api/v1/metrics/throughput?window=60` the downloads, uploads and proxy fetches of the last 60 minutes,
+from the audit log. For Prometheus and Grafana, see [monitoring.md](monitoring.md).
 
 ---
 
@@ -2088,11 +2184,18 @@ Failed to initialize blob store 'default'
 
 ### Out of Memory
 
-Increase JVM heap:
+If the log has `OutOfMemoryError`, the heap is too small. If the container just disappears and
+`docker inspect` says `"OOMKilled": true`, or `kubectl describe pod` `OOMKilled`, heap and everything else
+together need more than the container may have.
+
+In both cases raise the limit of the container. The heap gets half of it:
+
 ```bash
-JAVA_OPTS="-Xmx1g" docker compose up -d
+MEGAREPO_MEMORY_LIMIT=2g docker compose -f docker-compose.prod.yml up -d
 ```
-Or in Helm: `env.JAVA_OPTS: "-Xmx768m"`.
+
+With Helm it is `resources.limits.memory`. If you set the heap yourself (`JAVA_OPTS="-Xmx1g"`,
+`env.JAVA_OPTS` with Helm), leave 400 MB for the rest.
 
 ### Large File Upload Fails
 

@@ -7,9 +7,6 @@ import de.bsnsoft.megarepo.core.format.FormatResponse.ErrorResponseWithHeaders;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.core.repository.WritePolicy;
 
-import java.io.IOException;
-import java.io.InputStream;
-import java.io.OutputStream;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
@@ -71,18 +68,6 @@ public final class WritePolicyGuard {
 
     private static FormatResponse replacingDenied(RepositoryConfig repo, String reason) {
         return refusal(403, "Forbidden", replacingDeniedMessage(repo, reason));
-    }
-
-    /**
-     * Reads the rest of a refused upload. A client that is still sending when the connection
-     * closes reports a broken pipe instead of the reason.
-     */
-    public static void drain(InputStream body) {
-        try {
-            body.transferTo(OutputStream.nullOutputStream());
-        } catch (IOException e) {
-            // The client is gone, so there is nobody left to answer.
-        }
     }
 
     /**

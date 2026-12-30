@@ -10,6 +10,7 @@ import { formatBytes, formatCount, formatDateTime } from '../../lib/format';
 import { formatLabel } from '../../lib/formats';
 import { useMissingContent } from '../../lib/useMissingContent';
 import type { MissingBlob } from '../../types/api';
+import EmptyComponentsCard from './EmptyComponentsCard';
 
 const COLUMNS: Column<MissingBlob>[] = [
   {
@@ -132,6 +133,7 @@ export default function MissingContentPage() {
             </Card>
           </>
         )}
+        <EmptyComponentsCard />
       </div>
     </Page>
   );

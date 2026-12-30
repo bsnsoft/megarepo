@@ -1,9 +1,7 @@
 package de.bsnsoft.megarepo.repository;
 
 import de.bsnsoft.megarepo.database.entity.RepositoryEntity;
-import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.database.repository.AuditLogJpaRepository;
-import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
 import de.bsnsoft.megarepo.database.repository.RepositoryJpaRepository;
 import de.bsnsoft.megarepo.storage.BlobStoreManager;
 import org.springframework.stereotype.Service;
@@ -11,7 +9,6 @@ import org.springframework.stereotype.Service;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
-import java.util.Objects;
 import java.util.function.Predicate;
 
 @Service
@@ -19,35 +16,34 @@ public class MetricsService {
 
     private final BlobStoreManager blobStoreManager;
     private final RepositoryJpaRepository repositoryJpaRepository;
-    private final ComponentJpaRepository componentJpaRepository;
-    private final AssetJpaRepository assetJpaRepository;
+    private final RepositorySizes sizes;
     private final AuditLogJpaRepository auditLogJpaRepository;
 
     public MetricsService(
             BlobStoreManager blobStoreManager,
             RepositoryJpaRepository repositoryJpaRepository,
-            ComponentJpaRepository componentJpaRepository,
-            AssetJpaRepository assetJpaRepository,
+            RepositorySizes sizes,
             AuditLogJpaRepository auditLogJpaRepository) {
         this.blobStoreManager = blobStoreManager;
         this.repositoryJpaRepository = repositoryJpaRepository;
-        this.componentJpaRepository = componentJpaRepository;
-        this.assetJpaRepository = assetJpaRepository;
+        this.sizes = sizes;
         this.auditLogJpaRepository = auditLogJpaRepository;
     }
 
     public SystemMetrics getSystemMetrics() {
+        var repos = repositoryJpaRepository.findAll();
+        var current = sizes.current();
         var blobStores = blobStoreManager.list().stream()
-                .map(store -> new BlobStoreMetric(
-                        store.getName(),
-                        store.getType().name(),
-                        assetJpaRepository.countByBlobStoreName(store.getName()),
-                        assetJpaRepository.sumSizeByBlobStoreName(store.getName()),
-                        store.availableSpace().orElse(null)))
+                .map(store -> {
+                    var size = current.of(repos.stream()
+                            .filter(repo -> store.getName().equals(repo.getBlobStoreName()))
+                            .map(RepositoryEntity::getId)
+                            .toList());
+                    return new BlobStoreMetric(store.getName(), store.getType().name(), size.assets(), size.bytes(),
+                            store.availableSpace().orElse(null));
+                })
                 .toList();
-
-        long totalBlobSize = blobStores.stream().mapToLong(BlobStoreMetric::totalSizeBytes).sum();
-        return systemMetrics(blobStores, repositoryJpaRepository.findAll(), totalBlobSize);
+        return systemMetrics(blobStores, repos, current);
     }
 
     /**
@@ -55,31 +51,22 @@ public class MetricsService {
      * they usually have the name of the repository that uses them.
      */
     public SystemMetrics getRepositoryMetrics(Predicate<RepositoryEntity> included) {
-        var repos = repositoryJpaRepository.findAll().stream().filter(included).toList();
-        long totalSize = repos.stream()
-                .map(repo -> assetJpaRepository.sumSizeByRepositoryId(repo.getId()))
-                .filter(Objects::nonNull)
-                .mapToLong(Long::longValue)
-                .sum();
-        return systemMetrics(List.of(), repos, totalSize);
+        return systemMetrics(
+                List.of(), repositoryJpaRepository.findAll().stream().filter(included).toList(), sizes.current());
     }
 
-    private SystemMetrics systemMetrics(List<BlobStoreMetric> blobStores, List<RepositoryEntity> repos, long totalSize) {
+    private static SystemMetrics systemMetrics(
+            List<BlobStoreMetric> blobStores, List<RepositoryEntity> repos, RepositorySizes.Sizes current) {
         var repositoryMetrics = repos.stream()
-                .map(repo -> new RepositoryMetric(
-                        repo.getName(),
-                        repo.getFormat(),
-                        repo.getType(),
-                        componentJpaRepository.countByRepositoryId(repo.getId()),
-                        assetJpaRepository.countByRepositoryId(repo.getId())))
+                .map(repo -> {
+                    var size = current.of(repo.getId());
+                    return new RepositoryMetric(
+                            repo.getName(), repo.getFormat(), repo.getType(), size.components(), size.assets());
+                })
                 .toList();
-
-        long totalComponents = repositoryMetrics.stream().mapToLong(RepositoryMetric::componentCount).sum();
-        long totalAssets = repositoryMetrics.stream().mapToLong(RepositoryMetric::assetCount).sum();
-
-        var totals = new TotalMetrics(repos.size(), totalComponents, totalAssets, totalSize);
-
-        return new SystemMetrics(blobStores, repositoryMetrics, totals);
+        var total = current.of(repos.stream().map(RepositoryEntity::getId).toList());
+        return new SystemMetrics(blobStores, repositoryMetrics,
+                new TotalMetrics(repos.size(), total.components(), total.assets(), total.bytes()));
     }
 
     public ThroughputMetrics getThroughputMetrics(Duration window) {
@@ -89,23 +76,15 @@ public class MetricsService {
         long downloads = auditLogJpaRepository.countByActionAndTimestampAfter("DOWNLOAD", since);
         long uploads = auditLogJpaRepository.countByActionAndTimestampAfter("UPLOAD", since);
         long proxyFetches = auditLogJpaRepository.countByActionAndTimestampAfter("PROXY_FETCH", since);
-        long cacheHits = auditLogJpaRepository.countByActionAndTimestampAfter("CACHE_HIT", since);
 
         long bytesDownloaded = auditLogJpaRepository.sumSizeByActionAndTimestampAfter("DOWNLOAD", since);
         long bytesUploaded = auditLogJpaRepository.sumSizeByActionAndTimestampAfter("UPLOAD", since);
-
-        double cacheHitRatio = 0.0;
-        long totalCacheRequests = cacheHits + proxyFetches;
-        if (totalCacheRequests > 0) {
-            cacheHitRatio = (double) cacheHits / totalCacheRequests;
-        }
 
         return new ThroughputMetrics(
                 downloads / minutes,
                 uploads / minutes,
                 proxyFetches / minutes,
                 bytesDownloaded,
-                bytesUploaded,
-                cacheHitRatio);
+                bytesUploaded);
     }
 }

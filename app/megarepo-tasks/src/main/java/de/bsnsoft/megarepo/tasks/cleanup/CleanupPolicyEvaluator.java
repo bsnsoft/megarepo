@@ -2,7 +2,6 @@ package de.bsnsoft.megarepo.tasks.cleanup;
 
 import de.bsnsoft.megarepo.database.entity.AssetEntity;
 import de.bsnsoft.megarepo.database.entity.CleanupPolicyEntity;
-import de.bsnsoft.megarepo.database.entity.ComponentEntity;
 import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
 import de.bsnsoft.megarepo.repository.DownloadTracker;
 import org.springframework.beans.factory.ObjectProvider;
@@ -11,10 +10,6 @@ import org.springframework.stereotype.Component;
 
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
-import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -159,42 +154,8 @@ public class CleanupPolicyEvaluator {
         if (criteria == null || !criteria.containsKey("retainNVersions")) {
             return Optional.empty();
         }
-        return Optional.of(computeVersionDeletionSet(
-                repositoryId, toInt(criteria.get("retainNVersions")), componentRepository));
-    }
-
-    /**
-     * Computes the set of component IDs whose versions should be deleted based on
-     * the retainNVersions policy. For each unique (namespace, name) group in the
-     * repository, sorts versions by creation time (newest first) and marks all
-     * versions beyond the Nth for deletion.
-     */
-    Set<UUID> computeVersionDeletionSet(UUID repositoryId, int retainN, ComponentJpaRepository componentRepository) {
-        Set<UUID> deletionSet = new HashSet<>();
-
-        // Group components by (namespace, name)
-        var allComponents = componentRepository.findByRepositoryId(
-                repositoryId, org.springframework.data.domain.Pageable.unpaged());
-
-        Map<String, List<ComponentEntity>> grouped = new HashMap<>();
-        for (var component : allComponents) {
-            String key = component.getNamespace() + ":" + component.getName();
-            grouped.computeIfAbsent(key, k -> new ArrayList<>()).add(component);
-        }
-
-        for (var entry : grouped.values()) {
-            // Sort by createdAt descending (newest first)
-            entry.sort(Comparator.comparing(ComponentEntity::getCreatedAt).reversed());
-
-            // Mark versions beyond retainN for deletion
-            if (entry.size() > retainN) {
-                for (int i = retainN; i < entry.size(); i++) {
-                    deletionSet.add(entry.get(i).getId());
-                }
-            }
-        }
-
-        return deletionSet;
+        return Optional.of(componentRepository.findSurplusVersions(
+                repositoryId, toInt(criteria.get("retainNVersions"))));
     }
 
     private boolean matchesReleaseType(String releaseType, AssetEntity asset) {
