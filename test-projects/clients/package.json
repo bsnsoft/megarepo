@@ -1,0 +1,11 @@
+{
+  "name": "megarepo-client-tests",
+  "description": "The versions of the npm clients that the image of Node does not have. Dependabot keeps them current.",
+  "private": true,
+  "dependencies": {
+    "@yarnpkg/cli-dist": "4.19.0",
+    "npm": "12.2.3",
+    "pnpm": "12.31.0",
+    "yarn": "1.22.22"
+  }
+}

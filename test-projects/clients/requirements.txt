@@ -1,0 +1,2 @@
+# What is not in the image of Python. Dependabot keeps it current.
+twine==7.0.0

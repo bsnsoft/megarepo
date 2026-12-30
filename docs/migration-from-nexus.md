@@ -440,12 +440,14 @@ password = s3curePassw0rd
 ### 5.5 Docker
 
 ```bash
-# If MegaRepo is behind HTTPS (recommended for Docker):
-docker login megarepo.example.com:8080
-docker tag myimage:latest megarepo.example.com:8080/myimage:latest
-docker push megarepo.example.com:8080/myimage:latest
-
+# Docker insists on HTTPS, so this is the address of the reverse proxy in front of MegaRepo:
+docker login megarepo.example.com
+docker tag myimage:latest megarepo.example.com/myimage:latest
+docker push megarepo.example.com/myimage:latest
 ```
+
+For the reverse proxy see [nginx-docker-proxy.md](nginx-docker-proxy.md), and for a test without HTTPS
+[insecure registries](tls-setup.md#option-b-configure-insecure-registries-development-only).
 
 Docker has one address per server, and MegaRepo passes it to one repository: `docker-hosted` by
 default, where your own images are. An image of Docker Hub such as `library/alpine` is not found
@@ -454,7 +456,7 @@ group `docker-public` for it first, see
 [One address for all images](admin-guide.md#one-address-for-all-images). Then:
 
 ```bash
-docker pull megarepo.example.com:8080/library/alpine:latest
+docker pull megarepo.example.com/library/alpine:latest
 ```
 
 ---
@@ -490,11 +492,11 @@ twine upload --repository megarepo dist/*
 ### Docker
 
 ```bash
-docker push megarepo.example.com:8080/myimage:latest
-docker pull megarepo.example.com:8080/myimage:latest
+docker push megarepo.example.com/myimage:latest
+docker pull megarepo.example.com/myimage:latest
 
 # If the address leads to docker-public (section 5.5)
-docker pull megarepo.example.com:8080/library/alpine:latest
+docker pull megarepo.example.com/library/alpine:latest
 ```
 
 ### Checklist
