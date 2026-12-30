@@ -194,6 +194,8 @@ def test(kind):
             sh("docker", "volume", "create", volume)
             lab.volumes.append(volume)
             options = ("-v", f"{volume}:/opt/megarepo/data")
+            # Docker copies the directory of the image into an empty volume, and fails if two containers make it do so.
+            sh("docker", "run", "--rm", *options, "--entrypoint", "true", lab.image)
         else:
             server = s3servers.start(lab, "versitygw")
         a, b = first_start(report, lab, env, options)
