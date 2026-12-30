@@ -150,8 +150,10 @@ class GroupResolutionEndToEndTest {
                 <versioning><versions><version>1.0</version></versions></versioning></metadata>""";
         String broken = proxy("maven2", Fault.SERVER_ERROR);
         String withFailure = group(broken, hosted("maven2"));
+        put(hostedOf(withFailure), "com/acme/lib/1.0/lib-1.0.jar", "content");
         put(hostedOf(withFailure), path, metadata);
         String complete = group(proxy("maven2", Fault.NOT_FOUND), hosted("maven2"));
+        put(hostedOf(complete), "com/acme/lib/1.0/lib-1.0.jar", "content");
         put(hostedOf(complete), path, metadata);
 
         HttpResponse<byte[]> incomplete = get(withFailure, path);
