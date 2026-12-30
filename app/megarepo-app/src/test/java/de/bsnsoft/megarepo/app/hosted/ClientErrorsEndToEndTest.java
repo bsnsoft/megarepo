@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.net.Socket;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -92,6 +93,33 @@ class ClientErrorsEndToEndTest extends HostedRepositoryTestBase {
                 .satisfies(warns(405, "Group repository 'errors-nuget-all' has no writable member"));
         assertThat(putAs("errors-login/file", "Authorization", basic("admin", "wrong")).headers().map())
                 .as("others").doesNotContainKey("X-NuGet-Warning");
+    }
+
+    /** They send the whole file before they look for an answer; Maven does so after it has asked. */
+    @ParameterizedTest
+    @ValueSource(strings = {"", "Expect: 100-continue\r\n"})
+    @DisplayName("the reason also reaches a client that is still sending a large file")
+    void refusedWhileSending(String asksFirst) throws Exception {
+        String repository = "errors-large" + asksFirst.length();
+        createHosted(repository, "raw", Map.of());
+        byte[] part = new byte[1 << 20];
+        int parts = 30;
+
+        try (var connection = new Socket("localhost", URI.create(url("/")).getPort())) {
+            connection.setSoTimeout(30_000);
+            var in = connection.getInputStream();
+            var out = connection.getOutputStream();
+            out.write(("PUT /repository/" + repository + "/file HTTP/1.1\r\nHost: localhost\r\nContent-Length: "
+                    + parts * part.length + "\r\nAuthorization: " + basic("admin", "wrong") + "\r\n"
+                    + asksFirst + "\r\n").getBytes());
+            if (!asksFirst.isEmpty()) {
+                assertThat(new String(in.readNBytes("HTTP/1.1 100 \r\n\r\n".length()))).startsWith("HTTP/1.1 100");
+            }
+            for (int i = 0; i < parts; i++) {
+                out.write(part);
+            }
+            assertThat(new String(in.readNBytes("HTTP/1.1 401".length()))).isEqualTo("HTTP/1.1 401");
+        }
     }
 
     private static Consumer<HttpResponse<String>> warns(int status, String reason) {

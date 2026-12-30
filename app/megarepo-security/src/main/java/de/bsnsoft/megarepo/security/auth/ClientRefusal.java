@@ -7,6 +7,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 
 import java.io.IOException;
+import java.io.OutputStream;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -59,5 +60,21 @@ public final class ClientRefusal {
                 : MediaType.APPLICATION_PROBLEM_JSON_VALUE);
         response.setContentLength(bytes.length);
         response.getOutputStream().write(bytes);
+    }
+
+    /**
+     * Reads the rest of a refused upload; to be called before {@link #write}. Most clients do not look
+     * for an answer before they have sent everything. If the connection closes until then, they report a
+     * broken pipe instead of the reason. That goes for Maven, too, which asks first
+     * ({@code Expect: 100-continue}): Tomcat tells it to go on before the request gets here. It could be
+     * made to wait until somebody reads, but would then lose track of the connection wherever an upload
+     * is accepted without having been read to the end, as the checksums of Maven are.
+     */
+    public static void drain(HttpServletRequest request) {
+        try {
+            request.getInputStream().transferTo(OutputStream.nullOutputStream());
+        } catch (IOException | IllegalStateException e) {
+            // The client is gone, or the body has been read already.
+        }
     }
 }

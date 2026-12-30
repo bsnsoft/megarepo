@@ -27,9 +27,14 @@ public class LoginRequiredEntryPoint implements AuthenticationEntryPoint {
     public void commence(
             HttpServletRequest request, HttpServletResponse response, AuthenticationException authException)
             throws IOException {
+        String reason = reason(request);
+        // Without a login this is a question. NuGet always waits for it and sends the package again then,
+        // so there is no point in receiving all of it now.
+        if (!reason.equals(NO_LOGIN)) {
+            ClientRefusal.drain(request);
+        }
         response.setHeader(HttpHeaders.WWW_AUTHENTICATE, "Basic realm=\"MegaRepo\"");
-        ClientRefusal.write(request, response, HttpStatus.UNAUTHORIZED, "UNAUTHORIZED",
-                reason(request));
+        ClientRefusal.write(request, response, HttpStatus.UNAUTHORIZED, "UNAUTHORIZED", reason);
     }
 
     private static String reason(HttpServletRequest request) {
