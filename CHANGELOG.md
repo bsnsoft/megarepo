@@ -17,6 +17,13 @@
 - `GET /api/v1/metrics/throughput` has no field `cacheHitRatio` any more. It was always 0. The counters
   for Prometheus have the numbers, see [docs/monitoring.md](docs/monitoring.md).
 
+### Security
+- **pip does not download past MegaRepo after a failure of the database** — if the database was away while an
+  index page of a PyPI proxy was being fetched, the page was cached with the links of the upstream. Until
+  it expired (5 minutes by default), pip fetched packages from there directly, past the firewall, or not
+  at all in a closed network. Such a page is neither cached nor served now; pip gets the expired
+  one or an error, and tries again.
+
 ### Fixed
 - **Deleted versions are no longer offered to Maven** — `maven-metadata.xml` went on listing them,
   whether they were deleted by a cleanup policy, in the web UI or through the API. A build with a

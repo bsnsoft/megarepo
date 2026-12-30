@@ -96,7 +96,8 @@ public class ProxyFetchService {
      * for artifacts.
      *
      * <p>Runs in the one request that fetches, never in those waiting for it. If it
-     * throws, the upstream document is cached and served unchanged.
+     * throws, nothing is cached, and the client gets an error or the expired copy: with the
+     * links of the upstream, it would download past MegaRepo, its cache and its firewall.
      */
     @FunctionalInterface
     public interface DocumentRewriter {
@@ -396,6 +397,10 @@ public class ProxyFetchService {
             log.warn("Upstream returned status {}{} for repo={} url={}",
                     status, status == 200 ? " without a body" : "", repo.name(), fetch.url());
             return Fetched.refused(new ErrorResponse(502, describe(status, path)));
+        } catch (RewriteFailedException e) {
+            log.warn("Could not prepare the document of the upstream for repo={} path={}",
+                    repo.name(), path, e.getCause());
+            return Fetched.refused(new ErrorResponse(500, "Could not prepare the document of the upstream: " + path));
         } catch (UpstreamUnavailableException e) {
             log.debug("Not asking the upstream for repo={} path={}: {}", repo.name(), path, e.getMessage());
             return Fetched.refused(ErrorResponseWithHeaders.readable(502, e.getMessage()));
@@ -468,7 +473,7 @@ public class ProxyFetchService {
                 if (fetch.options().rewriter() == null) {
                     return assetStore.receive(fetch.repo(), contentType, BlobContent.of(upstream));
                 }
-                RewrittenDocument document = rewrite(fetch, upstream.readAllBytes(), contentType);
+                RewrittenDocument document = rewrite(fetch, upstream.readAllBytes());
                 return assetStore.receive(
                         fetch.repo(), document.contentType(), BlobContent.of(document.content()));
             } catch (RuntimeException e) {
@@ -482,13 +487,19 @@ public class ProxyFetchService {
         }
     }
 
-    private static RewrittenDocument rewrite(Fetch fetch, byte[] document, String contentType) {
+    private static RewrittenDocument rewrite(Fetch fetch, byte[] document) {
         try {
             return fetch.options().rewriter().rewrite(document);
         } catch (IOException | RuntimeException e) {
-            log.warn("Failed to rewrite proxy metadata for repo={} path={}, caching it unchanged: {}",
-                    fetch.repo().name(), fetch.path(), e.getMessage());
-            return new RewrittenDocument(document, contentType);
+            throw new RewriteFailedException(e);
+        }
+    }
+
+    /** Not the fault of the upstream: the database was away, for example. */
+    private static final class RewriteFailedException extends RuntimeException {
+
+        RewriteFailedException(Exception cause) {
+            super(cause);
         }
     }
 
