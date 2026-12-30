@@ -48,6 +48,7 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -90,6 +91,7 @@ public class NugetRequestHandler implements FormatRequestHandler, CanonicalPaths
     private static final String REGISTRATIONS_PREFIX = "v3/registrations/";
     private static final String SEARCH_PATH = "v3/search";
     private static final String PUSH_PATH = "api/v2/package";
+    private static final String WARNING = "X-NuGet-Warning";
 
     private final AssetJpaRepository assetRepository;
     private final ComponentJpaRepository componentRepository;
@@ -298,10 +300,10 @@ public class NugetRequestHandler implements FormatRequestHandler, CanonicalPaths
     public FormatResponse handleHostedPut(RepositoryConfig repo, String path, HttpServletRequest request) {
         String normalized = normalize(path);
         if (normalized.equals(PUSH_PATH) || normalized.equals(PUSH_PATH + "/")) {
-            return pushHandler.handlePush(repo, request);
+            return explained(pushHandler.handlePush(repo, request));
         }
-        return new ErrorResponse(400,
-                "NuGet packages must be pushed to api/v2/package (dotnet nuget push)");
+        return explained(new ErrorResponse(400,
+                "NuGet packages must be pushed to api/v2/package (dotnet nuget push)"));
     }
 
     @Override
@@ -345,6 +347,28 @@ public class NugetRequestHandler implements FormatRequestHandler, CanonicalPaths
         return new ContentResponse(InputStream.nullInputStream(), "application/json", 0, Map.of(), Map.of());
     }
 
+    /**
+     * NuGet clients show nothing of the body of an error, only {@code 409 (Conflict)} and the like.
+     * But they print this header, whatever the status is.
+     */
+    private static FormatResponse explained(FormatResponse response) {
+        return switch (response) {
+            case ErrorResponse refusal -> new ErrorResponseWithHeaders(
+                    refusal.statusCode(), refusal.message(), Map.of(WARNING, headerValue(refusal.message())), null);
+            case ErrorResponseWithHeaders refusal -> {
+                Map<String, String> headers = new HashMap<>(refusal.headers());
+                headers.put(WARNING, headerValue(refusal.message()));
+                yield new ErrorResponseWithHeaders(refusal.statusCode(), refusal.message(), headers, refusal.body());
+            }
+            default -> response;
+        };
+    }
+
+    /** Ids and versions in a message come from the package, and may contain anything. */
+    private static String headerValue(String message) {
+        return message.replaceAll("[^\\x20-\\x7E]", "?");
+    }
+
     // ── Proxy ───────────────────────────────────────────────────────────
 
     /** The path the upstream is asked for, whatever spelling the client has used. */
@@ -359,6 +383,18 @@ public class NugetRequestHandler implements FormatRequestHandler, CanonicalPaths
 
     @Override
     public FormatResponse handleProxyGet(RepositoryConfig repo, String path, HttpServletRequest request) {
+        FormatResponse response = answerAsProxy(repo, path, request);
+        // The other errors are not worded for clients.
+        return response instanceof ErrorResponseWithHeaders ? explained(response) : response;
+    }
+
+    /** What a group or a routing rule says for all formats, so that NuGet clients print it. */
+    @Override
+    public FormatResponse refusal(String path, FormatResponse general) {
+        return general instanceof ErrorResponseWithHeaders ? explained(general) : general;
+    }
+
+    private FormatResponse answerAsProxy(RepositoryConfig repo, String path, HttpServletRequest request) {
         String normalized = normalize(path);
 
         // The service index is always generated locally: its resources must

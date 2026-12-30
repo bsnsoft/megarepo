@@ -1,11 +1,18 @@
 package de.bsnsoft.megarepo.app.hosted;
 
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -33,5 +40,63 @@ class ClientErrorsEndToEndTest extends HostedRepositoryTestBase {
             assertThat(missing.status()).isEqualTo(404);
             assertThat(missing.contentType()).as(path).isEqualTo("application/json");
         }
+    }
+
+    @Test
+    @DisplayName("a 401 says whether the login is wrong or missing")
+    void loginRefused() throws Exception {
+        createHosted("errors-login", "raw", Map.of());
+
+        HttpResponse<String> wrong = putAs("errors-login/file", "Authorization", basic("admin", "wrong"));
+        HttpResponse<String> missing = putAs("errors-login/file", "Accept", MAVEN);
+
+        for (HttpResponse<String> refusal : List.of(wrong, missing)) {
+            assertThat(refusal.statusCode()).isEqualTo(401);
+            assertThat(refusal.headers().firstValue("WWW-Authenticate")).contains("Basic realm=\"MegaRepo\"");
+            assertThat(refusal.headers().firstValue("Content-Type")).contains("application/problem+json");
+        }
+        assertThat(wrong.body()).contains("\"detail\":\"The user name or password is wrong", "\"code\":\"UNAUTHORIZED\"");
+        assertThat(missing.body()).contains("\"detail\":\"This needs a login, and the request contains none\"");
+    }
+
+    /** dotnet prints no body. Without this header, "409 (Conflict)" was all there was to see. */
+    @Test
+    @DisplayName("NuGet clients are told the reason in the one place where they look")
+    void nugetWarning() throws Exception {
+        createHosted("errors-nuget", "nuget", Map.of());
+        String push = "errors-nuget/api/v2/package/";
+        assertThat(putAs(push, nupkg("Errors.Demo", "1.0.0"), "Authorization", authorization()).statusCode()).isEqualTo(201);
+
+        assertThat(putAs(push, nupkg("Errors.Demo", "1.0.0"), "Authorization", authorization()))
+                .satisfies(warns(409, "Package Errors.Demo 1.0.0 already exists in repository errors-nuget"));
+        assertThat(putAs(push, "no package".getBytes(), "Authorization", authorization()))
+                .satisfies(warns(400, "Invalid NuGet package"));
+        assertThat(putAs(push, nupkg("Errors.Demo", "2.0.0"), "X-NuGet-ApiKey", "expired", "X-NuGet-Session-Id", "1"))
+                .satisfies(warns(401, "The user name or password is wrong, the token is no longer valid"));
+        assertThat(putAs("errors-login/file", "Authorization", basic("admin", "wrong")).headers().map())
+                .as("others").doesNotContainKey("X-NuGet-Warning");
+    }
+
+    private static Consumer<HttpResponse<String>> warns(int status, String reason) {
+        return response -> {
+            assertThat(response.statusCode()).isEqualTo(status);
+            assertThat(response.headers().firstValue("X-NuGet-Warning").orElse("")).startsWith(reason);
+        };
+    }
+
+    private HttpResponse<String> putAs(String path, String... headers) throws Exception {
+        return putAs(path, "content".getBytes(), headers);
+    }
+
+    /** Unlike the requests of the base class, without the login of the administrator. */
+    private HttpResponse<String> putAs(String path, byte[] body, String... headers) throws Exception {
+        return HttpClient.newHttpClient().send(
+                HttpRequest.newBuilder(URI.create(url("/repository/" + path)))
+                        .PUT(HttpRequest.BodyPublishers.ofByteArray(body)).headers(headers).build(),
+                HttpResponse.BodyHandlers.ofString());
+    }
+
+    private static String basic(String user, String password) {
+        return "Basic " + Base64.getEncoder().encodeToString((user + ":" + password).getBytes());
     }
 }
