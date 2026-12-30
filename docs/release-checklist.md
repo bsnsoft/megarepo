@@ -19,9 +19,12 @@ that run fails, the finding is in a dependency of the release: publish a new ver
 
 - [ ] Full local build green: `cd app && ./gradlew build`
       (integration tests need a Postgres — see [deployment.md](deployment.md))
-- [ ] **CI on `main` is green.** The `package` job only runs after `build` and
-      `test`; while `test` is red nothing is published, and `:latest` silently
-      keeps pointing at the last green commit.
+- [ ] **CI on `main` is green.** The `package` job only runs after `build`, `test`,
+      `integration` and `clients`; while one of them is red nothing is published, and
+      `:latest` silently keeps pointing at the last green commit.
+- [ ] The last weekly run is green, too: `clients-weekly` has the largest layers and the
+      proxies for the public registries
+      ([what it tests](../test-projects/clients/README.md))
 - [ ] `CHANGELOG.md` — the `Unreleased` section describes what actually changed,
       including a `Security` section if any authorization or credential handling
       changed
