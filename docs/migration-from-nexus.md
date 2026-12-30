@@ -504,7 +504,8 @@ npm publish --registry http://megarepo.example.com:8080/repository/npm-hosted/
 ### PyPI
 
 ```bash
-pip install --index-url http://megarepo.example.com:8080/repository/pypi-public/simple/ requests
+pip install --trusted-host megarepo.example.com \
+  --index-url http://megarepo.example.com:8080/repository/pypi-public/simple/ requests
 twine upload --repository megarepo dist/*
 ```
 

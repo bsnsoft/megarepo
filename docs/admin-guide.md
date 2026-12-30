@@ -1797,6 +1797,27 @@ password otherwise. Make `megarepo.data-directory` writable for the user MegaRep
 as, or set `megarepo.security.default-admin-password`. The next start continues where
 this one stopped.
 
+### A Build Tool Fails and Does Not Say Why
+
+MegaRepo gives a reason for every refusal: a wrong login, a missing permission, a version that exists
+already. Maven, npm, Yarn, Docker, Podman, Helm and uv print it. The others need some help:
+
+| Tool | What you see | What helps |
+|---|---|---|
+| Gradle | `Received status code 403 from server` | `curl -u <user> <address>` with the address from the message prints the reason |
+| pip | `No matching distribution found`, also if a login or a permission is missing | `pip install -vv` shows the status of the index |
+| twine | `400 Bad Request` | `twine upload --verbose` |
+| `dotnet restore` | `Response status code does not indicate success: 401` | `curl` as for Gradle. `dotnet nuget push` prints the reason |
+
+And some refuse by themselves, without asking MegaRepo:
+
+| Tool | What it refuses | What to do |
+|---|---|---|
+| npm | to publish a version that is there already, also where the write policy allows it | `npm publish --force` |
+| Yarn 4 | to install a version that is less than a day old (`quarantined`), your own packages included | `npmPreapprovedPackages` in `.yarnrc.yml` |
+| pnpm 12 | to send the login for a download over plain `http` | use `https` |
+| Maven, Gradle, NuGet, Docker | plain `http` | use `https`, or allow it in the client: a mirror in `settings.xml`, `isAllowInsecureProtocol`, `--allow-insecure-connections`, `insecure-registries` |
+
 ### Upstream Refused: "is in a private network", "never connects to those"
 
 The upstream, or a server it redirects to, has an address MegaRepo does not connect to. See
