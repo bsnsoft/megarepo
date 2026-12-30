@@ -497,7 +497,7 @@ public class FirewallAdminController {
      * {@code /repository/my-group/…} lives in a member, and so does everything
      * the firewall reads about it — the asset row, the component, the advisories.
      * The download path therefore evaluates the <em>member</em> that resolved the
-     * artifact (osTicket #155155), with that member's mode, policy and fail mode.
+     * artifact, with that member's mode, policy and fail mode.
      * A mode stored against the group would be read by nothing.
      *
      * <p>Silently storing it would be the worst outcome available: {@code /status}

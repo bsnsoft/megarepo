@@ -86,8 +86,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * What an armed firewall does with a component it is <em>not</em> sure about:
  * holds it, says so, lets it out again — and what it never does, which is put a
- * critical advisory into a queue with a release button next to it
- * (osTicket #155155, wave B1).
+ * critical advisory into a queue with a release button next to it.
  *
  * <h2>Why this is a second end-to-end class</h2>
  *

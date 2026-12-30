@@ -1,6 +1,6 @@
 # Design Proposal — Repository Firewall
 
-Status: **implemented** · osTicket #155155 (TASK 1) · supersedes the NVD Firewall
+Status: **implemented** · supersedes the NVD Firewall
 
 This was the STEP 0 deliverable, written 2026-07-31 before any code existed. It
 is kept because the implementation cites it by path — `V11__firewall_policies.sql`,

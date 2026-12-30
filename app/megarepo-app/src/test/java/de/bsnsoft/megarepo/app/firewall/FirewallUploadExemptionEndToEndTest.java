@@ -66,8 +66,7 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * An approved exemption means the same thing in both directions (osTicket
- * #155155).
+ * An approved exemption means the same thing in both directions.
  *
  * <h2>The complaint</h2>
  *

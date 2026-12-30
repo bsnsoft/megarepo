@@ -27,11 +27,10 @@ import java.util.UUID;
  * Phase 1 never looked at one, and the gap is not academic: the component a
  * developer publishes into a hosted repository is the component every consumer
  * of that repository then pulls, and a repository whose downloads are gated
- * while its uploads are not is a repository with an unlocked back door. The
- * customer asked for hosted uploads to be evaluated, and this is that
- * evaluation.
+ * while its uploads are not is a repository with an unlocked back door. So
+ * hosted uploads are evaluated as well, and this is that evaluation.
  *
- * <h2>What this class does, after osTicket #155155</h2>
+ * <h2>What this class does</h2>
  *
  * It answers one question the download path answers differently — <em>what
  * component is being written, and was this path already here?</em> — and hands

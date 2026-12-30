@@ -743,7 +743,7 @@ public class SecurityConfig {
      * with {@code X-Requested-With: XMLHttpRequest}) get a plain 401 JSON response
      * <b>without</b> a {@code WWW-Authenticate: Basic} header. Otherwise browsers
      * would show their native Basic-Auth popup whenever a UI session token expires,
-     * instead of letting the SPA redirect to its own login screen (osTicket #117649).
+     * instead of letting the SPA redirect to its own login screen.
      *
      * <p>All other endpoints — notably {@code /repository/**} (Maven, npm, pip)
      * and {@code /v2/**} (Docker) — keep the standard Basic challenge, which

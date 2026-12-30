@@ -53,8 +53,7 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * The 403 of a deployment that has switched every optional part of it off
- * (osTicket #155155, wave B1).
+ * The 403 of a deployment that has switched every optional part of it off.
  *
  * <h2>Why this is a class of its own</h2>
  *

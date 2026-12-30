@@ -119,7 +119,7 @@ class GroupHandlerTest {
         assertInstanceOf(ContentResponse.class, result.response());
         // The firewall is evaluated against whoever this names, so a group that
         // reported the wrong member — or none — would judge the wrong repository's
-        // policy, or no policy at all (osTicket #155155).
+        // policy, or no policy at all.
         assertEquals(hostedMember1, result.servedBy());
         // Should not have queried member2 because member1 returned a hit
         verify(formatRequestHandler, never()).handleHostedGet(eq(hostedMember2), any(), any());

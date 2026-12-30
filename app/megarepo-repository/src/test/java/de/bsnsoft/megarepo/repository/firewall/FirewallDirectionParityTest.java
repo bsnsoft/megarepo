@@ -60,8 +60,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * The two directions reach the same verdict, because they run the same code
- * (osTicket #155155).
+ * The two directions reach the same verdict, because they run the same code.
  *
  * <h2>What this class is for</h2>
  *

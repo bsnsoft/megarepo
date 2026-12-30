@@ -146,8 +146,7 @@ public class RepositoryRouter {
                 // its advisories and the firewall configuration that governs it
                 // all belong to the member that just resolved it, so that is the
                 // repository the firewall must be asked about — asking the group
-                // finds no asset and no config and therefore always says "serve"
-                // (osTicket #155155).
+                // finds no asset and no config and therefore always says "serve".
                 resolvedRepo = group.servedBy();
                 viaGroup = repo.name();
             }
@@ -217,7 +216,7 @@ public class RepositoryRouter {
                 return;
             }
 
-            // Repository firewall enforcement (osTicket #155155).
+            // Repository firewall enforcement.
             //
             // A no-op unless the global enforcement switch is on AND this
             // repository is in QUARANTINE mode; in every other case this returns
@@ -278,7 +277,7 @@ public class RepositoryRouter {
                         Instant.now(), user, "DOWNLOAD", repo.name(), path, repo.format(), content.contentLength(), durationMs, null));
             }
 
-            // Repository firewall observation — AUDIT (osTicket #155155).
+            // Repository firewall observation — AUDIT.
             //
             // Skipped when enforcement already evaluated this download above:
             // that path did the same lookup and recorded a richer row, and

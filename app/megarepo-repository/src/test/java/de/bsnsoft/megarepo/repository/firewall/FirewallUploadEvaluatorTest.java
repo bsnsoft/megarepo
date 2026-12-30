@@ -255,7 +255,7 @@ class FirewallUploadEvaluatorTest {
         assertThat(verdict.decision().policyName()).isEqualTo("built-in default");
     }
 
-    // ── Exemptions (osTicket #155155) ───────────────────────────────────
+    // ── Exemptions ───────────────────────────────────
 
     @Test
     @DisplayName("an approved exemption lets the publish through, and says which one did")
@@ -397,7 +397,7 @@ class FirewallUploadEvaluatorTest {
     /**
      * The evaluator over the <em>real</em> shared assembly.
      *
-     * <p>Not a mock of it, deliberately. The whole point of osTicket #155155 is
+     * <p>Not a mock of it, deliberately. The whole point is
      * that the publish path runs the same decision code as the download path, and
      * a test that stubbed the assembly out would pass just as happily against the
      * hand-rolled second assembly that caused the bug.

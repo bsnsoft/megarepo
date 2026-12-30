@@ -12,9 +12,9 @@ import type { LicenseStatus } from '../types/api';
  * What the navigation offers, per role.
  *
  * The sidebar used to render every administration entry to everybody. Once the
- * backend started refusing those endpoints to non-administrators (osTicket
- * #155155) that turned two thirds of the navigation into links whose only
- * possible outcome was a permission error, which reads as a broken product.
+ * backend started refusing those endpoints to non-administrators, that turned two
+ * thirds of the navigation into links whose only possible outcome was a permission
+ * error, which reads as a broken product.
  *
  * These tests mount the real `AuthProvider` over a real-shaped access token, so
  * they cover the whole path the roles take: token → claims → context → screen.

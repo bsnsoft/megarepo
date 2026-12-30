@@ -510,19 +510,18 @@ endpoints and rotate accordingly.
   `PUT /api/v1/security/users/{id}/change-password` was open to every account.
   User, role and system administration now require `nx-admin`, and `UserService`
   refuses a role change from a non-administrator as a second line of defence.
-  (osTicket #155155)
 - **NVD firewall administration was open to every signed-in account** —
   `/api/v1/security/nvd-firewall` returned the configured NVD API key in
   cleartext, let the firewall be switched off with a `PUT`, and let the whitelist
   be written. Now `nx-admin`. Rotate the API key if an affected version was
-  reachable by non-administrators. (osTicket #155155)
+  reachable by non-administrators.
 - **The build now refuses an endpoint nobody decided about** — every HTTP
   endpoint is enumerated out of Spring's handler mapping and checked against an
   inventory that records, per endpoint, who may call it and why. An endpoint that
   is merely swept up by the blanket `/api/v1/**` rule counts as undecided and has
   to say so in as many words. A new controller therefore costs one deliberate
   line — or the build fails, naming the class. This is what closes the class of
-  bug the three findings above belong to. (osTicket #155155)
+  bug the three findings above belong to.
 - **Operational administration and artifact deletion required no privilege** —
   running a scheduled task (which includes cleanup, and therefore deletes
   artifacts), reading blob stores (whose `GET` returned the S3
@@ -531,8 +530,7 @@ endpoints and rotate accordingly.
   repositories, components and assets are all `nx-admin` now. Creating and
   updating repositories, uploading, searching, metrics and the remaining read
   endpoints were deliberately left as they were, because documented provisioning
-  scripts and CI identities use them without administrator rights. (osTicket
-  #155155)
+  scripts and CI identities use them without administrator rights.
 
 ### Added
 - **Repository firewall, phase 1: identity, sources and audit mode** — components
@@ -543,7 +541,7 @@ endpoints and rotate accordingly.
   records what enforcement *would* do without blocking anything, and a comparison
   report shows CPE-based against purl-based matching on the existing data, so an
   operator can see the difference before switching. All enforcement sits behind a
-  global master switch that is off by default. (osTicket #155155)
+  global master switch that is off by default.
 - **Repository firewall, phase 2: quarantine, rules, exemptions and upload
   enforcement** — a blocked component now enters a quarantine state machine and is
   released automatically once it stops matching (rather than staying blocked until
@@ -551,29 +549,27 @@ endpoints and rotate accordingly.
   minimum age, unknown component, license, typosquatting and namespace confusion.
   Exemptions carry a scope and an expiry and have a request flow, so an override
   is a dated decision instead of a permanent hole. Uploads are evaluated, not just
-  downloads, and the firewall has its own UI. (osTicket #155155)
+  downloads, and the firewall has its own UI.
 - **Repository copy button copies the full URL** — the copy action on the
   repositories list now puts the absolute URL (scheme + host +
-  `/repository/<name>`) on the clipboard instead of just the path. (osTicket
-  #558135)
+  `/repository/<name>`) on the clipboard instead of just the path.
 - **Delete components and assets from the UI** — the component detail page has
   delete buttons (with confirmation) for the whole component and for individual
   assets. The management API (`DELETE /api/v1/components/{id}`,
   `DELETE /api/v1/assets/{id}`) now removes the backing blob(s) from storage as
   well as the database rows, and component deletion cascades to its assets
-  (previously these leaked blobs / orphaned assets). (osTicket #558135)
+  (previously these leaked blobs / orphaned assets).
 - **Password-gated NuGet API key reveal (Account → NuGet API Key)** — the key is
   now hidden behind a password prompt (Sonatype-style); revealing it re-verifies
   the password server-side (`POST /api/v1/security/users/me/verify-password`).
   The key is a bearer token (sent as `X-NuGet-ApiKey` or `Authorization: Bearer`)
-  — now stated plainly in the UI and admin guide. (osTicket #558135)
+  — now stated plainly in the UI and admin guide.
 - **Legacy NuGet V2 (OData) read support for hosted repositories** — `$metadata`,
   `FindPackagesById()`, `Packages(Id='…',Version='…')` and `Search()` are served
   as OData/Atom XML so older clients (V2 sources, legacy nuget.exe) can list,
   inspect and download packages. Content is shared with V3 (the Atom entries link
   to the V3 flat-container download); push is unchanged. Hosted-only; the full
   OData query grammar (`$filter`/`$orderby`/…) and V2 proxying are out of scope.
-  (osTicket #558135)
 - **NuGet API key in the UI (Account → API Key)** — the personal access token
   that doubles as the `dotnet nuget push --api-key` value (and the npm/Maven
   bearer token) is now surfaced on the Account page: view (masked, with
@@ -581,15 +577,14 @@ endpoints and rotate accordingly.
   (`POST /api/v1/security/auth/regenerate-token`). Note: tokens are stateless
   JWTs, so a reset does not retroactively invalidate the old key before it
   expires — a persistent, individually revocable personal-access-token model is
-  planned. (osTicket #117649)
+  planned.
 - **Outbound proxy configurable in the UI (System → HTTP)** — the global forward
   proxy (`enabled/host/port/username/password/non-proxy-hosts`) can now be set at
   runtime in the web UI and takes effect immediately without a restart. The
   deployment-side `megarepo.outbound-proxy.*` (Helm/env) configuration remains
   the fallback and is used until the UI is configured. The proxy password is
   write-only (never returned to the browser; blank on save keeps the stored
-  value). New table `outbound_proxy_settings` (migration `V10`). (osTicket
-  #117649)
+  value). New table `outbound_proxy_settings` (migration `V10`).
 
 ### Changed
 - **The write policy of hosted repositories is applied** — `ALLOW`, `ALLOW_ONCE` and
@@ -823,27 +818,27 @@ endpoints and rotate accordingly.
   therefore skipped forever on every installation, and only a manual run did
   anything. `next_run` is now derived from the cron expression during a scheduler
   pass. A missing `next_run` deliberately does **not** mean "due immediately" —
-  manual-only tasks would then fire every minute. (osTicket #155155)
+  manual-only tasks would then fire every minute.
 - **Group repositories bypassed the firewall completely** — a download resolved
   through a group repository ran neither enforcement nor audit, so any group was a
   way around the firewall. The resolving member now governs mode, policy and
   attribution, and a block is final: the group does not fall through to the next
   member that happens to hold a clean copy. A 403 names both the group and the
   member. Setting a firewall mode on the group itself is now rejected with a 400
-  instead of being silently ignored. (osTicket #155155)
+  instead of being silently ignored.
 - **Uploads and downloads reached different firewall verdicts** — the two paths
   had grown apart in 17 ways, among them ignored exemptions, a release button for
   components classified as malicious, rejection of components that had been
   cleared, and grandfathering without an audit trail. Both directions now decide
   through the same assembly, which makes the divergence unrepresentable rather
-  than merely fixed. (osTicket #155155)
+  than merely fixed.
 - **Visual Studio could not browse NuGet proxy repositories** — the upstream
   service index was matched with an exact `@type` comparison, but the NuGet V3
   spec allows versioned spellings (`SearchQueryService/3.5.0`), and feeds may
   publish only those. The search resource then stayed unresolved and
   `/v3/search` answered 502. Resources are now grouped by base type with a
   documented, document-order-independent preference (named variant first,
-  otherwise highest version). (osTicket #155155)
+  otherwise highest version).
 - **npm proxy: cached packages now appear in Browse** — an npm proxy repository
   passed the upstream packument through unchanged, so every `dist.tarball` still
   pointed at the upstream registry. npm and pnpm therefore downloaded packages
@@ -886,7 +881,7 @@ endpoints and rotate accordingly.
   a repository is deliberately still open on the server. The blob store picker on
   the create screen falls back to a name field for non-administrators instead of
   a select that silently lists nothing. This is presentation only — the server
-  enforces every one of these rules for itself. (osTicket #155155)
+  enforces every one of these rules for itself.
 
 ### Removed
 - **Settings without effect** — remove them from your configuration if you have set them:

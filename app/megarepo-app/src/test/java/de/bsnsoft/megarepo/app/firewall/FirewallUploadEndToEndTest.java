@@ -63,7 +63,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * The publish side of the firewall: what a {@code mvn deploy} into an armed
- * repository does (osTicket #155155).
+ * repository does.
  *
  * <h2>Why the upload path needed its own end-to-end test</h2>
  *

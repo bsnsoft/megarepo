@@ -80,7 +80,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * What one enforced request costs the database (osTicket #155155).
+ * What one enforced request costs the database.
  *
  * <h2>Why a budget at all</h2>
  *

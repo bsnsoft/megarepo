@@ -52,7 +52,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * <p>That split is not tidiness. While the two directions each assembled their own
  * decision, the download path consulted the exemptions and the publish path did
  * not, so an approved exemption served a component and refused the very same
- * component on publish into the very same repository (osTicket #155155). One
+ * component on publish into the very same repository. One
  * assembly is what makes that class of divergence unrepresentable rather than
  * merely fixed.
  *
