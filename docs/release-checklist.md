@@ -24,7 +24,8 @@ that run fails, the finding is in a dependency of the release: publish a new ver
       `:latest` silently keeps pointing at the last green commit.
 - [ ] The last weekly run is green, too: `clients-weekly` has the largest layers and the
       proxies for the public registries
-      ([what it tests](../test-projects/clients/README.md))
+      ([what it tests](../test-projects/clients/README.md)). `gh workflow run ci.yml --ref main` starts it
+      by hand
 - [ ] The job `kubernetes` is green as well (nothing waits for it), and so is the last run of the
       workflow *Environments*: S3 servers, several instances, the rest of the Helm chart. Start it by hand
       if it is older than the last change to one of them
