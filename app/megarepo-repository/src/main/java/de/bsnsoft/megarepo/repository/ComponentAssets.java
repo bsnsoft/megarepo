@@ -23,4 +23,12 @@ public interface ComponentAssets {
      * content of the main asset, so this is for one component and not for lists.
      */
     List<AssetEntity> allAssets(ComponentEntity component);
+
+    /**
+     * Deletes the component if its {@link #mainAsset} does not exist, and does not begin to exist at
+     * the same moment.
+     *
+     * @return whether it was deleted
+     */
+    boolean deleteIfGone(ComponentEntity component);
 }

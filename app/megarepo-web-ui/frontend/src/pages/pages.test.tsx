@@ -42,6 +42,7 @@ const HEALTHY: RouteHandler[] = [
   { match: '/security/repository-permissions', body: { enforced: true, updatedAt: '', updatedBy: 'admin' } },
   { match: '/admin/upstreams', body: [] },
   { match: '/admin/missing-blobs', body: { items: [], checked: 4, continuationToken: null } },
+  { match: '/admin/empty-components', body: { count: 0, examples: [] } },
   { match: '/admin/firewall/quarantine/summary', body: { quarantined: 0, released: 0, blocked: 0 } },
   { match: '/firewall/exemptions/summary', body: { requested: 0 } },
   { match: '/blobstores', body: [{ ...STORE, capacityInBytes: 1e12, availableSpaceInBytes: 5e11 }] },
@@ -289,6 +290,32 @@ describe('the dashboard', () => {
     open('/', [{ match: '/admin/upstreams', status: 500, body: { message: 'Timeout' } }]);
     expect(await screen.findByText('The upstreams could not be checked')).toBeInTheDocument();
     expect(screen.getByText(/^Nothing to do: server, accounts, permissions, groups, disks, stored files, tasks, firewall and license\.$/)).toBeInTheDocument();
+  });
+
+  it('deletes components without files, after a question', async () => {
+    const examples = [
+      { repository: 'maven-releases', format: 'maven2', namespace: 'com.acme', name: 'lib', version: '1.0', createdAt: '' },
+    ];
+    const mock = open('/admin/missing-content', [
+      {
+        match: '/admin/empty-components',
+        method: 'GET',
+        responses: [{ body: { count: 230, examples } }, { body: { count: 0, examples: [] } }],
+      },
+      { match: '/admin/empty-components', method: 'DELETE', body: { deleted: 230 } },
+    ]);
+    expect(await screen.findByText('230 components without files')).toBeInTheDocument();
+    expect(screen.getByText('com.acme:lib:1.0')).toBeInTheDocument();
+    expect(screen.getByText('and 229 more')).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: 'Delete 230 components' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(mock.calls.some((call) => call.method === 'DELETE')).toBe(false);
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Delete 230 components' }));
+
+    await waitFor(() => expect(screen.queryByText('230 components without files')).not.toBeInTheDocument());
+    expect(screen.getByText('230 components without files deleted')).toBeInTheDocument();
+    expect(mock.calls.some((call) => call.method === 'DELETE' && call.url.endsWith('/admin/empty-components'))).toBe(true);
   });
 
   it('leaves the search for missing files on S3 to a click', async () => {

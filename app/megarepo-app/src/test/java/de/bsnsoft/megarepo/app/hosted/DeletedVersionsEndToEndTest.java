@@ -92,6 +92,45 @@ class DeletedVersionsEndToEndTest extends HostedRepositoryTestBase {
                         "raw-hosted admin recorded.txt"));
     }
 
+    /** As versions before 0.12.0 have left them behind. The table does not tell them from Docker images. */
+    @Test
+    @DisplayName("components without files can be deleted all at once, and images are not taken for such")
+    void emptyComponents() {
+        deploy("with-files", "1.0");
+        createRepository("empty-docker", "docker", "HOSTED", Map.of());
+        String config = "{}";
+        String digest = "sha256:" + DigestUtils.sha256Hex(config);
+        assertThat(post("/repository/empty-docker/v2/app/blobs/uploads/?digest=" + digest, config,
+                "Content-Type", "application/octet-stream").status()).isEqualTo(201);
+        String type = "application/vnd.oci.image.manifest.v1+json";
+        assertThat(put("/repository/empty-docker/v2/app/manifests/1.0", """
+                {"schemaVersion": 2, "mediaType": "%s", "layers": [],
+                 "config": {"mediaType": "application/vnd.oci.image.config.v1+json", "size": 2, "digest": "%s"}}
+                """.formatted(type, digest), "Content-Type", type).status()).isEqualTo(201);
+        for (int i = 0; i < 600; i++) {
+            component("maven-releases", "maven2", "com.acme", "empty", "1." + i);
+        }
+        component("empty-docker", "docker", "", "app", "0.9");
+
+        JsonNode found = get("/api/v1/admin/empty-components").json();
+        assertThat(found.path("count").asInt()).isEqualTo(601);
+        assertThat(found.path("examples")).hasSize(100);
+
+        Response deleted = delete("/api/v1/admin/empty-components");
+        assertThat(deleted.json().path("deleted").asInt()).isEqualTo(601);
+        assertThat(get("/api/v1/admin/empty-components").json().path("count").asInt()).isZero();
+        assertThat(jdbc.queryForList("SELECT version FROM components WHERE name IN ('app', 'empty', 'with-files')", String.class))
+                .containsExactlyInAnyOrder("1.0", "1.0");
+        assertThat(get("/repository/empty-docker/v2/app/manifests/1.0", "Accept", type).status()).isEqualTo(200);
+    }
+
+    private void component(String repository, String format, String namespace, String name, String version) {
+        jdbc.update("""
+                INSERT INTO components (repository_id, format, namespace, name, version)
+                SELECT id, ?, ?, ?, ? FROM repositories WHERE name = ?
+                """, format, namespace, name, version, repository);
+    }
+
     private void deploy(String artifact, String... versions) {
         StringBuilder listed = new StringBuilder();
         for (String version : versions) {

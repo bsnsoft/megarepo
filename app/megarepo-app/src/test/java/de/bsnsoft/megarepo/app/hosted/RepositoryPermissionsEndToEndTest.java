@@ -485,6 +485,8 @@ class RepositoryPermissionsEndToEndTest extends HostedRepositoryTestBase {
         assertThat(check).isNotEmpty();
 
         assertThat(as("roger", "GET", "/api/v1/admin/blob-store-checks", null).status()).isEqualTo(403);
+        assertThat(as("roger", "GET", "/api/v1/admin/empty-components", null).status()).isEqualTo(403);
+        assertThat(as("roger", "DELETE", "/api/v1/admin/empty-components", null).status()).isEqualTo(403);
         assertThat(get("/api/v1/admin/blob-store-checks").json().findValuesAsText("blobStore")).contains("default");
     }
 

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Added
+- **Components without files can be deleted all at once** — versions before 0.12.0 left them in the lists and
+  in the search when the last file of a component was deleted. If there are any, *System → Missing Content*
+  shows them, with a button to delete them (`GET` and `DELETE /api/v1/admin/empty-components`). Nothing
+  is deleted by itself.
+
 ### Changed
 - **A `HEAD` request is not a download any more** in the audit log, the live view and
   `GET /api/v1/metrics/throughput`. Build tools ask that way whether a file has changed, and each time

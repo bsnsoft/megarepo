@@ -418,6 +418,11 @@ public class AssetStore {
         });
     }
 
+    /** Deletes those of the components that have no assets, and returns how many of them there were. */
+    public int deleteEmptyComponents(Collection<UUID> componentIds) {
+        return inTransaction(List.of(), rows -> rows.deleteEmptyComponents(componentIds));
+    }
+
     /** Deletes these assets, and returns how many of them there were. */
     public int deleteAll(Collection<UUID> assetIds) {
         return assetIds.isEmpty()

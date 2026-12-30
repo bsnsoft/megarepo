@@ -251,15 +251,15 @@ public class AssetRows {
     }
 
     /** Deletes those of the components that have no assets. The list may contain {@code null}. */
-    void deleteEmptyComponents(Collection<UUID> componentIds) {
+    int deleteEmptyComponents(Collection<UUID> componentIds) {
         UUID[] ids = componentIds.stream().filter(Objects::nonNull).distinct().sorted().toArray(UUID[]::new);
         if (ids.length == 0) {
-            return;
+            return 0;
         }
         // An upload that adds an asset to one of them holds a lock on it. Only a statement that
         // begins after that sees the asset.
         jdbc.queryForList("SELECT id FROM components WHERE id = ANY (?) ORDER BY id FOR UPDATE", UUID.class, (Object) ids);
-        jdbc.update("""
+        return jdbc.update("""
                 DELETE FROM components c
                 WHERE id = ANY (?) AND NOT EXISTS (SELECT FROM assets WHERE component_id = c.id)
                 """, (Object) ids);
@@ -269,15 +269,16 @@ public class AssetRows {
      * Deletes a component whose assets do not name it, because the one it stands for is gone.
      *
      * @param path the asset it stands for. If there is one again, the component stays
+     * @return whether it was deleted
      */
-    public void deleteComponent(UUID repositoryId, ComponentCoordinates coordinates, String path) {
-        lockComponent(repositoryId, coordinates, false).map(LockedComponent::id).ifPresent(id -> {
+    public boolean deleteComponent(UUID repositoryId, ComponentCoordinates coordinates, String path) {
+        return lockComponent(repositoryId, coordinates, false).map(LockedComponent::id).filter(id -> {
             jdbc.queryForList("SELECT id FROM components WHERE id = ? FOR UPDATE", UUID.class, id);
-            jdbc.update("""
+            return jdbc.update("""
                     DELETE FROM components
                     WHERE id = ? AND NOT EXISTS (SELECT FROM assets WHERE repository_id = ? AND path = ?)
-                    """, id, repositoryId, path);
-        });
+                    """, id, repositoryId, path) > 0;
+        }).isPresent();
     }
 
     /** Deletes a component together with its assets. */

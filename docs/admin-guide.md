@@ -337,6 +337,19 @@ MegaRepo has not written are never deleted**; they are listed as `foreignFiles`.
 `GET /api/v1/admin/missing-blobs` [lists them](#finding-damaged-images), for repositories of every
 format.
 
+### Components Without Files
+
+Before 0.12.0, a component stayed in the lists and in the search when its last file was deleted, and
+nobody could download it. New ones do not come up any more. *System → Missing Content* shows those that
+are left, and can delete them; without any it does not mention them. With the API:
+
+```bash
+curl -s http://localhost:8080/api/v1/admin/empty-components -H "Authorization: Bearer $TOKEN"   # count and examples
+curl -s -X DELETE http://localhost:8080/api/v1/admin/empty-components -H "Authorization: Bearer $TOKEN"
+```
+
+A component that has a file is never deleted by this, also if the file arrives at the same moment.
+
 ### Audit Log
 
 ```yaml
@@ -354,7 +367,7 @@ task "Purge old audit log entries" deletes entries older than `retention-days`
 (`MEGAREPO_AUDIT_RETENTION_DAYS`) every day at 04:00 UTC, and not before 24 hours have
 passed since the installation or upgrade that introduced it.
 
-What the cleanup policies and other tasks delete is not in it, but in the log of the application.
+What the cleanup policies delete is not in it; the log of the application has the numbers.
 
 Entries are written in the background, so they appear a moment after the request. When the
 queue is full, requests wait for their entry to be written instead; entries are not
