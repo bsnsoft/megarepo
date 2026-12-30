@@ -32,6 +32,9 @@
   earlier versions have left behind go when they are 24 hours old.
 - **Deletions in the web UI and through the management API are in the audit log** — only those by a client
   of the repository, such as `npm unpublish`, were. This also goes into the preview of repository permissions.
+- **A cancelled build is not a failure of the server** — if a client hung up in the middle of a transfer, the log
+  had an `ERROR` with a stack trace, and the request counted as one with status 500, which can set off
+  the alert `MegaRepoHighErrorRate` of [docs/monitoring.md](docs/monitoring.md).
 
 ## 0.12.0 (2026-12-27)
 
