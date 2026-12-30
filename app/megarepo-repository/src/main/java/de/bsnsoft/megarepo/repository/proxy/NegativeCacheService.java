@@ -33,7 +33,8 @@ public class NegativeCacheService {
             return false;
         }
         NegativeCacheEntry cached = entry.get();
-        if (cached.getExpiresAt().isBefore(Instant.now())) {
+        if (cached.getExpiresAt().isBefore(Instant.now())
+                || ProxyCacheChecker.isFromTheFuture(cached.getCachedAt())) {
             // Expired - clean up lazily
             negativeCacheRepository.delete(cached);
             return false;

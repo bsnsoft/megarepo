@@ -47,6 +47,7 @@ class MegaRepoTaskSchedulerTest {
         // Real runner (its cron arithmetic is under test), spied so runs can be intercepted.
         taskRunner = spy(new TaskRunner(taskRepository, store, Duration.ofMinutes(5)));
         scheduler = new MegaRepoTaskScheduler(taskRepository, taskRunner, store);
+        when(store.now()).thenAnswer(call -> Instant.now());
     }
 
     /**
@@ -93,13 +94,30 @@ class MegaRepoTaskSchedulerTest {
     @Test
     void taskWithFutureNextRun_isNotRun() {
         var task = createTask("Compact blob store", "blobstore.compact", "0 0 2 * * ?");
-        task.setNextRun(Instant.now().plus(1, ChronoUnit.HOURS));
+        task.setNextRun(taskRunner.calculateNextRun(task.getCronExpression(), Instant.now()).orElseThrow());
         when(taskRepository.findAll()).thenReturn(List.of(task));
 
         scheduler.checkAndRunDueTasks();
 
         verify(taskRunner, never()).runIfDue(any());
         verify(store, never()).scheduleFirstRun(any(), any());
+        verify(store, never()).correctNextRun(any(), any(), any());
+    }
+
+    /** The clock was 40 days ahead when the task last ran, and is right again. */
+    @Test
+    void nextRunSetByAClockThatWasAhead_isCorrected() {
+        var task = createTask("Compact blob store", "blobstore.compact", "0 0 2 * * ?");
+        var wrong = taskRunner.calculateNextRun(task.getCronExpression(), Instant.now().plus(40, ChronoUnit.DAYS))
+                .orElseThrow();
+        task.setNextRun(wrong);
+        when(taskRepository.findAll()).thenReturn(List.of(task));
+
+        scheduler.checkAndRunDueTasks();
+
+        verify(store).correctNextRun(eq(task.getId()), eq(wrong), firstRun.capture());
+        assertTrue(firstRun.getValue().isBefore(Instant.now().plus(1, ChronoUnit.DAYS)));
+        verify(taskRunner, never()).runIfDue(any());
     }
 
     /**
@@ -152,7 +170,7 @@ class MegaRepoTaskSchedulerTest {
         scheduler.checkAndRunDueTasks();
 
         var order = inOrder(store, taskRepository);
-        order.verify(store).releaseAbandoned(any(), any());
+        order.verify(store).releaseAbandoned(any(), any(), any());
         order.verify(taskRepository).findAll();
     }
 

@@ -48,6 +48,16 @@ class DownloadTrackerTest {
         verify(assets, never()).markDownloaded(any());
     }
 
+    @Test
+    void aDateSetByAClockThatWasAheadIsCorrected() {
+        var asset = asset(Instant.now().plus(40, ChronoUnit.DAYS));
+
+        tracker.recordDownload(asset);
+        tracker.close();
+
+        verify(assets).markDownloaded(List.of(asset.getId()));
+    }
+
     private static AssetEntity asset(Instant lastDownloaded) {
         var asset = new AssetEntity();
         asset.setId(UUID.randomUUID());

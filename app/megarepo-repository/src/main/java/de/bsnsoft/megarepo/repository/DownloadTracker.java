@@ -32,7 +32,8 @@ public class DownloadTracker {
     /** @param asset the asset as the download has just read it */
     public void recordDownload(AssetEntity asset) {
         Instant last = asset.getLastDownloaded();
-        if (last == null || last.isBefore(Instant.now().minus(RESOLUTION))) {
+        Instant now = Instant.now();
+        if (last == null || last.isBefore(now.minus(RESOLUTION)) || last.isAfter(now.plus(RESOLUTION))) {
             queue.add(asset.getId());
         }
     }

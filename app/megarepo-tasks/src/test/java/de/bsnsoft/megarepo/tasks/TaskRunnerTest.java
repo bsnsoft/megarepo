@@ -247,6 +247,25 @@ class TaskRunnerTest {
     }
 
     @Test
+    @DisplayName("a clock that was ahead when a task ran, or its instance died, keeps no task from running")
+    void clockSetRight() {
+        var task = dueTask(TYPE);
+        var store = new TaskRunStore(jdbcTemplate);
+        assertThat(store.claim(task, UUID.randomUUID(), LONG_LEASE, true)).isTrue();
+        jdbcTemplate.update("""
+                UPDATE scheduled_tasks SET lease_until = lease_until + INTERVAL '40 days',
+                    next_run = date_trunc('day', now()) + INTERVAL '40 days 1 hour'
+                """);
+        var instance = instance(LONG_LEASE, () -> {});
+
+        var scheduler = new MegaRepoTaskScheduler(tasks, instance, store);
+        scheduler.checkAndRunDueTasks();
+
+        assertThat(state(task)).isEqualTo("WAITING");
+        assertThat(load(task).getNextRun()).isBefore(Instant.now().plus(1, ChronoUnit.DAYS));
+    }
+
+    @Test
     @DisplayName("a run that lost its task is interrupted and leaves the state to its successor")
     void lostLease() throws Exception {
         var task = dueTask(TYPE);

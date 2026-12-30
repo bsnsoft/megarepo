@@ -77,6 +77,8 @@ public interface AssetJpaRepository extends JpaRepository<AssetEntity, UUID> {
      * <p>Writes this one column only. A download that saved the whole entity would also
      * write back the blob it has read, and undo an upload that happened in between.
      *
+     * <p>A date from the future comes from a clock that was ahead, and is corrected.
+     *
      * <p>Rows locked by somebody else are skipped instead of waited for: their
      * next download is noted.
      */
@@ -87,7 +89,8 @@ public interface AssetJpaRepository extends JpaRepository<AssetEntity, UUID> {
             WHERE id IN (
                 SELECT id FROM assets
                 WHERE id IN (:ids)
-                  AND (last_downloaded IS NULL OR last_downloaded < now() - INTERVAL '1 day')
+                  AND (last_downloaded IS NULL OR last_downloaded < now() - INTERVAL '1 day'
+                       OR last_downloaded > now() + INTERVAL '1 day')
                 FOR UPDATE SKIP LOCKED)
             """, nativeQuery = true)
     int markDownloaded(@Param("ids") Collection<UUID> ids);

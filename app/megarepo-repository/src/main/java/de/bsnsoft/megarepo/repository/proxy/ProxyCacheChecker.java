@@ -4,6 +4,7 @@ import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.database.entity.AssetEntity;
 import org.springframework.stereotype.Component;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Map;
@@ -13,6 +14,7 @@ public class ProxyCacheChecker {
 
     private static final int DEFAULT_CONTENT_MAX_AGE_MINUTES = 1440;
     private static final int DEFAULT_METADATA_MAX_AGE_MINUTES = 5;
+    private static final Duration CLOCK_DIFFERENCE = Duration.ofMinutes(1);
 
     public boolean isExpired(AssetEntity asset, RepositoryConfig repo) {
         int maxAge = getContentMaxAge(repo);
@@ -30,7 +32,16 @@ public class ProxyCacheChecker {
             return true;
         }
         Instant expiresAt = lastModified.plus(maxAgeMinutes, ChronoUnit.MINUTES);
-        return Instant.now().isAfter(expiresAt);
+        return Instant.now().isAfter(expiresAt) || isFromTheFuture(lastModified);
+    }
+
+    /**
+     * Whether a clock that was ahead has set this time. What was stored then would otherwise stay
+     * fresh until the clock is right again, which can take years. Clocks of different machines may
+     * differ a little.
+     */
+    static boolean isFromTheFuture(Instant time) {
+        return time.isAfter(Instant.now().plus(CLOCK_DIFFERENCE));
     }
 
     /**

@@ -79,6 +79,16 @@ class DownloadWritesTest {
     }
 
     @Test
+    @DisplayName("a date from a clock that was ahead is corrected")
+    void dateFromTheFuture() {
+        var asset = asset("a", Instant.now().plus(40, ChronoUnit.DAYS));
+
+        assertThat(assets.markDownloaded(List.of(asset))).isEqualTo(1);
+
+        assertThat(assets.findById(asset).orElseThrow().getLastDownloaded()).isBefore(Instant.now().plusSeconds(60));
+    }
+
+    @Test
     @DisplayName("does not wait for an upload that holds the row")
     void lockedRowsAreSkipped() throws Exception {
         var locked = asset("locked", null);

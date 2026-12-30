@@ -116,7 +116,7 @@ public class TaskRunner implements SmartLifecycle {
 
     /** Frees tasks whose instance has died. */
     void releaseAbandonedRuns() {
-        var names = store.releaseAbandoned(RESULT_ERROR, "The instance running this task stopped responding");
+        var names = store.releaseAbandoned(lease, RESULT_ERROR, "The instance running this task stopped responding");
         for (var name : names) {
             log.warn("Task '{}' was abandoned by the instance running it and is free again", name);
         }

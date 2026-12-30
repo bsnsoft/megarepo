@@ -101,16 +101,22 @@ class TaskRunStore {
      * Frees the tasks whose lease has run out: the instance running them has died or
      * has lost the database.
      *
+     * <p>So do leases nobody can have taken with a clock that is right. An instance that is still
+     * there extends its lease, and makes it an ordinary one by that.
+     *
+     * @param lease how long a lease is in this instance. It may be another in others
      * @return their names
      */
-    List<String> releaseAbandoned(String result, String message) {
+    List<String> releaseAbandoned(Duration lease, String result, String message) {
         return jdbcTemplate.queryForList("""
                 UPDATE scheduled_tasks
                 SET current_state = 'WAITING', run_id = NULL, lease_until = NULL,
                     last_run_result = ?, message = ?
-                WHERE current_state <> 'WAITING' AND (lease_until IS NULL OR lease_until < now())
+                WHERE current_state <> 'WAITING'
+                  AND (lease_until IS NULL OR lease_until < now()
+                       OR lease_until > now() + INTERVAL '1 day' + ? * INTERVAL '1 millisecond')
                 RETURNING name
-                """, String.class, result, message);
+                """, String.class, result, message, lease.toMillis());
     }
 
     /** Asks the instance running the task, whichever it is, to stop it. */
@@ -138,6 +144,14 @@ class TaskRunStore {
         jdbcTemplate.update(
                 "UPDATE scheduled_tasks SET next_run = ? WHERE id = ? AND next_run IS NULL",
                 timestamp(nextRun), taskId);
+    }
+
+    /** @return {@code false} if the task has been given another next run in the meantime */
+    boolean correctNextRun(UUID taskId, Instant wrong, Instant right) {
+        return jdbcTemplate.update("""
+                UPDATE scheduled_tasks SET next_run = ?
+                WHERE id = ? AND current_state = 'WAITING' AND next_run = ?
+                """, timestamp(right), taskId, timestamp(wrong)) == 1;
     }
 
     Instant now() {

@@ -42,6 +42,10 @@
 - **A cancelled build is not a failure of the server** — if a client hung up in the middle of a transfer, the log
   had an `ERROR` with a stack trace, and the request counted as one with status 500, which can set off
   the alert `MegaRepoHighErrorRate` of [docs/monitoring.md](docs/monitoring.md).
+- A clock that was ahead for a while no longer leaves traces when it is right again. Tasks that ran in
+  the meantime had their next run on a date in the future and did not run until then, cached index
+  pages of an upstream were not refreshed, and "not found" answers stayed. All of these are now
+  recognised and corrected within a minute, or with the next request.
 
 ## 0.12.0 (2026-12-27)
 
