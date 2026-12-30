@@ -1,7 +1,5 @@
 package de.bsnsoft.megarepo.app.license;
 
-import org.junit.jupiter.api.Disabled;
-
 import com.fasterxml.jackson.databind.ObjectMapper;
 import de.bsnsoft.megarepo.database.repository.AuditLogJpaRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -10,25 +8,37 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.KeyPairGenerator;
+import java.security.PublicKey;
+import java.security.Signature;
 import java.time.Instant;
+import java.util.Base64;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.when;
 
-@Disabled("Needs test keypair regeneration — Sprint 22 changed public key")
+/**
+ * The key that signs real licenses is not in this repository, and neither is a license signed with it:
+ * anybody could use that one. So the signature is tested with a key of the test, and what follows
+ * from a valid license with one that {@link #givenAValidLicense} declares valid.
+ */
 @ExtendWith(MockitoExtension.class)
 class LicenseServiceTest {
 
-    private static final String VALID_LICENSE = """
+    /** As tools/license-signer/sign-license.sh writes it. Signed with a key that is no longer in use. */
+    private static final String LICENSE = """
             {
               "company": "ACME Corp",
               "email": "admin@example.com",
@@ -49,32 +59,50 @@ class LicenseServiceTest {
     @BeforeEach
     void setUp() {
         var licensePath = tempDir.resolve("megarepo.license").toString();
-        licenseService = new LicenseService(auditLogJpaRepository, new ObjectMapper(), licensePath);
+        licenseService = spy(new LicenseService(auditLogJpaRepository, new ObjectMapper(), licensePath));
+    }
+
+    private static void givenAValidLicense(LicenseService service) {
+        doReturn(new LicenseInfo("ACME Corp", "admin@example.com", "2026-04-01", "2027-04-01", "lic-test-0001", true))
+                .when(service).parseLicense(any());
     }
 
     @Test
-    void parseLicense_validSignature_returnsValidLicense() {
-        var license = licenseService.parseLicense(VALID_LICENSE.getBytes(StandardCharsets.UTF_8));
+    void parseLicense_readsTheFields_andRefusesTheSignatureOfAnotherKey() {
+        var license = licenseService.parseLicense(LICENSE.getBytes(StandardCharsets.UTF_8));
 
-        assertTrue(license.valid());
         assertEquals("ACME Corp", license.company());
         assertEquals("admin@example.com", license.email());
         assertEquals("2026-04-01", license.issuedAt());
         assertEquals("lic-test-0001", license.licenseId());
+        assertFalse(license.valid());
     }
 
+    /** The text and the algorithm are those of tools/license-signer/sign-license.sh. */
     @Test
-    void parseLicense_invalidSignature_returnsInvalidLicense() {
-        var tampered = VALID_LICENSE.replace(
-                "aqBmvwM3rPEuuaEB2wgiaG71GVi5SQz", "AAAAAAA3rPEuuaEB2wgiaG71GVi5SQz");
-        var license = licenseService.parseLicense(tampered.getBytes(StandardCharsets.UTF_8));
+    void signature_isAcceptedForExactlyWhatWasSigned() throws Exception {
+        var keys = KeyPairGenerator.getInstance("RSA");
+        keys.initialize(2048);
+        var pair = keys.generateKeyPair();
+        var signer = Signature.getInstance("SHA256withRSA");
+        signer.initSign(pair.getPrivate());
+        var signed = "ACME Corp|admin@example.com|2026-04-01|2027-04-01|lic-test-0001";
+        signer.update(signed.getBytes(StandardCharsets.UTF_8));
+        var signature = Base64.getEncoder().encodeToString(signer.sign());
 
-        assertFalse(license.valid());
+        assertEquals(Boolean.TRUE, verify(signed, signature, pair.getPublic()));
+        assertEquals(Boolean.FALSE, verify(signed.replace("2027", "2099"), signature, pair.getPublic()));
+        assertEquals(Boolean.FALSE, verify(signed, signature, keys.generateKeyPair().getPublic()));
+        assertEquals(Boolean.FALSE, verify(signed, "no signature", pair.getPublic()));
+    }
+
+    private Boolean verify(String data, String signature, PublicKey key) {
+        return ReflectionTestUtils.invokeMethod(licenseService, "verifySignature", data, signature, key);
     }
 
     @Test
     void parseLicense_tamperedData_returnsInvalidLicense() {
-        var tampered = VALID_LICENSE.replace("ACME Corp", "Hacker Corp");
+        var tampered = LICENSE.replace("ACME Corp", "Hacker Corp");
         var license = licenseService.parseLicense(tampered.getBytes(StandardCharsets.UTF_8));
 
         assertFalse(license.valid());
@@ -103,14 +131,25 @@ class LicenseServiceTest {
     @Test
     void loadLicense_fileExists_loadsSuccessfully() throws IOException {
         var licensePath = tempDir.resolve("megarepo.license");
-        Files.writeString(licensePath, VALID_LICENSE);
+        Files.writeString(licensePath, LICENSE);
 
-        var service = new LicenseService(auditLogJpaRepository, new ObjectMapper(), licensePath.toString());
+        var service = spy(new LicenseService(auditLogJpaRepository, new ObjectMapper(), licensePath.toString()));
+        givenAValidLicense(service);
         service.loadLicense();
 
         assertTrue(service.isLicensed());
         assertTrue(service.getLicenseInfo().isPresent());
         assertEquals("ACME Corp", service.getLicenseInfo().get().company());
+    }
+
+    @Test
+    void loadLicense_invalidFile_remainsUnlicensed() throws IOException {
+        Files.writeString(tempDir.resolve("megarepo.license"), LICENSE);
+
+        licenseService.loadLicense();
+
+        assertFalse(licenseService.isLicensed());
+        assertTrue(licenseService.getLicenseInfo().isEmpty());
     }
 
     @Test
@@ -123,7 +162,8 @@ class LicenseServiceTest {
 
     @Test
     void uploadLicense_validContent_savesAndCaches() throws IOException {
-        var content = VALID_LICENSE.getBytes(StandardCharsets.UTF_8);
+        givenAValidLicense(licenseService);
+        var content = LICENSE.getBytes(StandardCharsets.UTF_8);
         var license = licenseService.uploadLicense(content);
 
         assertTrue(license.valid());
@@ -138,11 +178,13 @@ class LicenseServiceTest {
 
         assertThrows(IllegalArgumentException.class, () -> licenseService.uploadLicense(content));
         assertFalse(licenseService.isLicensed());
+        assertFalse(Files.exists(tempDir.resolve("megarepo.license")));
     }
 
     @Test
     void removeLicense_clearsCacheAndDeletesFile() throws IOException {
-        var content = VALID_LICENSE.getBytes(StandardCharsets.UTF_8);
+        givenAValidLicense(licenseService);
+        var content = LICENSE.getBytes(StandardCharsets.UTF_8);
         licenseService.uploadLicense(content);
         assertTrue(licenseService.isLicensed());
 
@@ -175,7 +217,8 @@ class LicenseServiceTest {
 
     @Test
     void requiresLicense_overLimitButLicensed_returnsFalse() throws IOException {
-        licenseService.uploadLicense(VALID_LICENSE.getBytes(StandardCharsets.UTF_8));
+        givenAValidLicense(licenseService);
+        licenseService.uploadLicense(LICENSE.getBytes(StandardCharsets.UTF_8));
         when(auditLogJpaRepository.countDistinctActiveUsers(any(Instant.class))).thenReturn(55);
 
         assertFalse(licenseService.requiresLicense());
