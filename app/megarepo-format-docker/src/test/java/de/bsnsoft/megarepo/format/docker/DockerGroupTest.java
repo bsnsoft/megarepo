@@ -432,7 +432,8 @@ class DockerGroupTest extends DockerRegistryTest {
                 arguments("Docker 29.10.2, containerd store, platform", "digest", MANIFEST + ", */*"),
                 arguments("BuildKit 0.35.2, index or cache", "2.0", INDEX + ", */*"),
                 arguments("BuildKit 0.35.2, one platform", "2.0", MANIFEST + ", */*"),
-                arguments("containerd 2.4.2 (ctr), index", "2.0", INDEX + ", */*"),
+                arguments("containerd 2.4.3 (ctr), index", "2.0", INDEX + ", */*"),
+                arguments("containerd 2.4.3 (ctr), platform", "digest", MANIFEST + ", */*"),
                 arguments("Helm 3.22.2 and 4.3.3", "digest", ALL + ", application/vnd.oci.artifact.manifest.v1+json"),
                 arguments("crane 0.22.1, platform", "digest",
                         String.join(",", SCHEMA_1, DOCKER_MANIFEST, MANIFEST, DOCKER_LIST, INDEX)),
@@ -448,7 +449,7 @@ class DockerGroupTest extends DockerRegistryTest {
                 arguments("Docker 29.10.2, overlay2 store", "2.0",
                         String.join(",", DOCKER_LIST, INDEX, MANIFEST, DOCKER_MANIFEST)),
                 arguments("BuildKit 0.35.2, FROM", "2.0", ALL + ", */*"),
-                arguments("containerd 2.4.2 (ctr)", "2.0", ALL + ", */*"));
+                arguments("containerd 2.4.3 (ctr)", "2.0", ALL + ", */*"));
     }
 
     @ParameterizedTest(name = "{0}")
