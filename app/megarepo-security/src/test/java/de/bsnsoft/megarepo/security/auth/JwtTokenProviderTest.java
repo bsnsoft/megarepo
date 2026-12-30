@@ -1,12 +1,16 @@
 package de.bsnsoft.megarepo.security.auth;
 
+import io.jsonwebtoken.Jwts;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.lang.management.ManagementFactory;
 import java.nio.charset.StandardCharsets;
+import java.security.KeyPairGenerator;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
+import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -79,6 +83,31 @@ class JwtTokenProviderTest {
     @Test
     void validateToken_returnsFalseForNullToken() {
         assertFalse(jwtTokenProvider.validateToken(null));
+    }
+
+    /**
+     * CVE-2026-142242: jjwt unpacks a compressed payload whatever its size. MegaRepo has only a key to
+     * check signatures with. An encrypted token is refused because there is no key to decrypt it, and a
+     * signed one is unpacked after its signature was found to be right.
+     */
+    @Test
+    void validateToken_doesNotUnpackATokenOfSomebodyElse() throws Exception {
+        var rsa = KeyPairGenerator.getInstance("RSA").generateKeyPair().getPublic();
+        var bomb = Jwts.builder().subject("0".repeat(50_000_000)).compressWith(Jwts.ZIP.DEF);
+        var tokens = List.of(
+                bomb.encryptWith(rsa, Jwts.KEY.RSA_OAEP_256, Jwts.ENC.A128GCM).compact(),
+                Jwts.builder().subject("0".repeat(50_000_000)).compressWith(Jwts.ZIP.DEF)
+                        .signWith(Jwts.SIG.HS256.key().build()).compact());
+        var threads = (com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean();
+        jwtTokenProvider.validateToken("load.the.classes");
+
+        for (String token : tokens) {
+            assertTrue(token.length() < 1_000_000);
+            long before = threads.getThreadAllocatedBytes(Thread.currentThread().threadId());
+            assertFalse(jwtTokenProvider.validateToken(token));
+            long allocated = threads.getThreadAllocatedBytes(Thread.currentThread().threadId()) - before;
+            assertTrue(allocated < 10_000_000, allocated + " bytes");
+        }
     }
 
     @Test
