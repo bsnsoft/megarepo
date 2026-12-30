@@ -57,3 +57,6 @@ tools/license-keys/megarepo-private.pem
 .Rhistory
 .gitlab-ci.yml
 .gitlab/
+
+# Python of test-projects
+__pycache__/
