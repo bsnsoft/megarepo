@@ -42,17 +42,8 @@ hs_err_pid*
 # Docker
 docker-compose.override.yml
 
-# Playwright
-test-results/
-playwright-report/
 .claude/
 
-# Test projects - generated artifacts
-test-projects/maven/target/
-test-projects/python/lib/
-test-projects/python/dist/
-test-projects/python/*.egg-info/
-test-projects/npm/node_modules/
 tools/license-keys/megarepo-private.pem
 .Rhistory
 .gitlab-ci.yml
