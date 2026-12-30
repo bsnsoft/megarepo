@@ -9,6 +9,12 @@
   controller of Samba now.
 
 ### Security
+- **Helm chart: no default password for the database** — a new installation gets a random one, which upgrades keep.
+  An existing installation keeps its own, also `megarepo`; the
+  [upgrade guide](docs/upgrade-guide.md#helm-postgresql-is-the-official-image) says how to change it.
+- **Helm chart: fewer rights** — MegaRepo and PostgreSQL run in namespaces with the pod security standard
+  `restricted`: not as root, without privileges, MegaRepo with a read-only file system, and without a token
+  for the API of Kubernetes.
 - **No default password for the database in the Compose file for developers** — `app/docker-compose.yml`
   generates a random one for a new database and keeps it; an existing database keeps its password. The
   port of the database can only be reached from the machine itself. The examples in the documentation do
@@ -21,6 +27,14 @@
   the sessions went on for 24 hours, with all roles.
 
 ### Fixed
+- **The Helm chart can be installed again** — the image of PostgreSQL that it used has been withdrawn, so a new
+  installation did not start, and an existing one only as long as its node still had the image. The chart uses the
+  official image of PostgreSQL 17 now and takes over the data of the old one.
+- **Helm chart, releases without "megarepo" in their name** looked for the database under a name that did not exist.
+- **Helm chart: a database that is away for a while** made Kubernetes restart MegaRepo again and again. The pod gets
+  no requests until the database is back now, and goes on by itself. The first start and a long migration have 30 minutes.
+- **Helm chart: `helm uninstall` leaves the volume with the artifacts**, as it always left that of the database.
+- **Helm chart: more than one replica** is refused where they could not share their volume.
 - **A first start that is interrupted** after the first default repositories, by a full disk for example, left the
   others out for good. They are created together or not at all now.
 - **Several instances on one database** — two that were started at the same time on an empty database could
