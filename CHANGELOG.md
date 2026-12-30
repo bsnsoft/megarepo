@@ -16,6 +16,9 @@
   they still count as use for cleanup policies. Entries from before the upgrade stay as they are.
 - `GET /api/v1/metrics/throughput` has no field `cacheHitRatio` any more. It was always 0. The counters
   for Prometheus have the numbers, see [docs/monitoring.md](docs/monitoring.md).
+- `docker-compose.prod.yml` and the Helm chart give MegaRepo a minute to stop, so that running uploads
+  and downloads can finish. Docker's default of 10 seconds broke them off. If you have your own Compose
+  file, add `stop_grace_period: 1m`.
 
 ### Security
 - **pip does not download past MegaRepo after a failure of the database** — if the database was away while an

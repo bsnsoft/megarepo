@@ -23,6 +23,7 @@ services:
       db:
         condition: service_healthy
     restart: unless-stopped
+    stop_grace_period: 1m
 
   db:
     image: postgres:16-alpine
@@ -153,6 +154,20 @@ Requirements: Java 21+, PostgreSQL 16+.
 
 4. Read the initial password of `admin` from
    `/var/lib/megarepo/data/admin.password` and log in.
+
+### Stopping
+
+On `SIGTERM` MegaRepo accepts no new requests, gives running uploads and downloads up to 30 seconds to
+finish, interrupts background tasks, which start again later, and writes the last audit entries. That
+takes less than a second if nothing is going on, and 45 seconds at most.
+
+Docker kills a container after 10 seconds unless it is told otherwise, so set `stop_grace_period: 1m` as
+above, or use `docker stop -t 60`. The Helm chart does the same. For systemd, the default of 90 seconds
+is enough; `SuccessExitStatus=143` tells it that this is not a failure.
+
+If the process is killed, nothing that was acknowledged is lost, except audit entries of the last
+moment. Uploads that were on their way have to be repeated. What they leave on the disk is deleted
+with the next start or by the task "Check blob stores".
 
 ---
 

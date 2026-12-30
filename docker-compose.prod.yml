@@ -63,6 +63,8 @@ services:
       retries: 3
       start_period: 60s
     restart: unless-stopped
+    # Time to finish running uploads and downloads. The default of 10 seconds breaks them off.
+    stop_grace_period: 1m
     deploy:
       resources:
         limits:
