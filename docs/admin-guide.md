@@ -9,7 +9,7 @@ Create a `docker-compose.yml`:
 ```yaml
 services:
   megarepo:
-    image: bsnsoft/megarepo:0.12.0
+    image: bsnsoft/megarepo:0.13.0
     ports:
       - "8080:8080"
     environment:

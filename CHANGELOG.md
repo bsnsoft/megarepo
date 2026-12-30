@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.13.0 (2026-12-31)
 
 Every pull request now runs MegaRepo with the clients themselves: Docker with both of its image stores,
 containerd, Podman, Buildah, Skopeo, crane, Helm, npm, pnpm, Yarn, Maven 3 and 4, Gradle, pip, twine, uv and
@@ -58,9 +58,9 @@ containerd, Podman, Buildah, Skopeo, crane, Helm, npm, pnpm, Yarn, Maven 3 and 4
 - `docker-compose.prod.yml` and the Helm chart give MegaRepo a minute to stop, so that running uploads
   and downloads can finish. Docker's default of 10 seconds broke them off. If you have your own Compose
   file, add `stop_grace_period: 1m`.
-- **The Compose file and the Helm chart give half of the memory of the container to the heap** (Compose: three
-  quarters, Helm: a quarter, as Java does by itself). In addition to the heap MegaRepo needs about 350 MB, so with the limit of
-  1 GB in the Compose file, the container was killed as soon as the heap was used up. If you set
+- **The Compose file and the Helm chart give half of the memory of the container to the heap.** So far it was three
+  quarters with Compose, and a quarter with Helm. In addition to the heap MegaRepo needs about 350 MB, so with the
+  limit of 1 GB in the Compose file, the container was killed as soon as the heap was used up. If you set
   `JAVA_OPTS` yourself, nothing changes; [Sizing](docs/admin-guide.md#sizing) has the figures.
 
 ### Fixed
