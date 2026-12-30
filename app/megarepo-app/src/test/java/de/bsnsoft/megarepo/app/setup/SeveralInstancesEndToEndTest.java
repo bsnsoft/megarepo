@@ -54,7 +54,9 @@ class SeveralInstancesEndToEndTest {
     static void start() {
         database = new JdbcTemplate(new DriverManagerDataSource(
                 POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword()));
-        Flyway.configure().dataSource(database.getDataSource()).placeholderReplacement(false).load().migrate();
+        // Where Docker runs in a virtual machine, the port may be reachable a moment later.
+        Flyway.configure().dataSource(database.getDataSource()).placeholderReplacement(false)
+                .connectRetries(30).connectRetriesInterval(1).load().migrate();
         database.execute("CREATE FUNCTION disk_full() RETURNS trigger LANGUAGE plpgsql AS "
                 + "$$BEGIN RAISE EXCEPTION 'No space left on device'; END$$");
         database.execute("CREATE TRIGGER disk_full BEFORE INSERT ON repositories FOR EACH ROW "
