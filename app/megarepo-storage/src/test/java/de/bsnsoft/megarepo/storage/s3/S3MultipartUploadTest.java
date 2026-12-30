@@ -3,9 +3,12 @@ package de.bsnsoft.megarepo.storage.s3;
 import de.bsnsoft.megarepo.core.exception.MegaRepoException;
 import de.bsnsoft.megarepo.core.storage.BlobContent;
 import de.bsnsoft.megarepo.core.storage.BlobStoreVisitor;
+import de.bsnsoft.megarepo.core.storage.TemporaryFiles;
+import java.nio.file.Path;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
@@ -67,13 +70,15 @@ class S3MultipartUploadTest {
     private static final String UUID = "0b0e7c5a-3f1c-4a53-9d2b-0a9b7d1f4c11";
 
     private final S3Client s3Client = mock(S3Client.class);
-    private final S3BlobStore store = new S3BlobStore("s3-test", s3Client,
-            new S3BlobStoreConfig("test-bucket", "eu-central-1", "AKID", "SECRET", null, "prefix/", true), 10);
+    private S3BlobStore store;
 
     private final List<byte[]> received = new ArrayList<>();
 
     @BeforeEach
-    void server() {
+    void server(@TempDir Path temporaryDirectory) {
+        store = new S3BlobStore("s3-test", s3Client,
+                new S3BlobStoreConfig("test-bucket", "eu-central-1", "AKID", "SECRET", null, "prefix/", true), 10,
+                new TemporaryFiles(temporaryDirectory));
         when(s3Client.serviceClientConfiguration()).thenReturn(S3ServiceClientConfiguration.builder().build());
         when(s3Client.createMultipartUpload(any(CreateMultipartUploadRequest.class)))
                 .thenReturn(CreateMultipartUploadResponse.builder().uploadId("upload-1").build());

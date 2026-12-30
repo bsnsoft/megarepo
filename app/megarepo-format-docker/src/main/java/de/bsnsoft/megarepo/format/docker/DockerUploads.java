@@ -1,5 +1,6 @@
 package de.bsnsoft.megarepo.format.docker;
 
+import de.bsnsoft.megarepo.core.storage.TemporaryFiles;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -34,15 +35,17 @@ public class DockerUploads {
 
     private final Map<String, Upload> uploads = new ConcurrentHashMap<>();
     private final Duration idleTimeout;
+    private final TemporaryFiles temporaryFiles;
 
-    public DockerUploads(DockerProperties properties) {
+    public DockerUploads(DockerProperties properties, TemporaryFiles temporaryFiles) {
         this.idleTimeout = properties.gc().gracePeriod();
+        this.temporaryFiles = temporaryFiles;
     }
 
     Upload start(UUID repositoryId, String image) throws IOException {
         discardIdle();
         String id = UUID.randomUUID().toString();
-        var upload = new Upload(id, repositoryId, image, Files.createTempFile("docker-upload-" + id + "-", ".tmp"));
+        var upload = new Upload(id, repositoryId, image, temporaryFiles.create("docker-upload-"));
         uploads.put(id, upload);
         return upload;
     }

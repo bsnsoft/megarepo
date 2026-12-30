@@ -3,6 +3,7 @@ package de.bsnsoft.megarepo.storage;
 import de.bsnsoft.megarepo.core.network.OutboundNetwork;
 import de.bsnsoft.megarepo.core.storage.BlobStore;
 import de.bsnsoft.megarepo.core.storage.BlobStoreType;
+import de.bsnsoft.megarepo.core.storage.TemporaryFiles;
 import de.bsnsoft.megarepo.storage.file.BlobStoreDirectories;
 import de.bsnsoft.megarepo.storage.file.FileBlobStore;
 import de.bsnsoft.megarepo.storage.s3.S3BlobStore;
@@ -20,15 +21,18 @@ public class BlobStoreManager {
     private final Map<String, BlobStore> stores = new ConcurrentHashMap<>();
     private final BlobStoreDirectories directories;
     private final OutboundNetwork network;
+    private final TemporaryFiles temporaryFiles;
 
-    /** Without settings for the network, for stores in directories. */
+    /** For stores in directories only. */
     public BlobStoreManager(BlobStoreDirectories directories) {
-        this(directories, new OutboundNetwork());
+        this(directories, new OutboundNetwork(), null);
     }
 
-    public BlobStoreManager(BlobStoreDirectories directories, OutboundNetwork network) {
+    public BlobStoreManager(
+            BlobStoreDirectories directories, OutboundNetwork network, TemporaryFiles temporaryFiles) {
         this.directories = directories;
         this.network = network;
+        this.temporaryFiles = temporaryFiles;
     }
 
     public BlobStore get(String name) {
@@ -42,7 +46,7 @@ public class BlobStoreManager {
     public BlobStore create(String name, BlobStoreType type, Map<String, Object> config) {
         BlobStore store = switch (type) {
             case FILE -> new FileBlobStore(name);
-            case S3 -> new S3BlobStore(name, network);
+            case S3 -> new S3BlobStore(name, network, temporaryFiles);
         };
         if (type == BlobStoreType.FILE) {
             config = new HashMap<>(config);

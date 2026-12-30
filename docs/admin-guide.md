@@ -283,7 +283,7 @@ replaced, or its repository is deleted, only the entry goes at once. The file fo
 | Task | When | What it does |
 |---|---|---|
 | **Compact blob store** | daily at 02:00 | Deletes the files of artifacts that were deleted or replaced more than 24 hours ago, unless another artifact uses the same file, as Docker images do |
-| **Check blob stores** | Sundays at 05:00 | Compares the files with the database, in both directions, and reports. Removes what is left of transfers that broke off |
+| **Check blob stores** | Sundays at 05:00 | Compares the files with the database, in both directions, and reports. Removes what is left of transfers that broke off, also from the directory for temporary files |
 
 The 24 hours are `megarepo.storage.deletion-grace-period`. They let a download finish that is
 running, and they are the reason why a database backup made before the files still matches them:
@@ -1486,6 +1486,12 @@ never held in memory. A transfer that breaks off is not cached. An S3 blob store
 size of an object before the upload, so the content passes through a temporary file: provide
 enough space for the largest artifacts in the JVM's temporary directory
 (`-Djava.io.tmpdir`, `/tmp` by default).
+
+The same directory is used by `docker push`, whose layers arrive in pieces, and by uploads through the
+web UI, twine and NuGet. MegaRepo has a directory of its own in there, `megarepo-<id>`, which no other
+user can read. It is deleted when MegaRepo ends. If MegaRepo was killed, the next start deletes it, or
+the task **Check blob stores**. It tells by a lock on `megarepo-<id>.lock` whether the owner is still
+running, so several instances can share the directory.
 
 #### Large Objects on S3
 

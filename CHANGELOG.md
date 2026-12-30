@@ -19,6 +19,11 @@
 - **Cleanup policies keep `maven-metadata.xml`** as long as there is a version of the artifact. A policy
   with `lastDownloaded` deleted it, because builds with fixed versions never ask for it, and the next
   `mvn deploy` began a new list with only its own version.
+- **Temporary files of a killed process are deleted** — an upload that was running when MegaRepo was
+  killed left its file in the directory for temporary files, with S3 as well as with `docker push` and
+  uploads by form (web UI, twine, NuGet). Nobody deleted it. Now the next start does, and the task
+  **Check blob stores**. Files of a process that is still running are not touched, and those that
+  earlier versions have left behind go when they are 24 hours old.
 
 ## 0.12.0 (2026-12-27)
 

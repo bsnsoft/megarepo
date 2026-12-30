@@ -6,9 +6,12 @@ import de.bsnsoft.megarepo.core.format.FormatResponse.EmptyResponse;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.core.repository.RepositoryType;
 import de.bsnsoft.megarepo.core.storage.BlobContent;
+import de.bsnsoft.megarepo.core.storage.TemporaryFiles;
 import jakarta.servlet.ServletInputStream;
+import java.nio.file.Path;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.springframework.mock.web.MockHttpServletRequest;
 
 import java.io.ByteArrayOutputStream;
@@ -46,7 +49,7 @@ class DockerMonolithicUploadTest {
     private DockerRequestHandler handler;
 
     @BeforeEach
-    void setUp() throws IOException {
+    void setUp(@TempDir Path temporaryDirectory) throws IOException {
         DockerAssets assets = mock(DockerAssets.class);
         doAnswer(call -> {
             var content = new ByteArrayOutputStream();
@@ -57,7 +60,8 @@ class DockerMonolithicUploadTest {
         var properties = new DockerProperties(
                 new DockerProperties.Gc(Duration.ofHours(24)), new DockerProperties.Proxy(List.of()));
         handler = new DockerRequestHandler(
-                null, assets, new DockerUploads(properties), null, null, null, null, null, null, null);
+                null, assets, new DockerUploads(properties, new TemporaryFiles(temporaryDirectory)),
+                null, null, null, null, null, null, null);
     }
 
     @Test

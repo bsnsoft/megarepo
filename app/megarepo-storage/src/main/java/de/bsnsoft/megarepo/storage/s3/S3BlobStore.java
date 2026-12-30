@@ -14,6 +14,7 @@ import de.bsnsoft.megarepo.core.storage.BlobStore;
 import de.bsnsoft.megarepo.core.storage.BlobStoreType;
 import de.bsnsoft.megarepo.core.storage.BlobStoreVisitor;
 import de.bsnsoft.megarepo.core.storage.StoredBlob;
+import de.bsnsoft.megarepo.core.storage.TemporaryFiles;
 import de.bsnsoft.megarepo.storage.MultiDigestOutputStream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -65,15 +66,17 @@ public class S3BlobStore implements BlobStore {
 
     private final String name;
     private final OutboundNetwork network;
+    private final TemporaryFiles temporaryFiles;
     private final ObjectMapper objectMapper;
 
     private S3BlobStoreConfig config;
     private S3Client s3Client;
     private MultipartUploads multipartUploads;
 
-    public S3BlobStore(String name, OutboundNetwork network) {
+    public S3BlobStore(String name, OutboundNetwork network, TemporaryFiles temporaryFiles) {
         this.name = name;
         this.network = network;
+        this.temporaryFiles = temporaryFiles;
         this.objectMapper = new ObjectMapper();
         this.objectMapper.registerModule(new JavaTimeModule());
         this.objectMapper.registerModule(new ParameterNamesModule());
@@ -81,8 +84,9 @@ public class S3BlobStore implements BlobStore {
     }
 
     // Visible for testing
-    S3BlobStore(String name, S3Client s3Client, S3BlobStoreConfig config, long partSize) {
-        this(name, new OutboundNetwork());
+    S3BlobStore(
+            String name, S3Client s3Client, S3BlobStoreConfig config, long partSize, TemporaryFiles temporaryFiles) {
+        this(name, new OutboundNetwork(), temporaryFiles);
         this.s3Client = s3Client;
         this.config = config;
         this.multipartUploads = new MultipartUploads(s3Client, config.bucket(), partSize);
@@ -129,7 +133,7 @@ public class S3BlobStore implements BlobStore {
         boolean uploading = false;
         boolean stored = false;
         try {
-            spoolFile = Files.createTempFile("megarepo-s3-", ".tmp");
+            spoolFile = temporaryFiles.create("s3-");
             BlobProperties properties = spool(spoolFile, content, contentType);
             byte[] propsBytes = objectMapper.writeValueAsBytes(properties);
 

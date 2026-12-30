@@ -12,6 +12,7 @@ import de.bsnsoft.megarepo.core.repository.RepositoryConfigService;
 import de.bsnsoft.megarepo.core.repository.RepositoryType;
 import de.bsnsoft.megarepo.core.storage.BlobRef;
 import de.bsnsoft.megarepo.core.storage.BlobStoreType;
+import de.bsnsoft.megarepo.core.storage.TemporaryFiles;
 import de.bsnsoft.megarepo.database.config.JpaConfig;
 import de.bsnsoft.megarepo.database.entity.AssetEntity;
 import de.bsnsoft.megarepo.database.entity.RepositoryEntity;
@@ -153,6 +154,9 @@ abstract class DockerRegistryTest {
     @TempDir
     Path blobDirectory;
 
+    @TempDir
+    Path temporaryDirectory;
+
     @Autowired AssetJpaRepository assetRepository;
     @Autowired ComponentJpaRepository componentRepository;
     @Autowired RepositoryJpaRepository repositoryRepository;
@@ -191,7 +195,7 @@ abstract class DockerRegistryTest {
                 blobStores, new AssetContents(blobStores), blobDeletions, new AssetRows(jdbc), assetRepository,
                 mock(FirewallUploadGate.class), downloads, transactionManager);
         assets = new DockerAssets(jdbc, assetStore, new DockerCoordinateExtractor());
-        uploads = new DockerUploads(properties);
+        uploads = new DockerUploads(properties, new TemporaryFiles(temporaryDirectory));
         when(access.mayUse(any(), any(), any())).thenReturn(true);
         proxies = new DockerProxy(proxyClient(), assets, assetStore, assetRepository, new ProxyCacheChecker());
         registry = new DockerRequestHandler(

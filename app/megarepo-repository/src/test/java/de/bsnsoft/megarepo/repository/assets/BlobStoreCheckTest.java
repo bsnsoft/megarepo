@@ -4,6 +4,7 @@ import de.bsnsoft.megarepo.core.exception.MegaRepoException;
 import de.bsnsoft.megarepo.core.storage.BlobContent;
 import de.bsnsoft.megarepo.core.storage.BlobRef;
 import de.bsnsoft.megarepo.core.storage.BlobStoreType;
+import de.bsnsoft.megarepo.core.storage.TemporaryFiles;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -16,11 +17,15 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Stream;
+import org.junit.jupiter.api.io.TempDir;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class BlobStoreCheckTest extends AssetDatabaseTest {
+
+    @TempDir
+    private Path temporaryDirectory;
 
     private static final String UUID = "0b0e7c5a-3f1c-4a53-9d2b-0a9b7d1f4c11";
 
@@ -30,7 +35,7 @@ class BlobStoreCheckTest extends AssetDatabaseTest {
 
     private BlobStoreCheck check(boolean removeOrphanedFiles) {
         return new BlobStoreCheck(jdbc, blobStores, deletions, instanceSecrets,
-                new StorageProperties(GRACE_PERIOD, removeOrphanedFiles));
+                new StorageProperties(GRACE_PERIOD, removeOrphanedFiles), new TemporaryFiles(temporaryDirectory));
     }
 
     private BlobStoreReport run(boolean removeOrphanedFiles) {

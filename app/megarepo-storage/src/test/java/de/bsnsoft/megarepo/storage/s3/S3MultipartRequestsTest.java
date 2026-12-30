@@ -3,10 +3,13 @@ package de.bsnsoft.megarepo.storage.s3;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import de.bsnsoft.megarepo.core.storage.BlobContent;
+import de.bsnsoft.megarepo.core.storage.TemporaryFiles;
+import java.nio.file.Path;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.core.checksums.RequestChecksumCalculation;
@@ -30,6 +33,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * checksum than the one it was told of in the beginning, and a mock would not notice.
  */
 class S3MultipartRequestsTest {
+
+    @TempDir
+    private Path temporaryDirectory;
 
     private record Request(String method, String query, String announced, String trailer, String body) {}
 
@@ -78,7 +84,8 @@ class S3MultipartRequestsTest {
                 .requestChecksumCalculation(checksums)
                 .build()) {
             new S3BlobStore("s3-test", client,
-                    new S3BlobStoreConfig("bucket", "eu-central-1", "id", "test", null, "prefix/", true), 10)
+                    new S3BlobStoreConfig("bucket", "eu-central-1", "id", "test", null, "prefix/", true), 10,
+                    new TemporaryFiles(temporaryDirectory))
                     .write(BlobContent.of("fifteen letters".getBytes(StandardCharsets.UTF_8)), "text/plain");
         }
     }

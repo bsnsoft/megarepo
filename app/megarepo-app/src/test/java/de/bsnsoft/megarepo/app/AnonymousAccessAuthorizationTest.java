@@ -9,6 +9,7 @@ import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfigService;
 import de.bsnsoft.megarepo.core.repository.RepositoryType;
 import de.bsnsoft.megarepo.core.security.CallerPermissions;
+import de.bsnsoft.megarepo.core.storage.TemporaryFiles;
 import de.bsnsoft.megarepo.database.entity.AnonymousAccessSettingsEntity;
 import de.bsnsoft.megarepo.database.entity.UserEntity;
 import de.bsnsoft.megarepo.database.repository.AnonymousAccessJpaRepository;
@@ -620,7 +621,8 @@ class AnonymousAccessAuthorizationTest {
                     assets,
                     new DockerAssets(jdbc, assetStore, new DockerCoordinateExtractor()),
                     new DockerUploads(new DockerProperties(
-                            new DockerProperties.Gc(Duration.ofHours(24)), new DockerProperties.Proxy(List.of()))),
+                            new DockerProperties.Gc(Duration.ofHours(24)), new DockerProperties.Proxy(List.of())),
+                            mock(TemporaryFiles.class)),
                     mock(DockerProxy.class),
                     assetStore,
                     tokenProvider,
