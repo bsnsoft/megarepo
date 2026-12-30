@@ -49,6 +49,15 @@
 - `GET /api/v1/activity/stream`: a client that no longer reads its stream does not hold up downloads
   and uploads any more, and open streams do not delay a shutdown by 30 seconds, which is longer than
   Docker waits by default.
+- Maven groups: the prefixes of plugins reach the client. With a group as the only repository,
+  `mvn versions:display-dependency-updates` and the like failed with "No plugin found for prefix".
+- Maven groups: if two members have the same snapshot, its newest files are named. So far the answer
+  named none, and Maven asked for files that do not exist.
+- Maven groups: versions are in the order of Maven, so a release candidate no longer counts as newer
+  than its release, and `RELEASE` and `LATEST` are right.
+- Snapshots uploaded in the web UI work with Gradle. Their `maven-metadata.xml` named files that do
+  not exist, also for a snapshot deployed by `mvn deploy` before. Upload such a snapshot once more to
+  correct it.
 
 ## 0.12.0 (2026-12-27)
 

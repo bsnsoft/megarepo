@@ -248,37 +248,37 @@ public class MavenRequestHandler implements FormatRequestHandler {
     @Override
     public Optional<FormatResponse> mergeMetadata(
             RepositoryConfig groupRepo, String path, List<FormatResponse> memberResponses) {
-        // Collect successful content responses containing metadata XML
-        List<MavenMetadataModel> metadataModels = new ArrayList<>();
+        List<byte[]> answers = new ArrayList<>();
         for (FormatResponse response : memberResponses) {
             if (response instanceof ContentResponse content) {
                 try (InputStream member = content.content()) {
-                    byte[] bytes = member.readAllBytes();
-                    String xml = new String(bytes, StandardCharsets.UTF_8);
-                    MavenMetadataModel model = metadataGenerator.parseFromXml(xml);
-                    metadataModels.add(model);
-                } catch (Exception e) {
-                    log.warn("Failed to parse metadata from member response: {}", e.getMessage());
+                    answers.add(member.readAllBytes());
+                } catch (IOException e) {
+                    log.warn("Failed to read metadata from member response: {}", e.getMessage());
                 }
             }
         }
-
-        if (metadataModels.isEmpty()) {
+        if (answers.isEmpty()) {
             return Optional.empty();
         }
+        // As it is if there is only one: what is not known here would get lost in the merging.
+        byte[] result = answers.size() == 1 ? answers.getFirst() : merge(answers);
+        return Optional.of(new ContentResponse(new ByteArrayInputStream(result), "application/xml", result.length,
+                Map.of(), HostedMetadata.checksums(result)));
+    }
 
-        MavenMetadataModel resultModel;
-        if (metadataModels.size() == 1) {
-            resultModel = metadataModels.getFirst();
-        } else {
-            resultModel = metadataMerger.mergeMetadata(metadataModels);
+    private byte[] merge(List<byte[]> answers) {
+        List<MavenMetadataModel> models = new ArrayList<>();
+        for (byte[] answer : answers) {
+            try {
+                models.add(metadataGenerator.parseFromXml(new String(answer, StandardCharsets.UTF_8)));
+            } catch (IllegalArgumentException e) {
+                log.warn("Failed to parse metadata from member response: {}", e.getMessage());
+            }
         }
-
-        String xml = metadataGenerator.serializeToXml(resultModel);
-        byte[] bytes = xml.getBytes(StandardCharsets.UTF_8);
-        Map<String, String> checksums = HostedMetadata.checksums(bytes);
-        return Optional.of(new ContentResponse(
-                new ByteArrayInputStream(bytes), "application/xml", bytes.length, Map.of(), checksums));
+        return models.isEmpty()
+                ? answers.getFirst()
+                : metadataGenerator.serializeToXml(metadataMerger.mergeMetadata(models)).getBytes(StandardCharsets.UTF_8);
     }
 
     private FormatResponse lookupAsset(RepositoryConfig repo, String path) {

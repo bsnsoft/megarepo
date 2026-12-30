@@ -42,6 +42,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -302,14 +303,16 @@ class MavenRequestHandlerTest {
     }
 
     @Test
-    void mergeMetadata_closesTheMemberStreams() throws Exception {
-        InputStream member = spy(new ByteArrayInputStream("<metadata/>".getBytes()));
-        when(metadataGenerator.serializeToXml(any())).thenReturn("<metadata/>");
+    void mergeMetadata_onlyOneMemberHasIt_passesItOnAsItIs() throws Exception {
+        byte[] metadata = "<metadata><something>MegaRepo does not know</something></metadata>".getBytes();
+        InputStream member = spy(new ByteArrayInputStream(metadata));
 
-        handler.mergeMetadata(HOSTED_REPO, "com/example/app/maven-metadata.xml",
-                List.of(new ContentResponse(member, "application/xml", 11, Map.of(), Map.of())));
+        var merged = handler.mergeMetadata(HOSTED_REPO, "com/example/app/maven-metadata.xml", List.of(
+                new NotFoundResponse("not here"),
+                new ContentResponse(member, "application/xml", metadata.length, Map.of(), Map.of()))).orElseThrow();
 
         verify(member).close();
+        assertArrayEquals(metadata, ((ContentResponse) merged).content().readAllBytes());
     }
 
     private void givenCachedJar(Instant lastModified, FormatResponse served) {

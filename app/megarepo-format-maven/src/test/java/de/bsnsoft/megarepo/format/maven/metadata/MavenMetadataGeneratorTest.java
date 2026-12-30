@@ -198,27 +198,69 @@ class MavenMetadataGeneratorTest {
                 () -> generator.generateSnapshotMetadata(REPO, "com.example", "lib", "1.0"));
     }
 
+    /** Maven asks for the names in here, and Gradle for the one it makes from the timestamp. */
     @Test
-    void generateSnapshotMetadata_snapshotVersion_producesValidXml() {
-        var component = createComponent("com.example", "snap-lib", "1.0-SNAPSHOT");
-        component.setId(UUID.randomUUID());
+    void generateSnapshotMetadata_uploadedByHand_namesTheFilesThatAreThere() {
+        String xml = snapshotMetadata(
+                file("snap-lib-1.0-SNAPSHOT.jar", 1),
+                file("snap-lib-1.0-SNAPSHOT.pom", 1),
+                file("snap-lib-1.0-SNAPSHOT-linux.tar.gz", 1));
 
-        var asset = new AssetEntity();
-        asset.setPath("com/example/snap-lib/1.0-SNAPSHOT/snap-lib-1.0-SNAPSHOT.jar");
-        asset.setFormat("maven2");
+        assertEquals(List.of("null jar 1.0-SNAPSHOT", "null pom 1.0-SNAPSHOT", "linux tar.gz 1.0-SNAPSHOT"), files(xml));
+        assertTrue(xml.contains("<version>1.0-SNAPSHOT</version>"));
+        assertTrue(xml.contains("<buildNumber>1</buildNumber>"));
+        assertFalse(xml.contains("<timestamp>"), "Gradle would look for files with that name");
+    }
 
+    @Test
+    void generateSnapshotMetadata_newestFileOfEachKind() {
+        String xml = snapshotMetadata(
+                file("snap-lib-1.0-20260328.120000-3.jar", 3),
+                file("snap-lib-1.0-20260328.120000-3-sources.jar", 3),
+                file("snap-lib-1.0-SNAPSHOT.jar", 2),
+                file("snap-lib-1.0-20260327.120000-2.jar", 1),
+                file("something-else.txt", 9));
+
+        assertEquals(List.of("null jar 1.0-20260328.120000-3", "sources jar 1.0-20260328.120000-3"), files(xml));
+        assertTrue(xml.contains("<timestamp>20260328.120000</timestamp>"));
+        assertTrue(xml.contains("<buildNumber>3</buildNumber>"));
+
+        String afterUpload = snapshotMetadata(
+                file("snap-lib-1.0-20260328.120000-3.jar", 1),
+                file("snap-lib-1.0-SNAPSHOT.jar", 2));
+
+        assertEquals(List.of("null jar 1.0-SNAPSHOT"), files(afterUpload));
+        assertFalse(afterUpload.contains("<timestamp>"));
+        assertTrue(afterUpload.contains("<buildNumber>3</buildNumber>"), "mvn deploy goes on with 4");
+    }
+
+    private String snapshotMetadata(AssetEntity... assets) {
         when(componentJpaRepository.findByRepositoryIdAndNamespaceAndNameAndVersion(
                         REPO_ID, "com.example", "snap-lib", "1.0-SNAPSHOT"))
-                .thenReturn(Optional.of(component));
-        when(assetJpaRepository.findByComponentId(any(), any()))
-                .thenReturn(new PageImpl<>(List.of(asset)));
+                .thenReturn(Optional.of(createComponent("com.example", "snap-lib", "1.0-SNAPSHOT")));
+        when(assetJpaRepository.findByComponentId(any(), any())).thenReturn(new PageImpl<>(List.of(assets)));
+        return generator.generateSnapshotMetadata(REPO, "com.example", "snap-lib", "1.0-SNAPSHOT");
+    }
 
-        String xml = generator.generateSnapshotMetadata(REPO, "com.example", "snap-lib", "1.0-SNAPSHOT");
+    private static AssetEntity file(String name, int storedAt) {
+        var asset = new AssetEntity();
+        asset.setPath("com/example/snap-lib/1.0-SNAPSHOT/" + name);
+        asset.setLastModified(Instant.EPOCH.plusSeconds(storedAt));
+        return asset;
+    }
 
-        assertTrue(xml.contains("<version>1.0-SNAPSHOT</version>"));
-        assertTrue(xml.contains("<snapshot>"));
-        assertTrue(xml.contains("<buildNumber>"));
-        assertTrue(xml.contains("<timestamp>"));
+    private List<String> files(String xml) {
+        return generator.parseFromXml(xml).versioning().snapshotVersions().stream()
+                .map(file -> file.classifier() + " " + file.extension() + " " + file.value())
+                .toList();
+    }
+
+    @Test
+    void plugins_surviveParsingAndWriting() {
+        var model = new MavenMetadataModel(null, null, null, null,
+                List.of(new MavenMetadataModel.Plugin("Versions", "versions", "versions-maven-plugin")));
+
+        assertEquals(model, generator.parseFromXml(generator.serializeToXml(model)));
     }
 
     private String recordedPath() {

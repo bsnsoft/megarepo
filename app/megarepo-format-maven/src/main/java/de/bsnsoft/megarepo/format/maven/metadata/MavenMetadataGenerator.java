@@ -2,11 +2,13 @@ package de.bsnsoft.megarepo.format.maven.metadata;
 
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.core.storage.BlobContent;
+import de.bsnsoft.megarepo.database.entity.AssetEntity;
 import de.bsnsoft.megarepo.database.entity.ComponentEntity;
 import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
 import de.bsnsoft.megarepo.repository.assets.AssetStore;
 import de.bsnsoft.megarepo.repository.assets.AssetUpload;
+import de.bsnsoft.megarepo.repository.firewall.identity.VersionSchemes;
 import javax.xml.parsers.DocumentBuilderFactory;
 import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Component;
@@ -23,6 +25,10 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.TreeMap;
+import java.util.regex.Pattern;
 
 @Component
 public class MavenMetadataGenerator {
@@ -54,7 +60,7 @@ public class MavenMetadataGenerator {
         List<String> versions = components.stream()
                 .map(ComponentEntity::getVersion)
                 .distinct()
-                .sorted(MavenVersionComparator.INSTANCE)
+                .sorted(VersionSchemes.MAVEN::compare)
                 .toList();
 
         String latest = versions.isEmpty() ? null : versions.getLast();
@@ -79,7 +85,13 @@ public class MavenMetadataGenerator {
     }
 
     /**
-     * Generates version-level (V-level) maven-metadata.xml for a SNAPSHOT version.
+     * Generates version-level (V-level) maven-metadata.xml for a SNAPSHOT version: which file is the
+     * current one of each kind.
+     *
+     * <p>{@code mvn deploy} stores files with a timestamp in their name, a manual upload stores them
+     * as {@code -SNAPSHOT}. Both may be there, and what is named here must exist: Maven asks for the
+     * name in {@code snapshotVersions}, Gradle for the one it makes from {@code snapshot}. Without a
+     * timestamp both ask for {@code -SNAPSHOT}.
      */
     public String generateSnapshotMetadata(
             RepositoryConfig repo, String groupId, String artifactId, String version) {
@@ -87,48 +99,31 @@ public class MavenMetadataGenerator {
             throw new IllegalArgumentException("Version must end with -SNAPSHOT: " + version);
         }
 
-        var componentOpt = componentJpaRepository.findByRepositoryIdAndNamespaceAndNameAndVersion(
-                repo.id(), groupId, artifactId, version);
+        List<SnapshotFile> files = componentJpaRepository
+                .findByRepositoryIdAndNamespaceAndNameAndVersion(repo.id(), groupId, artifactId, version)
+                .map(component -> assetJpaRepository.findByComponentId(component.getId(), Pageable.unpaged()).stream()
+                        .flatMap(asset -> SnapshotFile.of(asset, artifactId, version).stream())
+                        .sorted(Comparator.comparing(SnapshotFile::stored))
+                        .toList())
+                .orElse(List.of());
 
-        String lastUpdated = TIMESTAMP_FORMAT.format(Instant.now());
+        Map<String, SnapshotFile> current = new TreeMap<>();
+        files.forEach(file -> current.put(file.extension() + ":" + file.classifier(), file));
+        List<MavenMetadataModel.SnapshotVersion> snapshotVersions = current.values().stream()
+                .map(file -> new MavenMetadataModel.SnapshotVersion(
+                        file.classifier(), file.extension(), file.version(), TIMESTAMP_FORMAT.format(file.stored())))
+                .toList();
 
-        List<MavenMetadataModel.SnapshotVersion> snapshotVersions = new ArrayList<>();
-        String snapshotTimestamp = null;
-        int buildNumber = 1;
-
-        if (componentOpt.isPresent()) {
-            var component = componentOpt.get();
-            var assets = assetJpaRepository.findByComponentId(component.getId(), Pageable.unpaged());
-
-            // Derive build number from the number of assets (simplified heuristic)
-            buildNumber = Math.max(1, (int) assets.getTotalElements());
-
-            snapshotTimestamp = DateTimeFormatter.ofPattern("yyyyMMdd.HHmmss")
-                    .withZone(ZoneOffset.UTC)
-                    .format(Instant.now());
-
-            String baseVersion = version.replace("-SNAPSHOT", "");
-
-            for (var asset : assets) {
-                String path = asset.getPath();
-                String fileName = path.contains("/") ? path.substring(path.lastIndexOf('/') + 1) : path;
-
-                String extension = extractExtension(fileName);
-                String classifier = extractClassifier(fileName, artifactId, baseVersion);
-
-                snapshotVersions.add(new MavenMetadataModel.SnapshotVersion(
-                        classifier, extension, baseVersion + "-" + snapshotTimestamp + "-" + buildNumber, lastUpdated));
-            }
-        }
-
-        var snapshot = new MavenMetadataModel.SnapshotInfo(
-                snapshotTimestamp != null ? snapshotTimestamp : TIMESTAMP_FORMAT.format(Instant.now()), buildNumber);
+        // The next "mvn deploy" takes the number after this one, even if it is not of the current file.
+        int buildNumber = files.stream().mapToInt(SnapshotFile::buildNumber).max().orElse(1);
+        String timestamp = files.isEmpty() ? null : files.getLast().timestamp();
 
         var model = new MavenMetadataModel(
                 groupId,
                 artifactId,
                 version,
-                new MavenMetadataModel.Versioning(null, null, null, lastUpdated, snapshot, snapshotVersions));
+                new MavenMetadataModel.Versioning(null, null, null, TIMESTAMP_FORMAT.format(Instant.now()),
+                        new MavenMetadataModel.SnapshotInfo(timestamp, buildNumber), snapshotVersions));
 
         String xml = serializeToXml(model);
 
@@ -137,12 +132,43 @@ public class MavenMetadataGenerator {
         return xml;
     }
 
+    /**
+     * @param version    as in the name of the file: {@code 1.0-SNAPSHOT} or {@code 1.0-20260328.120000-3}
+     * @param timestamp  {@code null} if the file has none
+     * @param classifier {@code null} if the file has none
+     */
+    private record SnapshotFile(
+            String version, String timestamp, int buildNumber, String classifier, String extension, Instant stored) {
+
+        /** @return empty for files that are not named like the artifact */
+        static Optional<SnapshotFile> of(AssetEntity asset, String artifactId, String version) {
+            String base = version.substring(0, version.length() - "SNAPSHOT".length());
+            var name = Pattern.compile(Pattern.quote(artifactId + "-" + base)
+                            + "(SNAPSHOT|(\\d{8}\\.\\d{6})-(\\d{1,9}))(?:-([^.]+))?\\.(.+)")
+                    .matcher(asset.getPath().substring(asset.getPath().lastIndexOf('/') + 1));
+            if (!name.matches()) {
+                return Optional.empty();
+            }
+            return Optional.of(new SnapshotFile(
+                    base + name.group(1),
+                    name.group(2),
+                    name.group(3) == null ? 1 : Integer.parseInt(name.group(3)),
+                    name.group(4),
+                    name.group(5),
+                    asset.getLastModified() == null ? Instant.EPOCH : asset.getLastModified()));
+        }
+    }
+
     public String serializeToXml(MavenMetadataModel model) {
         var sb = new StringBuilder();
         sb.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
         sb.append("<metadata>\n");
-        appendElement(sb, "  ", "groupId", model.groupId());
-        appendElement(sb, "  ", "artifactId", model.artifactId());
+        if (model.groupId() != null) {
+            appendElement(sb, "  ", "groupId", model.groupId());
+        }
+        if (model.artifactId() != null) {
+            appendElement(sb, "  ", "artifactId", model.artifactId());
+        }
 
         if (model.version() != null) {
             appendElement(sb, "  ", "version", model.version());
@@ -169,7 +195,9 @@ public class MavenMetadataGenerator {
 
             if (v.snapshot() != null) {
                 sb.append("    <snapshot>\n");
-                appendElement(sb, "      ", "timestamp", v.snapshot().timestamp());
+                if (v.snapshot().timestamp() != null) {
+                    appendElement(sb, "      ", "timestamp", v.snapshot().timestamp());
+                }
                 appendElement(sb, "      ", "buildNumber", String.valueOf(v.snapshot().buildNumber()));
                 sb.append("    </snapshot>\n");
             }
@@ -189,8 +217,24 @@ public class MavenMetadataGenerator {
                 sb.append("    </snapshotVersions>\n");
             }
 
-            appendElement(sb, "    ", "lastUpdated", v.lastUpdated());
+            if (v.lastUpdated() != null) {
+                appendElement(sb, "    ", "lastUpdated", v.lastUpdated());
+            }
             sb.append("  </versioning>\n");
+        }
+
+        if (model.plugins() != null) {
+            sb.append("  <plugins>\n");
+            for (var plugin : model.plugins()) {
+                sb.append("    <plugin>\n");
+                if (plugin.name() != null) {
+                    appendElement(sb, "      ", "name", plugin.name());
+                }
+                appendElement(sb, "      ", "prefix", plugin.prefix());
+                appendElement(sb, "      ", "artifactId", plugin.artifactId());
+                sb.append("    </plugin>\n");
+            }
+            sb.append("  </plugins>\n");
         }
 
         sb.append("</metadata>\n");
@@ -218,10 +262,21 @@ public class MavenMetadataGenerator {
                 versioning = parseVersioning(versioningEl);
             }
 
-            return new MavenMetadataModel(groupId, artifactId, version, versioning);
+            return new MavenMetadataModel(groupId, artifactId, version, versioning, parsePlugins(root));
         } catch (Exception e) {
             throw new IllegalArgumentException("Failed to parse maven-metadata.xml", e);
         }
+    }
+
+    private List<MavenMetadataModel.Plugin> parsePlugins(Element root) {
+        List<MavenMetadataModel.Plugin> plugins = new ArrayList<>();
+        NodeList nodes = root.getElementsByTagName("plugin");
+        for (int i = 0; i < nodes.getLength(); i++) {
+            Element plugin = (Element) nodes.item(i);
+            plugins.add(new MavenMetadataModel.Plugin(
+                    getChildText(plugin, "name"), getChildText(plugin, "prefix"), getChildText(plugin, "artifactId")));
+        }
+        return plugins.isEmpty() ? null : plugins;
     }
 
     private MavenMetadataModel.Versioning parseVersioning(Element el) {
@@ -307,63 +362,5 @@ public class MavenMetadataGenerator {
         assetStore.record(new AssetUpload(repo, null, null)
                 .file(path, "application/xml", BlobContent.of(xml.getBytes(StandardCharsets.UTF_8)))
                 .generated());
-    }
-
-    private String extractExtension(String fileName) {
-        int dotIndex = fileName.lastIndexOf('.');
-        if (dotIndex >= 0) {
-            return fileName.substring(dotIndex + 1);
-        }
-        return "";
-    }
-
-    private String extractClassifier(String fileName, String artifactId, String baseVersion) {
-        // Pattern: artifactId-version[-classifier].extension
-        String prefix = artifactId + "-" + baseVersion;
-        if (fileName.startsWith(prefix)) {
-            String remainder = fileName.substring(prefix.length());
-            if (remainder.startsWith("-")) {
-                int dotIndex = remainder.indexOf('.');
-                if (dotIndex > 1) {
-                    return remainder.substring(1, dotIndex);
-                }
-            }
-        }
-        return null;
-    }
-
-    /**
-     * Simple Maven version comparator that handles numeric comparison for version segments.
-     */
-    private enum MavenVersionComparator implements Comparator<String> {
-        INSTANCE;
-
-        @Override
-        public int compare(String v1, String v2) {
-            String[] parts1 = v1.split("[.\\-]");
-            String[] parts2 = v2.split("[.\\-]");
-            int len = Math.max(parts1.length, parts2.length);
-
-            for (int i = 0; i < len; i++) {
-                String p1 = i < parts1.length ? parts1[i] : "0";
-                String p2 = i < parts2.length ? parts2[i] : "0";
-
-                // Try numeric comparison first
-                try {
-                    int n1 = Integer.parseInt(p1);
-                    int n2 = Integer.parseInt(p2);
-                    int cmp = Integer.compare(n1, n2);
-                    if (cmp != 0) {
-                        return cmp;
-                    }
-                } catch (NumberFormatException e) {
-                    int cmp = p1.compareTo(p2);
-                    if (cmp != 0) {
-                        return cmp;
-                    }
-                }
-            }
-            return 0;
-        }
     }
 }
