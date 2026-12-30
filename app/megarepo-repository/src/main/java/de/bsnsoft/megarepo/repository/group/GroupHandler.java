@@ -250,7 +250,8 @@ public class GroupHandler {
                 return Optional.of(new GroupResponse(attempt.result(), member));
             }
         }
-        if (!slowMembers.isEmpty() && isBeforeUpload(groupRepo, path, request, handler)) {
+        if (!slowMembers.isEmpty()
+                && (handler.isDispensable(path) || isBeforeUpload(groupRepo, path, request, handler))) {
             return Optional.empty();
         }
         // Nobody else has it, so there is nothing left that waiting would hold up.
@@ -363,7 +364,7 @@ public class GroupHandler {
             log.info("Group '{}': '{}' is not in the repository an upload would go to. These members could not be "
                     + "asked, which does not hold the upload up: {}", groupRepo.name(), path, names(failedMembers));
         }
-        if (failedMembers.isEmpty() || beforeUpload) {
+        if (failedMembers.isEmpty() || beforeUpload || handler.isDispensable(path)) {
             return handler.refusal(path, new NotFoundResponse(
                     "'%s' not found in any member of group '%s'".formatted(path, groupRepo.name())));
         }

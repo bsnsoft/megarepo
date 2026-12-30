@@ -419,6 +419,24 @@ class DockerGroupTest extends DockerRegistryTest {
         assertThat(headAccepting(tag, all.split(", "))).as("tag, all types").isEqualTo(502);
     }
 
+    /**
+     * Docker 29.10.2 asks for the signatures of an image after it has the manifest (recorded). It
+     * takes a 404 for "none" and gives up with anything else, although it has all it needs.
+     */
+    @Test
+    @DisplayName("an image can be pulled while a proxy cannot reach its upstream, signatures or not")
+    void referrersWithoutUpstream() {
+        pushTo(second, "team/app", "1.0", "config", "layer");
+        String referrers = "v2/team/app/manifests/sha256-" + digest(bytes("manifest")).substring("sha256:".length());
+        internet.put("hub.example/" + referrers, 503);
+
+        assertThat(status(get("v2/team/app/manifests/1.0").response())).isEqualTo(200);
+        assertThat(errorCode(get(referrers).response())).isEqualTo("MANIFEST_UNKNOWN");
+        assertThat(status(get(referrers).response())).isEqualTo(404);
+        assertThat(status(registry.handleProxyGet(
+                hub, referrers, servletRequest("GET", referrers, new byte[0], hub)))).as("the proxy itself").isEqualTo(404);
+    }
+
     private int headAccepting(String path, String... types) {
         var request = servletRequest("HEAD", path, new byte[0], group);
         for (String type : types) {

@@ -97,6 +97,8 @@ public class DockerRequestHandler implements FormatRequestHandler {
     private static final Pattern V2_BLOB_UPLOAD_INIT = Pattern.compile("^v2/(.+)/blobs/uploads/?$");
     private static final Pattern V2_BLOB_UPLOAD = Pattern.compile("^v2/(.+)/blobs/uploads/([a-f0-9\\-]+)$");
 
+    private static final Pattern REFERRERS_TAG = Pattern.compile("^v2/(.+)/manifests/sha256-[0-9a-f]{64}$");
+
     private static final Pattern CONTENT_RANGE = Pattern.compile("(?:bytes[ =])?(\\d{1,18})-\\d{1,18}(?:/.*)?");
 
     static final String DEFAULT_MANIFEST_TYPE = "application/vnd.docker.distribution.manifest.v2+json";
@@ -299,8 +301,11 @@ public class DockerRequestHandler implements FormatRequestHandler {
         if (manifestMatcher.matches()) {
             String imageName = manifestMatcher.group(1);
             String reference = manifestMatcher.group(2);
-            return proxy.fetchManifest(repo, imageName, reference)
+            FormatResponse manifest = proxy.fetchManifest(repo, imageName, reference)
                     .orElseGet(() -> getManifest(repo, imageName, reference));
+            return manifest.isServerError() && isDispensable(path)
+                    ? DockerErrors.error(404, "MANIFEST_UNKNOWN", "manifest unknown")
+                    : manifest;
         }
 
         // GET/HEAD /v2/{name}/blobs/{digest}
@@ -380,6 +385,17 @@ public class DockerRequestHandler implements FormatRequestHandler {
                 .collect(Collectors.toSet());
         boolean anything = accepted.remove("*/*");
         return accepted.size() <= 1 || DockerDigest.isValid(manifest.group(2)) && !anything;
+    }
+
+    /**
+     * What is attached to an image, such as signatures, under the name it has in registries without
+     * the referrers API: {@code sha256-<digest>}. Docker 29 looks for it after every manifest it
+     * pulls. It is content with a 404, but gives the pull up with any other error. So an image that
+     * MegaRepo has could not be pulled while Docker Hub was down.
+     */
+    @Override
+    public boolean isDispensable(String path) {
+        return REFERRERS_TAG.matcher(path).matches();
     }
 
     /** The login and the list of images are answered from here, whatever a rule says. */
