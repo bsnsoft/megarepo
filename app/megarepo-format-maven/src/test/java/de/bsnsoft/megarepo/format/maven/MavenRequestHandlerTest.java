@@ -10,7 +10,9 @@ import de.bsnsoft.megarepo.core.repository.RepositoryType;
 import de.bsnsoft.megarepo.core.storage.Blob;
 import de.bsnsoft.megarepo.database.entity.AssetEntity;
 import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
+import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
 import de.bsnsoft.megarepo.format.maven.checksum.ChecksumFileHandler;
+import de.bsnsoft.megarepo.format.maven.metadata.HostedMetadata;
 import de.bsnsoft.megarepo.format.maven.metadata.MavenMetadataGenerator;
 import de.bsnsoft.megarepo.format.maven.metadata.MavenMetadataMerger;
 import de.bsnsoft.megarepo.format.maven.policy.LayoutValidator;
@@ -98,7 +100,8 @@ class MavenRequestHandlerTest {
         LayoutValidator layoutValidator = new LayoutValidator();
         handler = new MavenRequestHandler(
                 assetRepository, assetStore, extractor, checksumFileHandler,
-                policyEnforcer, layoutValidator, metadataMerger, metadataGenerator);
+                policyEnforcer, layoutValidator, metadataMerger, metadataGenerator,
+                new HostedMetadata(mock(ComponentJpaRepository.class)));
     }
 
     // --- GET tests ---

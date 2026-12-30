@@ -7,6 +7,7 @@ dependencies {
     api(project(":megarepo-core"))
     implementation(project(":megarepo-repository"))
     implementation(project(":megarepo-database"))
+    implementation(project(":megarepo-tasks"))
     implementation(libs.packageurl.java)
     implementation(libs.spring.boot.starter.webmvc)
     implementation(libs.commons.codec)

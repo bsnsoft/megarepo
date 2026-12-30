@@ -1074,6 +1074,10 @@ curl -X POST http://localhost:8080/api/v1/cleanup-policies \
        "criteria": {"lastDownloaded": 90}, "repositories": ["maven-snapshots"]}'
 ```
 
+In a Maven repository, the `maven-metadata.xml` of an artifact stays as long as there is a version
+of it. Builds with fixed versions never ask for that file, but the next `mvn deploy` needs it.
+Versions that have been deleted, by a policy or in another way, are not listed in it any more.
+
 The task "Cleanup repositories" applies the policies, every day at 01:00. A policy with a
 criterion that MegaRepo does not know, for instance one copied from Nexus, deletes nothing
 and is marked in the list (`unknownCriteria`).

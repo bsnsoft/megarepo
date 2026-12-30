@@ -11,6 +11,15 @@
 - `GET /api/v1/metrics/throughput` has no field `cacheHitRatio` any more. It was always 0. The counters
   for Prometheus have the numbers, see [docs/monitoring.md](docs/monitoring.md).
 
+### Fixed
+- **Deleted versions are no longer offered to Maven** — `maven-metadata.xml` went on listing them,
+  whether they were deleted by a cleanup policy, in the web UI or through the API. A build with a
+  version range or `LATEST` chose such a version and failed. This also applies to versions that were
+  deleted before the upgrade.
+- **Cleanup policies keep `maven-metadata.xml`** as long as there is a version of the artifact. A policy
+  with `lastDownloaded` deleted it, because builds with fixed versions never ask for it, and the next
+  `mvn deploy` began a new list with only its own version.
+
 ## 0.12.0 (2026-12-27)
 
 Before upgrading, read [Breaking Changes](docs/upgrade-guide.md#breaking-changes) in the upgrade guide.

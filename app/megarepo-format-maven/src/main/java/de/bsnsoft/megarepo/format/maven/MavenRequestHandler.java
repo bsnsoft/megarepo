@@ -12,6 +12,7 @@ import de.bsnsoft.megarepo.core.storage.BlobContent;
 import de.bsnsoft.megarepo.database.entity.AssetEntity;
 import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.format.maven.checksum.ChecksumFileHandler;
+import de.bsnsoft.megarepo.format.maven.metadata.HostedMetadata;
 import de.bsnsoft.megarepo.format.maven.metadata.MavenMetadataGenerator;
 import de.bsnsoft.megarepo.format.maven.metadata.MavenMetadataMerger;
 import de.bsnsoft.megarepo.format.maven.metadata.MavenMetadataModel;
@@ -35,10 +36,7 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
 import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -57,6 +55,7 @@ public class MavenRequestHandler implements FormatRequestHandler {
     private final LayoutValidator layoutValidator;
     private final MavenMetadataMerger metadataMerger;
     private final MavenMetadataGenerator metadataGenerator;
+    private final HostedMetadata hostedMetadata;
 
     @Autowired(required = false)
     private ProxyFetchService proxyFetchService;
@@ -72,7 +71,8 @@ public class MavenRequestHandler implements FormatRequestHandler {
             VersionPolicyEnforcer versionPolicyEnforcer,
             LayoutValidator layoutValidator,
             MavenMetadataMerger metadataMerger,
-            MavenMetadataGenerator metadataGenerator) {
+            MavenMetadataGenerator metadataGenerator,
+            HostedMetadata hostedMetadata) {
         this.assetRepository = assetRepository;
         this.assetStore = assetStore;
         this.coordinateExtractor = coordinateExtractor;
@@ -81,16 +81,26 @@ public class MavenRequestHandler implements FormatRequestHandler {
         this.layoutValidator = layoutValidator;
         this.metadataMerger = metadataMerger;
         this.metadataGenerator = metadataGenerator;
+        this.hostedMetadata = hostedMetadata;
     }
 
     @Override
     public FormatResponse handleHostedGet(RepositoryConfig repo, String path, HttpServletRequest request) {
         // Check if path is a checksum request (.md5, .sha1, .sha256, .sha512)
         if (checksumFileHandler.isChecksumPath(path)) {
-            return checksumFileHandler.handleChecksumRequest(repo.id(), path);
+            String original = checksumFileHandler.originalPath(path);
+            return isMetadataPath(original)
+                    ? checksumFileHandler.checksumOf(currentMetadata(repo, original), path)
+                    : checksumFileHandler.handleChecksumRequest(repo.id(), path);
         }
+        return isMetadataPath(path) ? currentMetadata(repo, path) : lookupAsset(repo, path);
+    }
 
-        return lookupAsset(repo, path);
+    private FormatResponse currentMetadata(RepositoryConfig repo, String path) {
+        FormatResponse stored = lookupAsset(repo, path);
+        return stored instanceof ContentResponse content
+                ? hostedMetadata.current(repo.id(), path, content)
+                : stored;
     }
 
     @Override
@@ -266,27 +276,9 @@ public class MavenRequestHandler implements FormatRequestHandler {
 
         String xml = metadataGenerator.serializeToXml(resultModel);
         byte[] bytes = xml.getBytes(StandardCharsets.UTF_8);
-        Map<String, String> checksums = computeChecksums(bytes);
+        Map<String, String> checksums = HostedMetadata.checksums(bytes);
         return Optional.of(new ContentResponse(
                 new ByteArrayInputStream(bytes), "application/xml", bytes.length, Map.of(), checksums));
-    }
-
-    private Map<String, String> computeChecksums(byte[] data) {
-        Map<String, String> checksums = new HashMap<>();
-        try {
-            checksums.put("md5", computeChecksum(data, "MD5"));
-            checksums.put("sha1", computeChecksum(data, "SHA-1"));
-            checksums.put("sha256", computeChecksum(data, "SHA-256"));
-        } catch (Exception e) {
-            log.warn("Failed to compute checksums for merged metadata: {}", e.getMessage());
-        }
-        return checksums;
-    }
-
-    private String computeChecksum(byte[] data, String algorithm) throws Exception {
-        MessageDigest digest = MessageDigest.getInstance(algorithm);
-        byte[] hash = digest.digest(data);
-        return HexFormat.of().formatHex(hash);
     }
 
     private FormatResponse lookupAsset(RepositoryConfig repo, String path) {

@@ -12,6 +12,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 @Repository
@@ -45,6 +46,19 @@ public interface ComponentJpaRepository extends JpaRepository<ComponentEntity, U
             Pageable pageable);
 
     List<ComponentEntity> findByRepositoryIdAndNamespaceAndName(UUID repositoryId, String namespace, String name);
+
+    /** Only the versions: there can be thousands, and nobody needs the attributes of all of them. */
+    @Query("SELECT c.version FROM ComponentEntity c "
+            + "WHERE c.repositoryId = :repositoryId AND c.namespace = :namespace AND c.name = :name")
+    Set<String> findVersions(
+            @Param("repositoryId") UUID repositoryId, @Param("namespace") String namespace, @Param("name") String name);
+
+    boolean existsByRepositoryIdAndNamespace(UUID repositoryId, String namespace);
+
+    boolean existsByRepositoryIdAndNamespaceAndName(UUID repositoryId, String namespace, String name);
+
+    boolean existsByRepositoryIdAndNamespaceAndNameAndVersion(
+            UUID repositoryId, String namespace, String name, String version);
 
     long countByRepositoryId(UUID repositoryId);
 
