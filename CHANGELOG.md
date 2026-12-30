@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- **Garage and other S3 servers** — a blob store on Garage could be created, but every upload was
+  answered with 500: it refuses the signed chunks in which the client of Amazon sends content over
+  `http`. For blob stores with an `endpoint`, MegaRepo sends content in one piece now, with the
+  checksums in the headers, as every server that speaks S3 can read it.
+- **More than 50 downloads at once from S3** — the next ones waited for ten seconds and were answered
+  with 500.
+
 ## 0.12.0 (2026-12-27)
 
 Before upgrading, read [Breaking Changes](docs/upgrade-guide.md#breaking-changes) in the upgrade guide.

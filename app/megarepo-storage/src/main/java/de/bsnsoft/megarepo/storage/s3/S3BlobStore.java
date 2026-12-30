@@ -100,6 +100,11 @@ public class S3BlobStore implements BlobStore {
 
     @Override
     public void init(Map<String, Object> config) {
+        init(config, MultipartUploads.PART_SIZE);
+    }
+
+    // Visible for testing
+    void init(Map<String, Object> config, long partSize) {
         this.config = S3BlobStoreConfig.fromMap(config);
 
         S3ClientBuilder builder = S3Client.builder()
@@ -109,11 +114,16 @@ public class S3BlobStore implements BlobStore {
                         AwsBasicCredentials.create(this.config.accessKeyId(), this.config.secretAccessKey())));
 
         if (this.config.endpoint() != null && !this.config.endpoint().isBlank()) {
-            builder.endpointOverride(URI.create(this.config.endpoint())).forcePathStyle(true);
+            // Not Amazon, as a rule. The client would wrap the content in chunks with signatures of
+            // their own, with the checksum behind them, and not every server can read that: Garage
+            // refuses it. Without chunks the checksums are in the headers, where a server that does
+            // not know them ignores them. The client has to read the content twice for that.
+            builder.endpointOverride(URI.create(this.config.endpoint())).forcePathStyle(true)
+                    .serviceConfiguration(service -> service.chunkedEncodingEnabled(false));
         }
 
         this.s3Client = builder.build();
-        this.multipartUploads = new MultipartUploads(s3Client, this.config.bucket(), MultipartUploads.PART_SIZE);
+        this.multipartUploads = new MultipartUploads(s3Client, this.config.bucket(), partSize);
     }
 
     @Override
