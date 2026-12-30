@@ -32,6 +32,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -348,7 +349,7 @@ public class RepositoryRouter {
                     request,
                     response,
                     HttpServletResponse.SC_BAD_REQUEST,
-                    "PUT is not supported for proxy repositories");
+                    "Nothing can be uploaded to '%s': it is a proxy repository".formatted(repoName));
             return;
         }
 
@@ -375,6 +376,11 @@ public class RepositoryRouter {
                 || formatResponse instanceof NotFoundResponse) {
             RefusedUpload.drain(request, response);
         }
+        if (formatResponse instanceof ErrorResponse error && error.statusCode() < 500) {
+            // Whoever may publish here has to be told what is wrong with the file. What went wrong
+            // inside is for the log.
+            formatResponse = refusal(error.statusCode(), error.message());
+        }
         writeResponse(formatResponse, request, response);
 
         if (formatResponse instanceof CreatedResponse) {
@@ -390,7 +396,11 @@ public class RepositoryRouter {
     private void refuseUpload(HttpServletRequest request, HttpServletResponse response, int status, String message)
             throws IOException {
         RefusedUpload.drain(request, response);
-        sendError(response, status, message);
+        writeErrorWithHeaders(refusal(status, message), response);
+    }
+
+    private static ErrorResponseWithHeaders refusal(int status, String message) {
+        return ErrorResponseWithHeaders.refusal(status, HttpStatus.valueOf(status).getReasonPhrase(), message);
     }
 
     @RequestMapping(value = "/repository/{repoName}/**", method = DELETE)

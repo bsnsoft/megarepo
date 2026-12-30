@@ -1,14 +1,10 @@
 package de.bsnsoft.megarepo.repository.assets;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import de.bsnsoft.megarepo.core.format.FormatResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.ErrorResponseWithHeaders;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.core.repository.WritePolicy;
 
-import java.util.LinkedHashMap;
-import java.util.Map;
 import java.util.Optional;
 
 /**
@@ -22,8 +18,6 @@ import java.util.Optional;
  * --skip-existing} looks for "updating asset" in a 400.
  */
 public final class WritePolicyGuard {
-
-    private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private WritePolicyGuard() {}
 
@@ -67,32 +61,10 @@ public final class WritePolicyGuard {
     }
 
     private static FormatResponse replacingDenied(RepositoryConfig repo, String reason) {
-        return refusal(403, "Forbidden", replacingDeniedMessage(repo, reason));
+        return ErrorResponseWithHeaders.refusal(403, "Forbidden", replacingDeniedMessage(repo, reason));
     }
 
-    /**
-     * One body for all clients: Maven prints an RFC 9457 problem ({@code detail}), npm prints
-     * {@code error}, twine and curl show the text as it is.
-     */
     private static FormatResponse refusal(String message) {
-        return refusal(400, "Bad Request", message);
-    }
-
-    private static FormatResponse refusal(int status, String title, String message) {
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("type", "about:blank");
-        body.put("title", title);
-        body.put("status", status);
-        body.put("detail", message);
-        body.put("error", message);
-        try {
-            return new ErrorResponseWithHeaders(
-                    status,
-                    message,
-                    Map.of("Content-Type", "application/problem+json"),
-                    MAPPER.writeValueAsString(body));
-        } catch (JsonProcessingException e) {
-            throw new IllegalStateException(e);
-        }
+        return ErrorResponseWithHeaders.refusal(400, "Bad Request", message);
     }
 }

@@ -78,6 +78,24 @@ public sealed interface FormatResponse {
                     .toString();
             return new ErrorResponseWithHeaders(statusCode, message, Map.of(), body);
         }
+
+        /**
+         * The refusal of an upload, with one body for all clients: Maven prints an RFC 9457 problem
+         * ({@code detail}), npm prints {@code error}, twine and curl show the text as it is.
+         *
+         * @param title the reason phrase of the status
+         */
+        public static ErrorResponseWithHeaders refusal(int statusCode, String title, String message) {
+            String body = JsonNodeFactory.instance.objectNode()
+                    .put("type", "about:blank")
+                    .put("title", title)
+                    .put("status", statusCode)
+                    .put("detail", message)
+                    .put("error", message)
+                    .toString();
+            return new ErrorResponseWithHeaders(
+                    statusCode, message, Map.of("Content-Type", "application/problem+json"), body);
+        }
     }
 
     record CreatedResponse(String path, Map<String, String> headers) implements FormatResponse {

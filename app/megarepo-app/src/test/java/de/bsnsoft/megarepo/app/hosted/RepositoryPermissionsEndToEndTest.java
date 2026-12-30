@@ -396,30 +396,28 @@ class RepositoryPermissionsEndToEndTest extends HostedRepositoryTestBase {
         assertThat(everythingSaidTo("nora", "PUT", "/repository/nm-all-nuget/api/v2/package", nupkg("Pkg", "1.0.0")))
                 .startsWith("201");
 
-        // What is asked, the status, and whether somebody who may know the member finds its name.
-        record Case(String method, String path, byte[] body, String status, boolean names) {}
+        record Case(String method, String path, byte[] body, String status) {}
         byte[] npm = npmDocument("1.0.0").getBytes(StandardCharsets.UTF_8);
         for (Case question : List.of(
-                new Case("GET", "/repository/nm-all-raw/none", null, "502", true),
-                new Case("GET", "/repository/nm-all-npm/pkg", null, "200", true),
-                new Case("GET", "/repository/nm-all-npm/none", null, "502", true),
-                new Case("GET", "/repository/nm-all-maven2/org/x/maven-metadata.xml", null, "200", true),
-                new Case("GET", "/repository/nm-all-nuget/v3/registrations/none/index.json", null, "502", true),
-                new Case("GET", "/repository/nm-all-docker/v2/none/manifests/1", null, "502", true),
-                new Case("GET", "/repository/nm-all-docker/v2/none/tags/list", null, "502", true),
-                new Case("PUT", "/repository/nm-all-raw/a.txt", file, "400", true),
-                new Case("PUT", "/repository/nm-all-npm/pkg", npm, "400", true),
-                new Case("PUT", "/repository/nm-all-maven2/org/x/1/x-1.pom", file, "400", true),
-                new Case("PUT", "/repository/nm-all-nuget/api/v2/package", nupkg("Pkg", "1.0.0"), "409", true),
-                new Case("PUT", tag, manifest("two").getBytes(StandardCharsets.UTF_8), "400", true),
-                new Case("PUT", "/repository/nm-releases/org/x/1-SNAPSHOT/x-1-SNAPSHOT.jar", file, "400", false),
-                new Case("POST", "/repository/nm-closed/v2/app/blobs/uploads/", file, "400", true))) {
+                new Case("GET", "/repository/nm-all-raw/none", null, "502"),
+                new Case("GET", "/repository/nm-all-npm/pkg", null, "200"),
+                new Case("GET", "/repository/nm-all-npm/none", null, "502"),
+                new Case("GET", "/repository/nm-all-maven2/org/x/maven-metadata.xml", null, "200"),
+                new Case("GET", "/repository/nm-all-nuget/v3/registrations/none/index.json", null, "502"),
+                new Case("GET", "/repository/nm-all-docker/v2/none/manifests/1", null, "502"),
+                new Case("GET", "/repository/nm-all-docker/v2/none/tags/list", null, "502"),
+                new Case("PUT", "/repository/nm-all-raw/a.txt", file, "400"),
+                new Case("PUT", "/repository/nm-all-npm/pkg", npm, "400"),
+                new Case("PUT", "/repository/nm-all-maven2/org/x/1/x-1.pom", file, "400"),
+                new Case("PUT", "/repository/nm-all-nuget/api/v2/package", nupkg("Pkg", "1.0.0"), "409"),
+                new Case("PUT", tag, manifest("two").getBytes(StandardCharsets.UTF_8), "400"),
+                new Case("PUT", "/repository/nm-releases/org/x/1-SNAPSHOT/x-1-SNAPSHOT.jar", file, "400"),
+                new Case("POST", "/repository/nm-closed/v2/app/blobs/uploads/", file, "400"))) {
             String what = question.method() + " " + question.path();
             assertThat(everythingSaidTo("nora", question.method(), question.path(), question.body()))
                     .as(what).startsWith(question.status()).doesNotContain("nm-secret");
             String told = everythingSaidTo("omar", question.method(), question.path(), question.body());
-            assertThat(told).as(what).startsWith(question.status());
-            assertThat(told.contains("nm-secret")).as(told).isEqualTo(question.names());
+            assertThat(told).as(what).startsWith(question.status()).contains("nm-secret");
         }
     }
 

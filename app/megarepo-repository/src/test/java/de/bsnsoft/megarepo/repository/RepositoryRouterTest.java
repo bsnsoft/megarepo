@@ -492,14 +492,25 @@ class RepositoryRouterTest {
                 UUID.randomUUID(), "proxy-repo", "maven2", RepositoryType.PROXY, true, "default", Map.of());
         when(repositoryConfigService.getRepository("proxy-repo")).thenReturn(Optional.of(repo));
 
-        assertRefusedAfterReading("proxy-repo", 400);
+        assertRefusedAfterReading("proxy-repo", 400, "Nothing can be uploaded to 'proxy-repo': it is a proxy repository");
     }
 
     @Test
     void handlePut_refusedByTheFormat_readsWhatIsLeft() throws IOException {
         givenHostedRepositoryThatRefuses();
 
-        assertRefusedAfterReading("releases", 409);
+        assertRefusedAfterReading("releases", 409, "it is there already");
+    }
+
+    @Test
+    void handlePut_internalError_doesNotTellTheClientWhatWentWrongInside() throws IOException {
+        givenHostedRepositoryThatAnswers(new FormatResponse.ErrorResponse(500, "/data/blobs: no space left"));
+        var answer = new MockHttpServletResponse();
+
+        router.handlePut("releases", new MockHttpServletRequest("PUT", "/repository/releases/a.jar"), answer);
+
+        assertEquals(500, answer.getStatus());
+        assertEquals("", answer.getContentAsString()); // The error page of the application has no reason in it.
     }
 
     /** {@code RefusedUploadValve} then closes the connection. */
@@ -527,16 +538,20 @@ class RepositoryRouterTest {
     }
 
     private void givenHostedRepositoryThatRefuses() throws IOException {
+        givenHostedRepositoryThatAnswers(new FormatResponse.ErrorResponse(409, "it is there already"));
+    }
+
+    private void givenHostedRepositoryThatAnswers(FormatResponse refusal) throws IOException {
         setAuthenticated();
         var repo = new RepositoryConfig(
                 UUID.randomUUID(), "releases", "maven2", RepositoryType.HOSTED, true, "default", Map.of());
         when(repositoryConfigService.getRepository("releases")).thenReturn(Optional.of(repo));
         when(formatPlugin.getRequestHandler()).thenReturn(formatRequestHandler);
         when(formatRequestHandler.handleHostedPut(any(), anyString(), any()))
-                .thenReturn(new FormatResponse.ErrorResponse(409, "it is there already"));
+                .thenReturn(refusal);
     }
 
-    private void assertRefusedAfterReading(String repository, int status) throws IOException {
+    private void assertRefusedAfterReading(String repository, int status, String reason) throws IOException {
         var upload = new MockHttpServletRequest("PUT", "/repository/" + repository + "/a.jar");
         upload.setContent(new byte[100_000]);
         var answer = new MockHttpServletResponse();
@@ -544,6 +559,8 @@ class RepositoryRouterTest {
         router.handlePut(repository, upload, answer);
 
         assertEquals(status, answer.getStatus());
+        assertEquals("application/problem+json", answer.getContentType());
+        assertTrue(answer.getContentAsString().contains("\"detail\":\"" + reason + "\""), answer.getContentAsString());
         assertEquals(-1, upload.getInputStream().read());
         assertNull(answer.getHeader("Connection"));
     }
