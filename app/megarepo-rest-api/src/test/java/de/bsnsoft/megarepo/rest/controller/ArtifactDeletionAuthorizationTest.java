@@ -102,11 +102,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * <ul>
  *   <li>{@code GET /api/v1/repositories} — read by eight pages of the web UI,
  *       three of them an ordinary user's own (dashboard, browse, upload), and
- *       by seven scripted call sites under {@code test-projects/}.
+ *       by scripts.
  *   <li>{@code POST}/{@code PUT /api/v1/repositories} — the most heavily
  *       documented write in the project: {@code docs/admin-guide.md} §5,
- *       {@code docs/migration-from-nexus.md} §2.2, {@code test-projects/setup.sh},
- *       the upgrade and docker test scripts and two k6 scenarios. A customer who
+ *       {@code docs/migration-from-nexus.md} §2.2, the upgrade test and two k6
+ *       scenarios. A customer who
  *       followed the migration guide has this in a bootstrap job.
  *   <li>{@code POST /api/v1/components/upload} — the documented publish
  *       endpoint ({@code docs/admin-guide.md} §5, three CI recipes). It belongs

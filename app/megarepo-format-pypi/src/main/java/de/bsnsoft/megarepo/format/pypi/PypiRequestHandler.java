@@ -1,5 +1,6 @@
 package de.bsnsoft.megarepo.format.pypi;
 
+import de.bsnsoft.megarepo.core.format.CanonicalPaths;
 import de.bsnsoft.megarepo.core.format.FormatRequestHandler;
 import de.bsnsoft.megarepo.core.format.FormatResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.ContentResponse;
@@ -34,7 +35,7 @@ import java.util.Map;
 import java.util.Optional;
 
 @Component
-public class PypiRequestHandler implements FormatRequestHandler {
+public class PypiRequestHandler implements FormatRequestHandler, CanonicalPaths {
 
     private static final PythonNameNormalizer NAMES = new PythonNameNormalizer();
     private static final Logger log = LoggerFactory.getLogger(PypiRequestHandler.class);
@@ -69,6 +70,15 @@ public class PypiRequestHandler implements FormatRequestHandler {
         this.uploadHandler = uploadHandler;
         this.coordinateExtractor = coordinateExtractor;
         this.proxyUrlRewriter = proxyUrlRewriter;
+    }
+
+    /**
+     * Files by their name. The one of a version such as {@code 2.4+cu121} comes with a plus sign or,
+     * from pip, with {@code %2B}, and a proxy has noted under the name where the upstream has it.
+     */
+    @Override
+    public String canonicalPath(String path) {
+        return path.startsWith("packages/") ? UriUtils.decode(path, StandardCharsets.UTF_8) : path;
     }
 
     @Override
@@ -140,11 +150,12 @@ public class PypiRequestHandler implements FormatRequestHandler {
         if (proxyFetchService != null) {
             // Links in simple index pages are rewritten before the page is cached, so that
             // downloads go through MegaRepo
+            String upstreamUrl = upstreamUrl(repo, path);
             FetchOptions options = isMetadataPath(path)
-                    ? FetchOptions.rewriting(page -> rewriteSimplePage(repo, page))
+                    ? FetchOptions.rewriting(page -> rewriteSimplePage(repo, page, upstreamUrl))
                     : FetchOptions.defaults();
             return staleOr(repo, cachedAsset, proxyFetchService.fetchFromUrl(
-                    repo, path, upstreamUrl(repo, path), coordinateExtractor, options));
+                    repo, path, upstreamUrl, coordinateExtractor, options));
         }
 
         // Fallback: local lookup
@@ -219,12 +230,12 @@ public class PypiRequestHandler implements FormatRequestHandler {
     /**
      * Replaces the upstream download URLs in a simple index page with relative paths
      * through MegaRepo, and remembers where each file really is: package files live on
-     * another host than the index (files.pythonhosted.org), which cannot be derived
-     * from the download path later.
+     * another host than the index (files.pythonhosted.org), or in another directory, which
+     * cannot be derived from the download path later.
      */
-    private RewrittenDocument rewriteSimplePage(RepositoryConfig repo, byte[] upstreamPage) {
+    private RewrittenDocument rewriteSimplePage(RepositoryConfig repo, byte[] upstreamPage, String upstreamUrl) {
         PypiProxyUrlRewriter.RewriteResult result =
-                proxyUrlRewriter.rewrite(new String(upstreamPage, StandardCharsets.UTF_8));
+                proxyUrlRewriter.rewrite(new String(upstreamPage, StandardCharsets.UTF_8), upstreamUrl);
         storeUpstreamUrlMappings(repo, result.urlMappings());
         return new RewrittenDocument(
                 result.rewrittenHtml().getBytes(StandardCharsets.UTF_8), "text/html;charset=utf-8");

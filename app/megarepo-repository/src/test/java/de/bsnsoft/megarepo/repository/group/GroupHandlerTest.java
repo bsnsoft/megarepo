@@ -11,6 +11,8 @@ import de.bsnsoft.megarepo.core.format.FormatResponse.NotFoundResponse;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.core.repository.RepositoryType;
 import de.bsnsoft.megarepo.core.security.CallerPermissions;
+import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
+import de.bsnsoft.megarepo.repository.HostedPaths;
 import de.bsnsoft.megarepo.repository.assets.WritePolicyGuard;
 import de.bsnsoft.megarepo.repository.proxy.UpstreamPatience;
 import jakarta.servlet.http.HttpServletRequest;
@@ -43,6 +45,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -85,7 +88,8 @@ class GroupHandlerTest {
         lenient().when(formatPlugin.getRequestHandler()).thenReturn(formatRequestHandler);
         lenient().when(formatRequestHandler.refusal(any(), any())).thenAnswer(call -> call.getArgument(1));
         lenient().when(caller.mayKnow(any())).thenReturn(true);
-        groupHandler = new GroupHandler(groupMemberResolver, formatRegistry, routingRules, caller, Duration.ofSeconds(10));
+        groupHandler = new GroupHandler(groupMemberResolver, formatRegistry, routingRules, caller,
+                new HostedPaths(mock(AssetJpaRepository.class)), Duration.ofSeconds(10));
         groupRepo = new RepositoryConfig(
                 UUID.randomUUID(), "my-group", "maven2", RepositoryType.GROUP, true, "default", Map.of());
         hostedMember1 = new RepositoryConfig(

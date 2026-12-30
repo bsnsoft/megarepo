@@ -153,7 +153,7 @@ megarepo-app ....................... Spring Boot assembly (main class, fat JAR)
   +-- megarepo-format-raw ......... Raw (generic) format plugin
   |
   +-- megarepo-bom ................ Bill of Materials (version alignment)
-  +-- megarepo-integration-tests .. Testcontainers + Playwright E2E
+  +-- megarepo-integration-tests .. Testcontainers
 ```
 
 ### 5.2 Actual Dependency Graph

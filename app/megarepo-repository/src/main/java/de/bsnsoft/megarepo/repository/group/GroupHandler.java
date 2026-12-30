@@ -12,6 +12,7 @@ import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.core.repository.RepositoryType;
 import de.bsnsoft.megarepo.core.security.CallerPermissions;
 import de.bsnsoft.megarepo.core.security.UploadPermission;
+import de.bsnsoft.megarepo.repository.HostedPaths;
 import de.bsnsoft.megarepo.repository.proxy.UpstreamPatience;
 import de.bsnsoft.megarepo.repository.proxy.UpstreamPatience.Attempt;
 import de.bsnsoft.megarepo.repository.routing.RoutingRules;
@@ -44,6 +45,7 @@ public class GroupHandler {
     private final FormatRegistry formatRegistry;
     private final RoutingRules routingRules;
     private final CallerPermissions caller;
+    private final HostedPaths hostedPaths;
     private final Duration waitPerProxy;
 
     /**
@@ -55,11 +57,13 @@ public class GroupHandler {
             FormatRegistry formatRegistry,
             RoutingRules routingRules,
             CallerPermissions caller,
+            HostedPaths hostedPaths,
             @Value("${megarepo.proxy.group-wait-timeout:10s}") Duration waitPerProxy) {
         this.groupMemberResolver = groupMemberResolver;
         this.formatRegistry = formatRegistry;
         this.routingRules = routingRules;
         this.caller = caller;
+        this.hostedPaths = hostedPaths;
         this.waitPerProxy = waitPerProxy;
     }
 
@@ -193,7 +197,7 @@ public class GroupHandler {
         }
         FormatPlugin plugin = formatRegistry.getPlugin(member.format());
         FormatRequestHandler handler = plugin.getRequestHandler();
-        return new GroupResponse(handler.handleHostedPut(member, path, request), member);
+        return new GroupResponse(handler.handleHostedPut(member, hostedPaths.of(member, path), request), member);
     }
 
     /**
@@ -234,8 +238,10 @@ public class GroupHandler {
             FormatRequestHandler handler,
             List<RepositoryConfig> failedMembers) {
         List<RepositoryConfig> slowMembers = new ArrayList<>();
+        // Docker gives a push up after 30 seconds, as long as a proxy may take to answer.
+        boolean neverWait = handler.isDispensable(path) || isBeforeUpload(groupRepo, path, request, handler);
         for (RepositoryConfig member : members) {
-            boolean last = member == members.getLast();
+            boolean last = member == members.getLast() && !neverWait;
             Attempt<FormatResponse> attempt = last
                     ? new Attempt<>(dispatchGet(handler, member, path, request), false)
                     : dispatchHurriedGet(handler, member, path, request);
@@ -246,7 +252,7 @@ public class GroupHandler {
                 return Optional.of(new GroupResponse(attempt.result(), member));
             }
         }
-        if (!slowMembers.isEmpty() && isBeforeUpload(groupRepo, path, request, handler)) {
+        if (neverWait) {
             return Optional.empty();
         }
         // Nobody else has it, so there is nothing left that waiting would hold up.
@@ -359,7 +365,7 @@ public class GroupHandler {
             log.info("Group '{}': '{}' is not in the repository an upload would go to. These members could not be "
                     + "asked, which does not hold the upload up: {}", groupRepo.name(), path, names(failedMembers));
         }
-        if (failedMembers.isEmpty() || beforeUpload) {
+        if (failedMembers.isEmpty() || beforeUpload || handler.isDispensable(path)) {
             return handler.refusal(path, new NotFoundResponse(
                     "'%s' not found in any member of group '%s'".formatted(path, groupRepo.name())));
         }
@@ -493,7 +499,7 @@ public class GroupHandler {
     private FormatResponse dispatchGet(
             FormatRequestHandler handler, RepositoryConfig member, String path, HttpServletRequest request) {
         return switch (member.type()) {
-            case HOSTED -> handler.handleHostedGet(member, path, request);
+            case HOSTED -> handler.handleHostedGet(member, hostedPaths.of(member, path), request);
             case PROXY -> askProxy(handler, member, path, request);
             case GROUP -> handler.handleGroupGet(member, path, request);
         };

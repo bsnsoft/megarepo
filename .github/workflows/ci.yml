@@ -142,8 +142,74 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
+  # MegaRepo with the real clients: Docker, Podman, Helm, npm, Maven, pip, .NET and others. Tests an
+  # image built from this commit, before "package" publishes one. test-projects/clients/README.md
+  # says what is in it. The images of the tools come from Docker Hub, Quay, GitHub and Microsoft and
+  # are pinned by digest; the upstreams of the proxies run next to MegaRepo.
+  clients:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        tools: [docker, oci, java, packages, dotnet]
+    env:
+      TOOLS: ${{ matrix.tools }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: megarepo-jar
+          path: app/megarepo-app/build/libs/
+      - name: Build Docker image
+        run: docker build -t megarepo:tested app/
+      # Plugins of Maven, pnpm, Yarn and twine. Without it they are downloaded.
+      - uses: actions/cache@v6
+        with:
+          path: test-projects/clients/.cache
+          key: clients-${{ matrix.tools }}-${{ hashFiles('test-projects/clients/Dockerfile', 'test-projects/clients/package.json', 'test-projects/clients/requirements.txt', 'test-projects/clients/suites/java.py') }}
+      - name: Use MegaRepo with the clients
+        run: >-
+          python3 test-projects/clients/clients.py --image megarepo:tested --job "$TOOLS"
+          --record "$RUNNER_TEMP/requests.jsonl" --report "$GITHUB_STEP_SUMMARY"
+      - name: Upload what the clients have asked for
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: requests-${{ matrix.tools }}
+          path: ${{ runner.temp }}/requests.jsonl
+          retention-days: 14
+          if-no-files-found: ignore
+
+  # What takes too long for every pull request, or depends on the public registries. Nothing waits
+  # for it: a bad day of Docker Hub must not hold back the weekly rebuild.
+  clients-weekly:
+    if: github.event_name == 'schedule'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        tools: [docker, internet]
+    env:
+      TOOLS: ${{ matrix.tools }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: megarepo-jar
+          path: app/megarepo-app/build/libs/
+      - name: Build Docker image
+        run: docker build -t megarepo:tested app/
+      - name: Use MegaRepo with the clients, thoroughly
+        run: >-
+          python3 test-projects/clients/clients.py --image megarepo:tested --job "$TOOLS" --thorough --sparing
+          --report "$GITHUB_STEP_SUMMARY"
+
   package:
-    needs: [build, test, integration]
+    needs: [build, test, integration, clients]
     runs-on: ubuntu-latest
     if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')
     outputs:

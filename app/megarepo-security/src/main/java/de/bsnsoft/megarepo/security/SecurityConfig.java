@@ -5,6 +5,7 @@ import de.bsnsoft.megarepo.security.auth.AnonymousAccessFilter;
 import de.bsnsoft.megarepo.security.auth.DockerTokenChallenge;
 import de.bsnsoft.megarepo.security.auth.GuestAuthenticationToken;
 import de.bsnsoft.megarepo.security.auth.JwtAuthenticationFilter;
+import de.bsnsoft.megarepo.security.auth.LoginRequiredEntryPoint;
 import de.bsnsoft.megarepo.security.auth.UiAuthenticationEntryPoint;
 import de.bsnsoft.megarepo.security.auth.ratelimit.LoginRateLimitFilter;
 import de.bsnsoft.megarepo.security.auth.ratelimit.TooManyLoginAttemptsEntryPoint;
@@ -29,7 +30,6 @@ import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.access.intercept.RequestAuthorizationContext;
 import org.springframework.security.web.authentication.DelegatingAuthenticationEntryPoint;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
-import org.springframework.security.web.authentication.www.BasicAuthenticationEntryPoint;
 import org.springframework.security.web.authentication.www.BasicAuthenticationFilter;
 import org.springframework.security.config.annotation.web.configuration.WebSecurityCustomizer;
 import org.springframework.security.web.firewall.StrictHttpFirewall;
@@ -265,8 +265,8 @@ public class SecurityConfig {
     //     doing: format-native publish under /repository/**, the documented
     //     POST /api/v1/components/upload, and the browse and search reads.
     //   * every administrative recipe in docs/ and test-projects/ authenticates
-    //     as admin (setup.sh, test-all.sh, test-docker-api.sh, test-upgrade.sh,
-    //     the k6 scripts, admin-guide.md, migration-from-nexus.md).
+    //     as admin (test-upgrade.sh, the k6 scripts, admin-guide.md,
+    //     migration-from-nexus.md).
     //     Nothing scripted reaches the paths closed here with a lesser account.
     //
     // What is NOT listed here is as deliberate as what is; see the chain.
@@ -644,7 +644,7 @@ public class SecurityConfig {
                         // is open to every account. Creating and updating a
                         // repository is the single most heavily documented write in
                         // the project — admin-guide.md §5, migration-from-nexus.md
-                        // §2.2, test-projects/setup.sh, two k6 scenarios — and an
+                        // §2.2, two k6 scenarios — and an
                         // idempotent bootstrap job does POST-then-PUT with whatever
                         // account it was given. An installation that enforces
                         // permissions gives that account the role for it.
@@ -755,15 +755,12 @@ public class SecurityConfig {
                 PathPatternRequestMatcher.withDefaults().matcher("/api/v1/**"),
                 new RequestHeaderRequestMatcher("X-Requested-With", "XMLHttpRequest"));
 
-        BasicAuthenticationEntryPoint basicEntryPoint = new BasicAuthenticationEntryPoint();
-        basicEntryPoint.setRealmName("MegaRepo");
-
         LinkedHashMap<RequestMatcher, AuthenticationEntryPoint> entryPoints = new LinkedHashMap<>();
         entryPoints.put(uiRequestMatcher, new UiAuthenticationEntryPoint());
         entryPoints.put(DockerTokenChallenge.REGISTRY_ROOT, new DockerTokenChallenge());
 
         DelegatingAuthenticationEntryPoint entryPoint = new DelegatingAuthenticationEntryPoint(entryPoints);
-        entryPoint.setDefaultEntryPoint(basicEntryPoint);
+        entryPoint.setDefaultEntryPoint(new LoginRequiredEntryPoint());
         return new TooManyLoginAttemptsEntryPoint(entryPoint);
     }
 

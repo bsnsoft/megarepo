@@ -59,14 +59,18 @@ server {
     # Required for Docker chunked uploads
     chunked_transfer_encoding on;
 
+    # Addresses in answers stay as they are. nginx would add its own port to them, which is
+    # another one than clients use if it is published as "8443:443"
+    absolute_redirect off;
+
     location / {
         proxy_pass http://megarepo;
 
-        proxy_set_header Host              $host;
+        # With the port, if clients use another one than 443
+        proxy_set_header Host              $http_host;
         proxy_set_header X-Real-IP         $remote_addr;
         proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
-        proxy_set_header X-Forwarded-Port  $server_port;
 
         # Large image pushes can take a long time
         proxy_read_timeout    900;
@@ -223,6 +227,52 @@ every morning. Replace `/opt/megarepo` by the directory of the Compose file:
 echo "0 5 * * * root cd /opt/megarepo && docker compose -f docker-compose.prod.yml exec -T nginx nginx -s reload" \
   | sudo tee /etc/cron.d/megarepo-certbot
 ```
+
+## More Than One Docker Repository
+
+Docker clients always ask for `/v2/` at the root of a host, and there MegaRepo answers with one
+repository, `megarepo.docker.default-repository`. To reach another one, such as `team-images`, give it a
+host name of its own and pass `/v2/` there on to `/repository/team-images/v2/`. The login is at
+`/repository/team-images/` and goes to MegaRepo as it is.
+
+```nginx
+server {
+    listen 443 ssl;
+    http2 on;
+    server_name team-images.example.com;
+
+    ssl_certificate     /etc/letsencrypt/live/team-images.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/team-images.example.com/privkey.pem;
+
+    client_max_body_size 0;
+    absolute_redirect    off;
+
+    proxy_set_header Host              $http_host;
+    proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+
+    proxy_http_version      1.1;
+    proxy_set_header        Connection "";
+    proxy_read_timeout      900;
+    proxy_send_timeout      900;
+    proxy_request_buffering off;
+    proxy_buffering         off;
+
+    location /v2/ {
+        proxy_pass http://megarepo/repository/team-images/v2/;
+
+        # Uploads have to continue below /v2/. With the older of its two image stores (overlay2),
+        # Docker sends no login to any other address, and "docker push" fails with "unauthorized".
+        proxy_redirect /repository/team-images/v2/ /v2/;
+    }
+
+    location /repository/team-images/ {
+        proxy_pass http://megarepo;
+    }
+}
+```
+
+Images are then called `team-images.example.com/app:1.0`.
 
 ## Docker Daemon Configuration
 
