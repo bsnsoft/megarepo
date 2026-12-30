@@ -12,6 +12,7 @@ import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.core.repository.RepositoryType;
 import de.bsnsoft.megarepo.core.security.CallerPermissions;
 import de.bsnsoft.megarepo.core.security.UploadPermission;
+import de.bsnsoft.megarepo.repository.HostedPaths;
 import de.bsnsoft.megarepo.repository.proxy.UpstreamPatience;
 import de.bsnsoft.megarepo.repository.proxy.UpstreamPatience.Attempt;
 import de.bsnsoft.megarepo.repository.routing.RoutingRules;
@@ -44,6 +45,7 @@ public class GroupHandler {
     private final FormatRegistry formatRegistry;
     private final RoutingRules routingRules;
     private final CallerPermissions caller;
+    private final HostedPaths hostedPaths;
     private final Duration waitPerProxy;
 
     /**
@@ -55,11 +57,13 @@ public class GroupHandler {
             FormatRegistry formatRegistry,
             RoutingRules routingRules,
             CallerPermissions caller,
+            HostedPaths hostedPaths,
             @Value("${megarepo.proxy.group-wait-timeout:10s}") Duration waitPerProxy) {
         this.groupMemberResolver = groupMemberResolver;
         this.formatRegistry = formatRegistry;
         this.routingRules = routingRules;
         this.caller = caller;
+        this.hostedPaths = hostedPaths;
         this.waitPerProxy = waitPerProxy;
     }
 
@@ -193,7 +197,7 @@ public class GroupHandler {
         }
         FormatPlugin plugin = formatRegistry.getPlugin(member.format());
         FormatRequestHandler handler = plugin.getRequestHandler();
-        return new GroupResponse(handler.handleHostedPut(member, path, request), member);
+        return new GroupResponse(handler.handleHostedPut(member, hostedPaths.of(member, path), request), member);
     }
 
     /**
@@ -493,7 +497,7 @@ public class GroupHandler {
     private FormatResponse dispatchGet(
             FormatRequestHandler handler, RepositoryConfig member, String path, HttpServletRequest request) {
         return switch (member.type()) {
-            case HOSTED -> handler.handleHostedGet(member, path, request);
+            case HOSTED -> handler.handleHostedGet(member, hostedPaths.of(member, path), request);
             case PROXY -> askProxy(handler, member, path, request);
             case GROUP -> handler.handleGroupGet(member, path, request);
         };

@@ -42,7 +42,7 @@ public class ComponentViews {
     private static AssetXO toXO(AssetEntity asset, RepositoryEntity repository) {
         return new AssetXO(
                 asset.getId(),
-                "/repository/" + repository.getName() + "/" + asset.getPath(),
+                AssetXO.downloadUrl(repository.getName(), asset.getPath()),
                 asset.getPath(),
                 repository.getName(),
                 asset.getFormat(),

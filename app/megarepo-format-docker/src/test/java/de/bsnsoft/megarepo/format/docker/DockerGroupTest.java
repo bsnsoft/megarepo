@@ -12,6 +12,8 @@ import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.core.repository.RepositoryType;
 import de.bsnsoft.megarepo.core.security.CallerPermissions;
 import de.bsnsoft.megarepo.core.security.RepositoryAction;
+import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
+import de.bsnsoft.megarepo.repository.HostedPaths;
 import de.bsnsoft.megarepo.repository.group.GroupHandler;
 import de.bsnsoft.megarepo.repository.group.GroupHandler.GroupResponse;
 import de.bsnsoft.megarepo.repository.group.GroupMemberResolver;
@@ -75,7 +77,8 @@ class DockerGroupTest extends DockerRegistryTest {
         var formats = new FormatRegistry();
         formats.register(new DockerFormatPlugin(registry, new DockerCoordinateExtractor()));
         groups = new GroupHandler(
-                new GroupMemberResolver(repositories), formats, routingRules, caller, Duration.ofMillis(300));
+                new GroupMemberResolver(repositories), formats, routingRules, caller,
+                new HostedPaths(mock(AssetJpaRepository.class)), Duration.ofMillis(300));
     }
 
     private RepositoryConfig group(Map<String, Object> attributes, RepositoryConfig... members) {
