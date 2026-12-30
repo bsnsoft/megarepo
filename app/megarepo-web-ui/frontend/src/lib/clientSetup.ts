@@ -97,11 +97,17 @@ export function installGuides(repository: Repository, context: SetupContext): Gu
       return [
         {
           id: 'npm',
-          label: 'npm, pnpm, Yarn',
+          label: 'npm, pnpm, Yarn 1',
           snippets: [
             { title: '.npmrc', code: `registry=${url}` },
             { title: 'Log in, if anonymous access is off', code: npmLogin(url, context) },
           ],
+        },
+        {
+          id: 'yarn',
+          label: 'Yarn 2+',
+          snippets: [yarnConfiguration('npmRegistryServer', url, context, 'Only needed if anonymous access is off')],
+          note: YARN_AGE_GATE,
         },
       ];
     case 'pypi':
@@ -198,6 +204,14 @@ export function publishGuides(repository: Repository, context: SetupContext): Gu
           snippets: [
             { title: 'Log in once', code: npmLogin(url, context) },
             { title: 'In the directory of the package', code: `npm publish --registry=${url}` },
+          ],
+        },
+        {
+          id: 'yarn',
+          label: 'Yarn 2+',
+          snippets: [
+            yarnConfiguration('npmPublishRegistry', url, context),
+            { title: 'In the directory of the package', code: 'yarn npm publish' },
           ],
         },
       ];
@@ -370,8 +384,13 @@ export function pullCommand(component: Component, via: Repository, context: Setu
     : null;
 }
 
+/**
+ * Up to 0.12.0 a file was stored the way the client had written its address, such as `a%20b.txt`.
+ * What is encoded already must not be encoded again.
+ */
 export function assetUrl(origin: string, repository: string, path: string): string {
-  return repositoryUrl(origin, repository) + path.split('/').map(encodeURIComponent).join('/');
+  const encoded = path.split('/').map(encodeURIComponent).join('/');
+  return repositoryUrl(origin, repository) + encoded.replace(/%25([0-9A-F]{2})/gi, '%$1');
 }
 
 /** `jar` unless the component has none; then what it has instead, such as `war` or `pom`. */
@@ -462,15 +481,35 @@ function insecureGradle(origin: string, indent: number): string {
   return new URL(origin).protocol === 'http:' ? `\n${' '.repeat(indent)}isAllowInsecureProtocol = true` : '';
 }
 
+/** Without `tr`, the base64 of Linux breaks lines after 76 characters, and long passwords do not work. */
 function npmLogin(url: string, context: SetupContext): string {
   const scope = url.replace(/^https?:/, '');
-  return `npm config set "${scope}:_auth" "$(printf %s '${context.username}:${PASSWORD}' | base64)"`;
+  return `npm config set "${scope}:_auth" "$(printf %s '${context.username}:${PASSWORD}' | base64 | tr -d '\\n')"`;
 }
+
+/** Yarn 2 and later have a configuration of their own, and read nothing of .npmrc. */
+function yarnConfiguration(setting: string, url: string, context: SetupContext, comment?: string): Snippet {
+  return {
+    title: '.yarnrc.yml, next to package.json',
+    code: [
+      `${setting}: "${url}"`,
+      ...(new URL(context.origin).protocol === 'http:'
+        ? ['unsafeHttpWhitelist:', `  - "${new URL(context.origin).hostname}"`]
+        : []),
+      ...(comment ? [`# ${comment}`] : []),
+      `npmAuthIdent: "${context.username}:${PASSWORD}"`,
+      'npmAlwaysAuth: true',
+    ].join('\n'),
+  };
+}
+
+const YARN_AGE_GATE =
+  'Yarn leaves out versions that are less than a day old, your own as well. Add their names to npmPreapprovedPackages, for example "@my-scope/*".';
 
 function nugetSource(repository: Repository, context: SetupContext): string {
   return [
     `dotnet nuget add source ${clientUrl(context.origin, repository)} \\`,
-    `  --name ${repository.name} --username ${sh(context.username)} --password ${PASSWORD} \\`,
+    `  --name ${repository.name} --username ${sh(context.username)} --password '${PASSWORD}' \\`,
     `  --store-password-in-clear-text${new URL(context.origin).protocol === 'http:' ? ' --allow-insecure-connections' : ''}`,
   ].join('\n');
 }
@@ -490,7 +529,8 @@ function dockerGuide(
       note:
         `Docker clients always ask for /v2/ at the root of a host, and here that is ${context.docker.name}. ` +
         `To reach ${repository.name}, give it a host name or port of its own in your reverse proxy and map /v2/ there to ` +
-        `/repository/${repository.name}/v2/, or make it the default with megarepo.docker.default-repository.`,
+        `/repository/${repository.name}/v2/, or make it the default with megarepo.docker.default-repository. ` +
+        'The nginx guide in the documentation has the configuration for it.',
     };
   }
   return {

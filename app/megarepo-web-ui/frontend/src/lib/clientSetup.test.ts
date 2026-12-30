@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { asset, component, group, repository } from '../test/fixtures';
-import { componentGuides, installGuides, mavenType, publishGuides, pullCommand, type SetupContext } from './clientSetup';
+import { assetUrl, componentGuides, installGuides, mavenType, publishGuides, pullCommand, type SetupContext } from './clientSetup';
 
 const HTTPS: SetupContext = {
   origin: 'https://repo.example.com',
@@ -30,6 +30,23 @@ describe('addresses clients are configured with', () => {
     expect(publish('npm')).toContain('npm publish --registry=https://repo.example.com/repository/own/');
     expect(publish('nuget')).toContain('--source https://repo.example.com/repository/own/index.json');
     expect(publish('maven2')).toContain('<url>https://repo.example.com/repository/own/</url>');
+  });
+
+  /** The tests with the real tools are in test-projects/clients. These were lines that did not work. */
+  it('work in a shell, whatever the password is', () => {
+    expect(code(installGuides(group('all', 'nuget', []), HTTPS))).toContain("--password 'YOUR_PASSWORD'");
+    // The base64 of Linux breaks lines after 76 characters.
+    expect(code(installGuides(group('all', 'npm', []), HTTPS))).toContain("| base64 | tr -d '\\n')");
+  });
+
+  it('are in the configuration of Yarn 2 and later, which does not read .npmrc', () => {
+    const yarn = (guides: ReturnType<typeof installGuides>) => guides.find((guide) => guide.id === 'yarn')?.snippets[0].code;
+    expect(yarn(installGuides(group('all', 'npm', []), HTTPS))).toContain(
+      'npmRegistryServer: "https://repo.example.com/repository/all/"',
+    );
+    const publish = yarn(publishGuides(repository('own', 'npm', 'hosted'), HTTP));
+    expect(publish).toContain('npmPublishRegistry: "http://repo.example.com:8080/repository/own/"');
+    expect(publish).toContain('unsafeHttpWhitelist:\n  - "repo.example.com"');
   });
 
   it('are not offered for publishing to a proxy or a group', () => {
@@ -72,6 +89,12 @@ describe('using a component', () => {
     const raw = component('raw', '|notes|', [asset('docs/release notes#1.txt')]);
     expect(code(componentGuides(raw, repository('files', 'raw', 'hosted'), HTTPS))).toBe(
       'curl -fLO https://repo.example.com/repository/files/docs/release%20notes%231.txt',
+    );
+  });
+
+  it('leaves the path of a file alone that an earlier version has stored encoded', () => {
+    expect(assetUrl('https://repo.example.com', 'files', 'a%20b+c.txt')).toBe(
+      'https://repo.example.com/repository/files/a%20b%2Bc.txt',
     );
   });
 
