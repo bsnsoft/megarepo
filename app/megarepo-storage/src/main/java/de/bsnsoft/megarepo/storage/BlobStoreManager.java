@@ -20,12 +20,15 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
 
 public class BlobStoreManager {
 
     private final Map<String, BlobStore> stores = new ConcurrentHashMap<>();
     private final BlobStoreDirectories directories;
     private final OutboundNetwork network;
+    /** Asked for a blob store that is not there yet; {@link #create}s it if there is one of that name. */
+    private volatile Consumer<String> loader = name -> {};
 
     /** Without settings for the network, for stores in directories. */
     public BlobStoreManager(BlobStoreDirectories directories) {
@@ -37,8 +40,17 @@ public class BlobStoreManager {
         this.network = network;
     }
 
+    /** Another instance may have created a blob store since this one was started. */
+    public void loadMissingWith(Consumer<String> loader) {
+        this.loader = loader;
+    }
+
     public BlobStore get(String name) {
         BlobStore store = stores.get(name);
+        if (store == null) {
+            loader.accept(name);
+            store = stores.get(name);
+        }
         if (store == null) {
             throw new IllegalArgumentException("Blob store not found: " + name);
         }
@@ -59,18 +71,6 @@ public class BlobStoreManager {
         return store;
     }
 
-    /** Where the files of a blob store are; empty if it is not on disk or not initialized. */
-    public Optional<Path> directory(String name) {
-        return stores.get(name) instanceof FileBlobStore store ? Optional.of(store.directory()) : Optional.empty();
-    }
-
-    public void delete(String name) {
-        stores.remove(name);
-    }
-
-    /** All blob stores that are initialized, by name. */
-    public List<BlobStore> list() {
-        return stores.values().stream().sorted(Comparator.comparing(BlobStore::getName)).toList();
     /**
      * Tries whether a bucket can be used, by storing, reading and deleting a small object. Otherwise the
      * first upload would be the first to find out.
@@ -90,5 +90,17 @@ public class BlobStoreManager {
         }
     }
 
+    /** Where the files of a blob store are; empty if it is not on disk or not initialized. */
+    public Optional<Path> directory(String name) {
+        return stores.get(name) instanceof FileBlobStore store ? Optional.of(store.directory()) : Optional.empty();
+    }
+
+    public void delete(String name) {
+        stores.remove(name);
+    }
+
+    /** All blob stores that are initialized, by name. */
+    public List<BlobStore> list() {
+        return stores.values().stream().sorted(Comparator.comparing(BlobStore::getName)).toList();
     }
 }

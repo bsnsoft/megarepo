@@ -498,6 +498,46 @@ megarepo:
     username: megarepo
     password: change-me
     # Optional: hosts that bypass the proxy ('*' wildcard supported)
+### Several Instances
+
+Several instances of MegaRepo can work with one database, behind a load balancer, so that one can
+fail. They share the work, and what one changes counts for the others at once or after at most 30
+seconds: accounts, roles, repositories, blob stores, certificates, routing rules. A login is valid
+on all of them, and a background task runs on one.
+
+What they need:
+
+- **Storage they all use.** Either the same data directory for all, on a file system that several
+  machines can write to, or every blob store [on S3](#blob-stores-on-s3). The default repositories
+  are in the data directory; with S3, create repositories of your own.
+- **A load balancer that sends a client to the same instance every time**, by its address. A
+  `docker push` sends a layer in several requests, and the instance that got the first one
+  keeps it until the last. On another one the push fails.
+- **An upgrade at the same time.** Stop all of them, then start the new version: one migrates the
+  database, the others wait. An old version must not go on, it does not know the changes.
+
+What each of them does for itself: it counts [wrong passwords](#wrong-passwords), so that an attacker has
+as many attempts on each; it finds out which upstreams [cannot be reached](#when-an-upstream-cannot-be-reached);
+and it reads the license when it starts. On the first start, the generated password of `admin` is in the
+data directory of one of them; the logs tell which.
+
+With the Helm chart:
+
+```yaml
+replicaCount: 2
+persistence:
+  accessMode: ReadWriteMany      # needs a storage class that can do that
+service:
+  sessionAffinity: ClientIP
+```
+
+The chart refuses more than one replica on a volume that only one node can use. An ingress controller has to
+be told as well, because it does not go through the Service: with ingress-nginx, for example, by the annotation
+`nginx.ingress.kubernetes.io/upstream-hash-by: "$binary_remote_addr"`.
+
+This is tested with two instances, with a shared directory on one machine and with S3. It has not been tested
+with NFS and other network file systems.
+
     non-proxy-hosts:
       - localhost
       - "*.internal.example.com"

@@ -21,6 +21,11 @@
   the sessions went on for 24 hours, with all roles.
 
 ### Fixed
+- **A first start that is interrupted** after the first default repositories, by a full disk for example, left the
+  others out for good. They are created together or not at all now.
+- **Several instances on one database** — two that were started at the same time on an empty database could
+  both create the default repositories, and one of them failed. A blob store that was created on one instance could
+  not be used on the others until they were restarted.
 - **The user MegaRepo runs as in the image has a fixed number**, 101. It was the next free one, and in the image
   of 0.11.0 it was another one than before, so that nothing could be uploaded after an upgrade from 0.10.0-beta. The
   log has the reason and the way out now, see the
