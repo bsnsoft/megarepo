@@ -1,9 +1,13 @@
 package de.bsnsoft.megarepo.app.hosted;
 
+import de.bsnsoft.megarepo.security.auth.RefusedUploadValve;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.tomcat.TomcatWebServer;
+import org.springframework.boot.web.server.context.WebServerApplicationContext;
 
 import java.net.Socket;
 import java.net.URI;
@@ -120,6 +124,15 @@ class ClientErrorsEndToEndTest extends HostedRepositoryTestBase {
             }
             assertThat(new String(in.readNBytes("HTTP/1.1 401".length()))).isEqualTo("HTTP/1.1 401");
         }
+    }
+
+    /** What it does is in {@code ClientRefusalTest}; the limit is too long to wait for it here. */
+    @Test
+    @DisplayName("a refused client that sends without an end is hung up on")
+    void refusedUploadsEnd(@Autowired WebServerApplicationContext context) {
+        var tomcat = ((TomcatWebServer) context.getWebServer()).getTomcat();
+
+        assertThat(tomcat.getEngine().getPipeline().getValves()).hasAtLeastOneElementOfType(RefusedUploadValve.class);
     }
 
     private static Consumer<HttpResponse<String>> warns(int status, String reason) {

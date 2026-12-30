@@ -13,7 +13,9 @@ containerd, Podman, Buildah, Skopeo, crane, Helm, npm, pnpm, Yarn, Maven 3 and 4
 ### Added
 - **Build tools say why they are refused** — an answer 401 for a repository was a web page or had no text at
   all. It now says whether the login is missing or wrong, as a missing permission has said since 0.12.0. NuGet
-  prints the reason of every refusal, such as a version that exists already; before, it was a number.
+  prints the reason of every refused push, such as a version that exists already; before, it was a number.
+  And after a wrong password, a large file does not end with "broken pipe" any more, unless sending it takes
+  longer than 30 seconds.
 - **More lines to paste** — the web UI has them for Yarn 2 and later.
 
 ### Fixed

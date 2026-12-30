@@ -3,11 +3,13 @@ package de.bsnsoft.megarepo.security.auth;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 
 import java.io.IOException;
-import java.io.OutputStream;
+import java.io.InputStream;
+import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -32,6 +34,15 @@ public final class ClientRefusal {
     /** The addresses of the Docker registry protocol. */
     private static final Pattern REGISTRY = Pattern.compile("(/repository/[^/]+)?/v2(/.*)?");
 
+    /**
+     * How long {@link #drain} goes on. Nobody has to be logged in to get there, and a client that sends
+     * slowly or without an end would keep a thread busy for as long as it likes.
+     */
+    private static final Duration DRAIN_LIMIT = Duration.ofSeconds(30);
+
+    /** A request attribute: {@link #drain} has not come to the end. {@link RefusedUploadValve} hangs up then. */
+    static final String STILL_SENDING = ClientRefusal.class.getName() + ".STILL_SENDING";
+
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private ClientRefusal() {}
@@ -50,6 +61,9 @@ public final class ClientRefusal {
         byte[] bytes = MAPPER.writeValueAsBytes(body);
 
         response.setStatus(status.value());
+        if (request.getAttribute(STILL_SENDING) != null) {
+            response.setHeader(HttpHeaders.CONNECTION, "close");
+        }
         if (request.getHeader(NUGET_CLIENT) != null) {
             response.setHeader(NUGET_WARNING, reason);
         }
@@ -71,10 +85,25 @@ public final class ClientRefusal {
      * is accepted without having been read to the end, as the checksums of Maven are.
      */
     public static void drain(HttpServletRequest request) {
+        drain(request, DRAIN_LIMIT);
+    }
+
+    static void drain(HttpServletRequest request, Duration limit) {
+        long start = System.nanoTime();
+        byte[] discarded = new byte[8192];
         try {
-            request.getInputStream().transferTo(OutputStream.nullOutputStream());
-        } catch (IOException | IllegalStateException e) {
-            // The client is gone, or the body has been read already.
+            InputStream body = request.getInputStream();
+            while (body.read(discarded) >= 0) {
+                if (System.nanoTime() - start > limit.toNanos()) {
+                    request.setAttribute(STILL_SENDING, true);
+                    return;
+                }
+            }
+        } catch (IOException e) {
+            // The client is gone, or has paused for longer than Tomcat waits.
+            request.setAttribute(STILL_SENDING, true);
+        } catch (IllegalStateException e) {
+            // Somebody has read the body already.
         }
     }
 }
