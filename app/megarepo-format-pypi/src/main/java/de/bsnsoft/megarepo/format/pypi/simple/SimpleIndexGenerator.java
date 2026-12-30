@@ -3,10 +3,8 @@ package de.bsnsoft.megarepo.format.pypi.simple;
 import de.bsnsoft.megarepo.core.format.FormatResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.ContentResponse;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
-import de.bsnsoft.megarepo.database.entity.ComponentEntity;
 import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
 import de.bsnsoft.megarepo.format.pypi.naming.PythonNameNormalizer;
-import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Component;
 
 import java.io.ByteArrayInputStream;
@@ -31,13 +29,9 @@ public class SimpleIndexGenerator {
     }
 
     public FormatResponse generate(RepositoryConfig repo) {
-        // Fetch all components for this repository and collect distinct normalized names
-        var components = componentRepository.findByRepositoryId(repo.id(), Pageable.unpaged());
-
         var packageNames = new TreeSet<String>();
-        for (ComponentEntity component : components) {
-            String normalized = nameNormalizer.normalize(component.getName());
-            packageNames.add(normalized);
+        for (String name : componentRepository.findNames(repo.id())) {
+            packageNames.add(nameNormalizer.normalize(name));
         }
 
         var html = new StringBuilder();

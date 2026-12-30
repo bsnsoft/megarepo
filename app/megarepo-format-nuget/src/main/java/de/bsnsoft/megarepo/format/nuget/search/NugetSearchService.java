@@ -9,15 +9,15 @@ import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.database.entity.ComponentEntity;
 import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
 import de.bsnsoft.megarepo.format.nuget.naming.NugetNames;
-import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Component;
 
 import java.io.ByteArrayInputStream;
 import java.util.Comparator;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.TreeMap;
+import java.util.stream.Collectors;
 
 /**
  * Simple {@code SearchQueryService} implementation over the repository's own
@@ -36,27 +36,19 @@ public class NugetSearchService {
     }
 
     public FormatResponse search(RepositoryConfig repo, String query, int skip, int take, String repoBase) {
-        List<ComponentEntity> components = (query == null || query.isBlank())
-                ? componentRepository.findByRepositoryId(repo.id(), Pageable.unpaged()).getContent()
-                : componentRepository
-                        .findByRepositoryIdAndFilter(repo.id(), query.trim(), Pageable.unpaged())
-                        .getContent();
-
-        // Group by package id (component name = lowercase id), versions ascending
-        Map<String, List<ComponentEntity>> byId = new LinkedHashMap<>();
-        components.stream()
-                .sorted(Comparator.comparing(ComponentEntity::getName))
-                .forEach(c -> byId.computeIfAbsent(c.getName(), k -> new java.util.ArrayList<>()).add(c));
+        List<String> ids = query == null || query.isBlank()
+                ? componentRepository.findNames(repo.id())
+                : componentRepository.findNames(repo.id(), query.trim());
+        List<String> page = ids.stream().skip(Math.max(skip, 0)).limit(take > 0 ? take : 20).toList();
+        Map<String, List<ComponentEntity>> byId = page.isEmpty()
+                ? Map.of()
+                : componentRepository.findByRepositoryIdAndNameIn(repo.id(), page).stream()
+                        .collect(Collectors.groupingBy(ComponentEntity::getName, TreeMap::new, Collectors.toList()));
 
         ObjectNode root = objectMapper.createObjectNode();
-        root.put("totalHits", byId.size());
+        root.put("totalHits", ids.size());
         ArrayNode data = objectMapper.createArrayNode();
-
-        byId.entrySet().stream()
-                .skip(Math.max(skip, 0))
-                .limit(take > 0 ? take : 20)
-                .forEach(entry -> data.add(searchResult(entry.getKey(), entry.getValue(), repoBase)));
-
+        byId.forEach((id, versions) -> data.add(searchResult(id, versions, repoBase)));
         root.set("data", data);
 
         try {

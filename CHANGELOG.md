@@ -61,6 +61,11 @@
 - Snapshots uploaded in the web UI work with Gradle. Their `maven-metadata.xml` named files that do
   not exist, also for a snapshot deployed by `mvn deploy` before. Upload such a snapshot once more to
   correct it.
+- Large repositories no longer fill the memory. For the index and every project page of a hosted PyPI repository,
+  for the NuGet search, for cleanup policies that keep a number of versions, and for deleting cached files
+  by a pattern, MegaRepo loaded all entries of the repository at once.
+- NuGet search: a term that only matches a version, such as `2.0`, returns the package with all of its
+  versions and the right latest one, not only with those that match.
 
 ## 0.12.0 (2026-12-27)
 

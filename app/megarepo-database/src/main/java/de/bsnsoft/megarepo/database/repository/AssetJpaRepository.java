@@ -26,9 +26,13 @@ public interface AssetJpaRepository extends JpaRepository<AssetEntity, UUID> {
 
     Page<AssetEntity> findByRepositoryId(UUID repositoryId, Pageable pageable);
 
-    List<AssetEntity> findAllByRepositoryId(UUID repositoryId);
-
     Page<AssetEntity> findByComponentId(UUID componentId, Pageable pageable);
+
+    /** The files of all versions of some components. */
+    @Query("SELECT a FROM AssetEntity a JOIN ComponentEntity c ON a.componentId = c.id "
+            + "WHERE c.repositoryId = :repositoryId AND c.name IN :names ORDER BY a.path")
+    List<AssetEntity> findByComponentNames(
+            @Param("repositoryId") UUID repositoryId, @Param("names") Collection<String> names);
 
     long countByRepositoryId(UUID repositoryId);
 

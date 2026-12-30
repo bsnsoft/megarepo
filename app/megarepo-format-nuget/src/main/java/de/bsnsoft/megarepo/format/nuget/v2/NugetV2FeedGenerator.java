@@ -1,5 +1,6 @@
 package de.bsnsoft.megarepo.format.nuget.v2;
 
+import com.google.common.collect.Lists;
 import de.bsnsoft.megarepo.core.format.FormatResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.ContentResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.NotFoundResponse;
@@ -9,7 +10,6 @@ import de.bsnsoft.megarepo.database.entity.ComponentEntity;
 import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
 import de.bsnsoft.megarepo.format.nuget.naming.NugetNames;
-import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Component;
 
 import java.io.ByteArrayInputStream;
@@ -51,6 +51,9 @@ public class NugetV2FeedGenerator {
     private static final String ATOM_CONTENT_TYPE = "application/atom+xml;type=feed;charset=utf-8";
     private static final String ENTRY_CONTENT_TYPE = "application/atom+xml;type=entry;charset=utf-8";
     private static final String METADATA_CONTENT_TYPE = "application/xml;charset=utf-8";
+
+    /** Their versions are in the memory together. */
+    private static final int IDS_AT_ONCE = 500;
 
     private final ComponentJpaRepository componentRepository;
     private final AssetJpaRepository assetRepository;
@@ -127,17 +130,17 @@ public class NugetV2FeedGenerator {
 
     /** {@code GET {feed}/Search()?searchTerm='X'} — search as an Atom feed (latest version per id). */
     public FormatResponse search(RepositoryConfig repo, String searchTerm, String repoBase) {
-        List<ComponentEntity> components = (searchTerm == null || searchTerm.isBlank())
-                ? componentRepository.findByRepositoryId(repo.id(), Pageable.unpaged()).getContent()
-                : componentRepository
-                        .findByRepositoryIdAndFilter(repo.id(), searchTerm.trim(), Pageable.unpaged())
-                        .getContent();
+        List<String> ids = searchTerm == null || searchTerm.isBlank()
+                ? componentRepository.findNames(repo.id())
+                : componentRepository.findNames(repo.id(), searchTerm.trim());
 
         // Keep only the latest version per package id, ordered by id.
         Map<String, ComponentEntity> latestById = new java.util.TreeMap<>();
-        for (ComponentEntity c : components) {
-            latestById.merge(c.getName(), c, (a, b) ->
-                    NugetNames.versionOrder().compare(a.getVersion(), b.getVersion()) >= 0 ? a : b);
+        for (List<String> some : Lists.partition(ids, IDS_AT_ONCE)) {
+            for (ComponentEntity c : componentRepository.findByRepositoryIdAndNameIn(repo.id(), some)) {
+                latestById.merge(c.getName(), c, (a, b) ->
+                        NugetNames.versionOrder().compare(a.getVersion(), b.getVersion()) >= 0 ? a : b);
+            }
         }
 
         return feed(repo, "Search", repoBase, List.copyOf(latestById.values()));

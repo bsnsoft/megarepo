@@ -10,6 +10,7 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -52,6 +53,34 @@ public interface ComponentJpaRepository extends JpaRepository<ComponentEntity, U
             + "WHERE c.repositoryId = :repositoryId AND c.namespace = :namespace AND c.name = :name")
     Set<String> findVersions(
             @Param("repositoryId") UUID repositoryId, @Param("namespace") String namespace, @Param("name") String name);
+
+    /** Each name once, however many versions there are. */
+    @Query("SELECT DISTINCT c.name FROM ComponentEntity c WHERE c.repositoryId = :repositoryId ORDER BY c.name")
+    List<String> findNames(@Param("repositoryId") UUID repositoryId);
+
+    /** The names of those that {@link #findByRepositoryIdAndFilter} finds. */
+    @Query("SELECT DISTINCT c.name FROM ComponentEntity c WHERE c.repositoryId = :repositoryId "
+            + "AND (LOWER(c.name) LIKE LOWER(CONCAT('%', :filter, '%')) "
+            + "OR LOWER(c.namespace) LIKE LOWER(CONCAT('%', :filter, '%')) "
+            + "OR LOWER(c.version) LIKE LOWER(CONCAT('%', :filter, '%'))) ORDER BY c.name")
+    List<String> findNames(@Param("repositoryId") UUID repositoryId, @Param("filter") String filter);
+
+    /** @param pattern a regular expression of PostgreSQL. Upper and lower case are the same */
+    @Query(nativeQuery = true, value = """
+            SELECT DISTINCT name FROM components WHERE repository_id = :repositoryId AND name ~* :pattern
+            """)
+    List<String> findNamesLike(@Param("repositoryId") UUID repositoryId, @Param("pattern") String pattern);
+
+    List<ComponentEntity> findByRepositoryIdAndNameIn(UUID repositoryId, Collection<String> names);
+
+    /** All versions of a component but the {@code keep} that were created last, for every component. */
+    @Query(nativeQuery = true, value = """
+            SELECT id FROM (
+                SELECT id, row_number() OVER (PARTITION BY namespace, name ORDER BY created_at DESC, id) AS position
+                FROM components WHERE repository_id = :repositoryId) AS versions
+            WHERE position > :keep
+            """)
+    Set<UUID> findSurplusVersions(@Param("repositoryId") UUID repositoryId, @Param("keep") int keep);
 
     boolean existsByRepositoryIdAndNamespace(UUID repositoryId, String namespace);
 

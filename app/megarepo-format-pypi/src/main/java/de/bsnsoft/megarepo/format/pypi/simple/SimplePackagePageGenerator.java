@@ -5,16 +5,13 @@ import de.bsnsoft.megarepo.core.format.FormatResponse.ContentResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.NotFoundResponse;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.database.entity.AssetEntity;
-import de.bsnsoft.megarepo.database.entity.ComponentEntity;
 import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.database.repository.ComponentJpaRepository;
 import de.bsnsoft.megarepo.format.pypi.naming.PythonNameNormalizer;
-import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Component;
 
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -40,22 +37,14 @@ public class SimplePackagePageGenerator {
     public FormatResponse generate(RepositoryConfig repo, String packageName) {
         String normalizedName = nameNormalizer.normalize(packageName);
 
-        // Find all components for this repository that match the normalized name
-        var allComponents = componentRepository.findByRepositoryId(repo.id(), Pageable.unpaged());
-        List<ComponentEntity> matchingComponents = allComponents.stream()
-                .filter(c -> nameNormalizer.normalize(c.getName()).equals(normalizedName))
+        List<String> spellings = componentRepository
+                .findNamesLike(repo.id(), nameNormalizer.spellingsOf(normalizedName)).stream()
+                .filter(name -> nameNormalizer.normalize(name).equals(normalizedName))
                 .toList();
-
-        if (matchingComponents.isEmpty()) {
+        if (spellings.isEmpty()) {
             return new NotFoundResponse("Package not found: " + packageName);
         }
-
-        // Collect all assets for the matching components
-        List<AssetEntity> assets = new ArrayList<>();
-        for (ComponentEntity component : matchingComponents) {
-            var componentAssets = assetRepository.findByComponentId(component.getId(), Pageable.unpaged());
-            assets.addAll(componentAssets.getContent());
-        }
+        List<AssetEntity> assets = assetRepository.findByComponentNames(repo.id(), spellings);
 
         var html = new StringBuilder();
         html.append("<!DOCTYPE html>\n<html><body>\n");
