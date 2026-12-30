@@ -27,7 +27,6 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.net.URI;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -95,7 +94,7 @@ public class CleanupPolicyController {
 
         var saved = cleanupPolicyRepository.saveAndFlush(entity);
         repositoryIds.ifPresent(ids -> assignments.replace(saved.getName(), ids));
-        return ResponseEntity.created(URI.create("/api/v1/cleanup-policies/" + saved.getName()))
+        return ResponseEntity.created(CreatedAt.of("/api/v1/cleanup-policies", saved.getName()))
                 .body(toXO(saved));
     }
 
@@ -214,10 +213,9 @@ public class CleanupPolicyController {
     }
 
     private AssetXO toAssetXO(AssetEntity asset, RepositoryEntity repo) {
-        String downloadUrl = "/repository/" + repo.getName() + "/" + asset.getPath();
         return new AssetXO(
                 asset.getId(),
-                downloadUrl,
+                AssetXO.downloadUrl(repo.getName(), asset.getPath()),
                 asset.getPath(),
                 repo.getName(),
                 asset.getFormat(),

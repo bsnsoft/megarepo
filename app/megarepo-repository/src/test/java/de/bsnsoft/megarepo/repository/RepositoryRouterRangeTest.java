@@ -11,6 +11,7 @@ import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfigService;
 import de.bsnsoft.megarepo.core.repository.RepositoryType;
 import de.bsnsoft.megarepo.core.security.CallerPermissions;
+import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.repository.firewall.FirewallBlockProperties;
 import de.bsnsoft.megarepo.repository.firewall.FirewallDownloadObserver;
 import de.bsnsoft.megarepo.repository.firewall.FirewallEnforcementService;
@@ -65,7 +66,8 @@ class RepositoryRouterRangeTest {
         router = new RepositoryRouter(
                 repositories, formats, mock(GroupHandler.class), auditService, mock(ActivityBroadcaster.class),
                 nvdFirewall, mock(FirewallDownloadObserver.class), mock(FirewallEnforcementService.class),
-                FirewallBlockProperties.defaults(), mock(RoutingRules.class), mock(CallerPermissions.class));
+                FirewallBlockProperties.defaults(), mock(RoutingRules.class), mock(CallerPermissions.class),
+                new HostedPaths(mock(AssetJpaRepository.class)));
         var user = new TestingAuthenticationToken("user", "password", "ROLE_USER");
         SecurityContextHolder.getContext().setAuthentication(user);
     }

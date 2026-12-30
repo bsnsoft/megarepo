@@ -25,6 +25,7 @@ import de.bsnsoft.megarepo.format.docker.DockerUploads;
 import de.bsnsoft.megarepo.repository.ActivityBroadcaster;
 import de.bsnsoft.megarepo.repository.AuditService;
 import de.bsnsoft.megarepo.repository.DownloadTracker;
+import de.bsnsoft.megarepo.repository.HostedPaths;
 import de.bsnsoft.megarepo.repository.RepositoryRouter;
 import de.bsnsoft.megarepo.repository.assets.AssetRows;
 import de.bsnsoft.megarepo.repository.assets.AssetStore;
@@ -654,7 +655,8 @@ class AnonymousAccessAuthorizationTest {
                     mock(FirewallEnforcementService.class),
                     mock(FirewallBlockProperties.class),
                     mock(RoutingRules.class),
-                    mock(CallerPermissions.class));
+                    mock(CallerPermissions.class),
+                    new HostedPaths(mock(AssetJpaRepository.class)));
         }
 
         @Bean

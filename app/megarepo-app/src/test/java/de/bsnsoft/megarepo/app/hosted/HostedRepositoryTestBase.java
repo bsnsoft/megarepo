@@ -232,7 +232,7 @@ public abstract class HostedRepositoryTestBase {
         }
     }
 
-    private static String authorization() {
+    protected static String authorization() {
         return "Basic " + Base64.getEncoder()
                 .encodeToString(("admin:" + ADMIN_PASSWORD).getBytes(StandardCharsets.UTF_8));
     }

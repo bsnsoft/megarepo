@@ -19,9 +19,15 @@ that run fails, the finding is in a dependency of the release: publish a new ver
 
 - [ ] Full local build green: `cd app && ./gradlew build`
       (integration tests need a Postgres — see [deployment.md](deployment.md))
-- [ ] **CI on `main` is green.** The `package` job only runs after `build` and
-      `test`; while `test` is red nothing is published, and `:latest` silently
-      keeps pointing at the last green commit.
+- [ ] **CI on `main` is green.** The `package` job only runs after `build`, `test`,
+      `integration` and `clients`; while one of them is red nothing is published, and
+      `:latest` silently keeps pointing at the last green commit.
+- [ ] The last weekly run is green, too: `clients-weekly` has the largest layers and the
+      proxies for the public registries
+      ([what it tests](../test-projects/clients/README.md))
+- [ ] The job `kubernetes` is green as well (nothing waits for it), and so is the last run of the
+      workflow *Environments*: S3 servers, several instances, the rest of the Helm chart. Start it by hand
+      if it is older than the last change to one of them
 - [ ] `test-projects/load-test/soak.py` over two hours: nothing lost, no errors outside of the
       disturbances, memory and response times as [documented](admin-guide.md#sizing)
       ([instructions](../test-projects/load-test/README.md))

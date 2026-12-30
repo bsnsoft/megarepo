@@ -254,8 +254,10 @@ class S3BlobStoreTest {
         verify(visitor).foreign("other-store/" + uuid1 + ".bytes", 7);
         verify(visitor).foreign("report.pdf", 7);
         verifyNoMoreInteractions(visitor);
-        verify(s3Client).deleteObject(
-                DeleteObjectRequest.builder().bucket("test-bucket").key("prefix/" + uuid3 + ".properties").build());
+        var deleted = ArgumentCaptor.forClass(DeleteObjectRequest.class);
+        verify(s3Client).deleteObject(deleted.capture());
+        assertEquals("test-bucket", deleted.getValue().bucket());
+        assertEquals("prefix/" + uuid3 + ".properties", deleted.getValue().key());
     }
 
     @Test

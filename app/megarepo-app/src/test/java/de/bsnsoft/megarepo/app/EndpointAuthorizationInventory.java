@@ -704,7 +704,7 @@ final class EndpointAuthorizationInventory {
                     Enforced.DELETE_SETTINGS,
                     "Deleting a repository. Verb-precise because create and update on the same path are the "
                             + "most heavily documented writes in the project — admin-guide.md, the migration "
-                            + "guide, test-projects/setup.sh, the upgrade and docker test scripts, two k6 "
+                            + "guide, the upgrade test, two k6 "
                             + "scenarios — and a customer who followed the migration guide has them in a "
                             + "bootstrap job. Deleting a repository appears in no recipe anywhere."),
             adminOnly(

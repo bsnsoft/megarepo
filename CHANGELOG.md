@@ -2,7 +2,46 @@
 
 ## Unreleased
 
+Every pull request now runs MegaRepo with the clients themselves: Docker with both of its image stores,
+containerd, Podman, Buildah, Skopeo, crane, Helm, npm, pnpm, Yarn, Maven 3 and 4, Gradle, pip, twine, uv and
+`dotnet`, see [test-projects/clients](test-projects/clients/README.md). That is how most of what follows was found.
+
+### Security
+- **The checksums of a PyPI index reach the client** — a proxy dropped them from the links. pip compares
+  a file with them, and uv writes them into its lock file.
+- **Helm chart: no default password for the database** — a new installation gets a random one, which upgrades keep.
+  An existing installation keeps its own, also `megarepo`; the
+  [upgrade guide](docs/upgrade-guide.md#helm-postgresql-is-the-official-image) says how to change it.
+- **Helm chart: fewer rights** — MegaRepo and PostgreSQL run in namespaces with the pod security standard
+  `restricted`: not as root, without privileges, MegaRepo with a read-only file system, and without a token
+  for the API of Kubernetes.
+- **No default password for the database in the Compose file for developers** — `app/docker-compose.yml`
+  generates a random one for a new database and keeps it; an existing database keeps its password. The
+  port of the database can only be reached from the machine itself. The examples in the documentation do
+  not contain a password any more.
+- **An account that is disabled or has expired in Active Directory loses its open sessions** — it could
+  not log in any more, but a session that was open went on for up to 30 days as long as it was still in
+  its groups. Other directories behave as before.
+- **A deleted account loses its sessions also where the search starts at the root of the domain** — Active
+  Directory adds references to other servers to such a search. MegaRepo took them for an error, so
+  the sessions went on for 24 hours, with all roles.
+- **pip does not download past MegaRepo after a failure of the database** — if the database was away while an
+  index page of a PyPI proxy was being fetched, the page was cached with the links of the upstream. Until
+  it expired (5 minutes by default), pip fetched packages from there directly, past the firewall, or not
+  at all in a closed network. Such a page is neither cached nor served now; pip gets the expired
+  one or an error, and tries again.
+
 ### Added
+- **Build tools say why they are refused** — an answer 401 for a repository was a web page or had no text at
+  all. It now says whether the login is missing or wrong, as a missing permission has said since 0.12.0. NuGet
+  prints the reason of every refused push, such as a version that exists already; before, it was a number.
+  And after a wrong password, a large file does not end with "broken pipe" any more, unless sending it takes
+  longer than 30 seconds.
+- **More lines to paste** — the web UI has them for Yarn 2 and later.
+- **Active Directory, step by step** — the [admin guide](docs/admin-guide.md#active-directory) says how to
+  set it up, a button in *Security → LDAP* fills in the settings, and *Verify* looks for users and
+  groups and says what is wrong. It only tried the login so far. All of it is tested against a domain
+  controller of Samba now.
 - **Components without files can be deleted all at once** — versions before 0.12.0 left them in the lists and
   in the search when the last file of a component was deleted. If there are any, *System → Missing Content*
   shows them, with a button to delete them (`GET` and `DELETE /api/v1/admin/empty-components`). Nothing
@@ -20,14 +59,75 @@
   and downloads can finish. Docker's default of 10 seconds broke them off. If you have your own Compose
   file, add `stop_grace_period: 1m`.
 
-### Security
-- **pip does not download past MegaRepo after a failure of the database** — if the database was away while an
-  index page of a PyPI proxy was being fetched, the page was cached with the links of the upstream. Until
-  it expired (5 minutes by default), pip fetched packages from there directly, past the firewall, or not
-  at all in a closed network. Such a page is neither cached nor served now; pip gets the expired
-  one or an error, and tries again.
-
 ### Fixed
+- **`docker push` works with every Docker** — it ended with "unauthorized" for Docker 28 and older and for
+  a Docker 29 that was upgraded from one, because uploads were continued at an address for which Docker does
+  not send its login. Docker 29 in a new installation has another image store and was not affected. If
+  repositories have a host name of their own, the reverse proxy needs a line for the same reason, see
+  [More Than One Docker Repository](docs/nginx-docker-proxy.md#more-than-one-docker-repository).
+- **`mvn deploy` works with Maven 3.10 and 4** — deploying a new artifact failed with 404, because these
+  versions took the page of a file that does not exist for a failure.
+- **Docker groups work while Docker Hub is down** — Docker 29 could not pull images that MegaRepo has, neither
+  hosted nor cached ones, because it also asks for their signatures. A push through a group failed after
+  30 seconds if the upstream did not answer at all, and with crane also if it refused the connection.
+- **PyPI proxies for other indexes than pypi.org** — pip found the versions and then got 404 for the file, for
+  example from Nexus, Artifactory, devpi, pypiserver or PyTorch.
+- **Files with spaces, umlauts or a plus sign in their name** — what was uploaded through the web UI or the
+  REST API could not be downloaded. And a version such as `1.0+build.5` existed twice, because Gradle writes the plus
+  sign differently from Maven. Files that are already stored keep their address.
+- **Lines to paste that did not work** — the login for npm on Linux with a long password; `dotnet nuget push`
+  while anonymous access is off, for which an API key is not enough, and passwords with characters such as `$`;
+  and those for Yarn, which since version 2 has a file of its own. In the guides, NuGet and Gradle over plain http.
+- **Builds that depend on a SNAPSHOT** did not find it with the `settings.xml` of the README, the web UI and the
+  migration guide: Maven has to be told to look for snapshots. The lines contain that now.
+- **The nginx configuration for Docker** also works on ports other than 443, and the
+  [migration guide](docs/migration-from-nexus.md) no longer tells Docker to use the port without TLS.
+- **The Helm chart can be installed again** — the image of PostgreSQL that it used has been withdrawn, so a new
+  installation did not start, and an existing one only as long as its node still had the image. The chart uses the
+  official image of PostgreSQL 17 now and takes over the data of the old one.
+- **Helm chart, releases without "megarepo" in their name** looked for the database under a name that did not exist.
+- **Helm chart: a database that is away for a while** made Kubernetes restart MegaRepo again and again. The pod gets
+  no requests until the database is back now, and goes on by itself. The first start and a long migration have 30 minutes.
+- **Helm chart: `helm uninstall` leaves the volume with the artifacts**, as it always left that of the database.
+- **Helm chart: more than one replica** is refused where they could not share their volume.
+- **A first start that is interrupted** after the first default repositories, by a full disk for example, left the
+  others out for good. They are created together or not at all now.
+- **Several instances on one database** — two that were started at the same time on an empty database could
+  both create the default repositories, and one of them failed. A blob store that was created on one instance could
+  not be used on the others until they were restarted.
+- **The user MegaRepo runs as in the image has a fixed number**, 101. It was the next free one, and in the image
+  of 0.11.0 it was another one than before, so that nothing could be uploaded after an upgrade from 0.10.0-beta. The
+  log has the reason and the way out now, see the
+  [upgrade guide](docs/upgrade-guide.md#files-belong-to-another-user).
+- **An S3 bucket that cannot be used** was accepted for a new blob store, and the first upload failed. MegaRepo
+  stores, reads and deletes a small object now before it creates the blob store, and says what is wrong.
+- **An S3 server that hangs** held every request for one and a half minutes, and with that the threads
+  for all other repositories. They are answered with 500 after about half a minute now.
+- **Active Directory from the root of the domain** — for the same reason nobody could log in when the
+  groups were searched for (*Static*), and every wrong name left a warning in the log.
+- **People and groups with special characters in Active Directory** — somebody whose full name contains
+  a slash, a quotation mark or a backslash could not log in, and a group with a comma in its name did not
+  give its role.
+- **Groups of an account with more than 1,500 of them** are read to the end; the roles used to stay as they
+  were.
+- **An LDAP base DN that is left empty** counts as the search base. The form said so by its examples, and
+  filled in `ou=users`, with which nothing was found.
+- **Roles, LDAP servers, users, cleanup policies and routing rules with a space in their name** were created
+  and answered with 400.
+- **A certificate of your own authority for another host name** was reported as one of an unknown authority.
+- **Garage and other S3 servers** — a blob store on Garage could be created, but every upload was
+  answered with 500: it refuses the signed chunks in which the client of Amazon sends content over
+  `http`. For blob stores with an `endpoint`, MegaRepo sends content in one piece now, with the
+  checksums in the headers, as every server that speaks S3 can read it.
+- **Repository firewall, if the clocks of MegaRepo and its database differ** — what was published right after the
+  firewall had been switched on, for as long as the clock of the database was behind, counted as stored before,
+  and was never blocked.
+- **Blocked paths of a proxy repository** — a list that was changed together with the other settings of the
+  repository, or by another instance, took effect after the next restart only.
+- **The license is still there after an update of the container** — it was stored beside the program, which is
+  not on a volume. It is in the data directory now. One that is still in the old place counts as before.
+- **More than 50 downloads at once from S3** — the next ones waited for ten seconds and were answered
+  with 500.
 - **Deleted versions are no longer offered to Maven** — `maven-metadata.xml` went on listing them,
   whether they were deleted by a cleanup policy, in the web UI or through the API. A build with a
   version range or `LATEST` chose such a version and failed. This also applies to versions that were

@@ -1,32 +1,29 @@
 package de.bsnsoft.megarepo.app.setup;
 
 import de.bsnsoft.megarepo.core.repository.WritePolicy;
-import de.bsnsoft.megarepo.core.storage.BlobRef;
 import de.bsnsoft.megarepo.core.storage.BlobStoreType;
 import de.bsnsoft.megarepo.database.entity.BlobStoreEntity;
 import de.bsnsoft.megarepo.database.entity.GroupMemberEntity;
 import de.bsnsoft.megarepo.database.entity.RepositoryEntity;
-import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.database.repository.BlobStoreJpaRepository;
 import de.bsnsoft.megarepo.database.repository.GroupMemberJpaRepository;
 import de.bsnsoft.megarepo.database.repository.RepositoryJpaRepository;
 import de.bsnsoft.megarepo.storage.BlobStoreManager;
 import de.bsnsoft.megarepo.storage.file.BlobStoreDirectories;
-import de.bsnsoft.megarepo.storage.file.BlobStoreDirectories.Location;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.boot.web.server.servlet.context.ServletWebServerApplicationContext;
 import org.springframework.core.env.Environment;
-import org.springframework.data.domain.Limit;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionOperations;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -42,33 +39,39 @@ public class FirstRunSetup implements ApplicationRunner {
     /** Set by every Compose file before 0.11.0. Nothing ever stored files there. */
     private static final String REMOVED_SETTING = "megarepo.blob-stores.default-path";
 
-    /** Enough to tell a directory in use from an old copy of it. */
-    private static final int BLOBS_TO_LOOK_FOR = 200;
+    /** For {@code pg_advisory_xact_lock}. Any number, as long as nothing else uses it. */
+    private static final long FIRST_RUN_LOCK = 0x6D65_6761_7265_706FL; // "megarepo"
 
+    private final BlobStoreSettings blobStoreSettings;
     private final BlobStoreManager blobStoreManager;
     private final BlobStoreDirectories blobStoreDirectories;
     private final BlobStoreJpaRepository blobStoreJpaRepository;
-    private final AssetJpaRepository assetJpaRepository;
     private final RepositoryJpaRepository repositoryJpaRepository;
     private final GroupMemberJpaRepository groupMemberJpaRepository;
+    private final TransactionOperations transaction;
+    private final JdbcTemplate jdbc;
     private final ServletWebServerApplicationContext webServerContext;
     private final Environment environment;
 
     public FirstRunSetup(
+            BlobStoreSettings blobStoreSettings,
             BlobStoreManager blobStoreManager,
             BlobStoreDirectories blobStoreDirectories,
             BlobStoreJpaRepository blobStoreJpaRepository,
-            AssetJpaRepository assetJpaRepository,
             RepositoryJpaRepository repositoryJpaRepository,
             GroupMemberJpaRepository groupMemberJpaRepository,
+            TransactionOperations transaction,
+            JdbcTemplate jdbc,
             ServletWebServerApplicationContext webServerContext,
             Environment environment) {
+        this.blobStoreSettings = blobStoreSettings;
         this.blobStoreManager = blobStoreManager;
         this.blobStoreDirectories = blobStoreDirectories;
         this.blobStoreJpaRepository = blobStoreJpaRepository;
-        this.assetJpaRepository = assetJpaRepository;
         this.repositoryJpaRepository = repositoryJpaRepository;
         this.groupMemberJpaRepository = groupMemberJpaRepository;
+        this.transaction = transaction;
+        this.jdbc = jdbc;
         this.webServerContext = webServerContext;
         this.environment = environment;
     }
@@ -77,47 +80,49 @@ public class FirstRunSetup implements ApplicationRunner {
     public void run(ApplicationArguments args) {
         initializeBlobStores();
         warnAboutRemovedSetting();
-        initializeDefaultRepositories();
+        // Together or not at all: what is there is never completed later. And by one instance only.
+        transaction.executeWithoutResult(status -> initializeDefaultRepositories());
+        reportUnwritableDirectories();
 
         int port = webServerContext.getWebServer().getPort();
         log.info("MegaRepo started on port {}", port);
     }
 
     private void initializeBlobStores() {
-        List<BlobStoreEntity> entities = blobStoreJpaRepository.findAll();
-        log.info("Initializing {} blob store(s) from database, data directory {}",
-                entities.size(), blobStoreDirectories.dataDirectory());
-
+        log.info("Initializing the blob stores from the database, data directory {}", blobStoreDirectories.dataDirectory());
         createDataDirectory();
-
-        List<String> elsewhere = new ArrayList<>();
-        for (BlobStoreEntity entity : entities) {
-            String name = entity.getName();
-            try {
-                BlobStoreType type = BlobStoreType.valueOf(entity.getType().toUpperCase());
-                Map<String, Object> config = new HashMap<>(entity.getConfig());
-                if (type == BlobStoreType.FILE) {
-                    Location location = blobStoreDirectories.locate(
-                            (String) config.get("path"), () -> newestBlobIds(name, BLOBS_TO_LOOK_FOR));
-                    config.put("path", location.path().toString());
-                    if (location.isElsewhere()) {
-                        elsewhere.add("%n  %s: %s instead of %s".formatted(name, location.path(), location.expected()));
-                    }
-                }
-                blobStoreManager.create(name, type, config);
-                log.info("Initialized blob store '{}' (type={}{})", name, entity.getType(),
-                        blobStoreManager.directory(name).map(directory -> ", directory=" + directory).orElse(""));
-                warnIfFilesAreMissing(name);
-            } catch (Exception e) {
-                log.error("Failed to initialize blob store '{}': {}", name, e.getMessage(), e);
-            }
-        }
+        List<String> elsewhere = blobStoreSettings.loadAll();
         if (!elsewhere.isEmpty()) {
             log.warn("""
                     {} blob store(s) are not in the data directory {}, but in the working directory, where \
                     versions before 0.11.0 put them. They are used where they are, nothing is lost. Include \
                     them in your backup. To move them, stop MegaRepo and move the directories:{}""",
                     elsewhere.size(), blobStoreDirectories.dataDirectory(), String.join("", elsewhere));
+        }
+    }
+
+    /** Downloads work, so without this the first failed upload would be the first to say so. */
+    private void reportUnwritableDirectories() {
+        List<String> unwritable = blobStoreManager.list().stream()
+                .flatMap(blobStore -> blobStoreManager.directory(blobStore.getName()).stream())
+                .filter(directory -> !Files.isWritable(directory))
+                .map(directory -> "%n  %s belongs to user %s".formatted(directory, ownerOf(directory)))
+                .toList();
+        if (!unwritable.isEmpty()) {
+            log.error("""
+                    Nothing can be uploaded: MegaRepo runs as user {} and must not write to {} director(ies). In \
+                    Docker this happens after an upgrade from 0.10.0 or older, see "Files Belong to Another \
+                    User" in docs/upgrade-guide.md.{}""",
+                    ownerOf(Path.of("/proc/self")), unwritable.size(), String.join("", unwritable));
+        }
+    }
+
+    /** By its number, because the name means somebody else in another container. */
+    private static String ownerOf(Path path) {
+        try {
+            return String.valueOf(Files.getAttribute(path, "unix:uid"));
+        } catch (IOException | RuntimeException e) {
+            return "?";
         }
     }
 
@@ -144,29 +149,13 @@ public class FirstRunSetup implements ApplicationRunner {
                         REMOVED_SETTING, configured, directory));
     }
 
-    /** The usual reasons are another working directory, or a restored database without its files. */
-    private void warnIfFilesAreMissing(String blobStore) {
-        blobStoreManager.directory(blobStore)
-                .filter(directory -> !BlobStoreDirectories.hasBlobs(directory))
-                .filter(directory -> !newestBlobIds(blobStore, 1).isEmpty())
-                .ifPresent(directory -> log.warn(
-                        "Blob store '{}' is empty, but the database lists artifacts in it, which cannot be "
-                                + "downloaded. Expected the files in {}. Check megarepo.data-directory and the "
-                                + "volume mounted there.",
-                        blobStore, directory));
-    }
-
-    private List<String> newestBlobIds(String blobStore, int limit) {
-        return assetJpaRepository.findNewestBlobRefs(blobStore, Limit.of(limit)).stream()
-                .map(BlobRef::parse)
-                .filter(ref -> ref.blobStoreName().equals(blobStore))
-                .map(BlobRef::blobId)
-                .toList();
-    }
-
     private void initializeDefaultRepositories() {
         if (repositoryJpaRepository.count() > 0) {
             return;
+        }
+        jdbc.query("SELECT pg_advisory_xact_lock(?)", row -> {}, FIRST_RUN_LOCK);
+        if (repositoryJpaRepository.count() > 0) {
+            return; // Another instance has been faster.
         }
 
         log.info("No repositories found — creating default repositories");

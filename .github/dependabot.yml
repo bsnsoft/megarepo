@@ -43,6 +43,46 @@ updates:
       - dependency-name: eclipse-temurin
         update-types: [version-update:semver-major]
 
+  # Die Werkzeuge, mit denen test-projects/clients MegaRepo benutzt. Ob MegaRepo mit den neuen
+  # Versionen zurechtkommt, zeigt die CI des Pull Requests.
+  - package-ecosystem: docker
+    directory: /test-projects/clients
+    schedule:
+      interval: weekly
+      day: saturday
+    groups:
+      clients-images:
+        patterns: ["*"]
+    labels: [dependencies, docker]
+    ignore:
+      # Von diesen werden mehrere Hauptversionen getestet. Eine neue kommt von Hand dazu.
+      - dependency-name: "alpine/helm"
+        update-types: [version-update:semver-major]
+      - dependency-name: "maven"
+        update-types: [version-update:semver-major]
+      - dependency-name: "*dotnet/sdk"
+        update-types: [version-update:semver-major]
+      # Bleibt die älteste, die laut Dokumentation unterstützt wird.
+      - dependency-name: "postgres"
+        update-types: [version-update:semver-major]
+
+  - package-ecosystem: npm
+    directory: /test-projects/clients
+    schedule:
+      interval: weekly
+      day: saturday
+    groups:
+      clients-npm:
+        patterns: ["*"]
+    labels: [dependencies, npm]
+
+  - package-ecosystem: pip
+    directory: /test-projects/clients
+    schedule:
+      interval: weekly
+      day: saturday
+    labels: [dependencies]
+
   - package-ecosystem: github-actions
     directory: /
     schedule:

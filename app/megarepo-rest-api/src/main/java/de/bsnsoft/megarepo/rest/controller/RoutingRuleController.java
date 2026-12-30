@@ -19,7 +19,6 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.net.URI;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -67,7 +66,7 @@ public class RoutingRuleController {
 
         var saved = routingRuleRepository.save(entity);
         routingRules.refresh();
-        return ResponseEntity.created(URI.create("/api/v1/routing-rules/" + saved.getName()))
+        return ResponseEntity.created(CreatedAt.of("/api/v1/routing-rules", saved.getName()))
                 .body(toXO(saved, Map.of()));
     }
 

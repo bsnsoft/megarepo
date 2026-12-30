@@ -153,7 +153,7 @@ megarepo-app ....................... Spring Boot assembly (main class, fat JAR)
   +-- megarepo-format-raw ......... Raw (generic) format plugin
   |
   +-- megarepo-bom ................ Bill of Materials (version alignment)
-  +-- megarepo-integration-tests .. Testcontainers + Playwright E2E
+  +-- megarepo-integration-tests .. Testcontainers
 ```
 
 ### 5.2 Actual Dependency Graph
@@ -489,9 +489,9 @@ Client            SearchController      SearchService         PostgreSQL
 |  |    megarepo container                          |    |
 |  |    Resources: 256Mi-1Gi RAM, 250m-1000m CPU    |    |
 |  |    PVC: 20Gi (blob storage)                    |    |
-|  |    Probes: liveness (60s), readiness (30s)     |    |
+|  |    Probes: startup, liveness, readiness        |    |
 |  |                                                |    |
-|  |  StatefulSet (Bitnami PostgreSQL subchart)     |    |
+|  |  StatefulSet (PostgreSQL 17, Bitnami subchart) |    |
 |  |    PVC: 8Gi                                    |    |
 |  |                                                |    |
 |  +------------------------------------------------+    |
@@ -673,16 +673,15 @@ Asset/Component long-term. Estimated effort: 3-5 days.
 
 ### Risk 3: Single-Instance Architecture (MEDIUM)
 
-**What**: MegaRepo is designed as a single-process application. No clustering,
-no shared-nothing architecture, no distributed blob locking.
+**What**: MegaRepo is mostly run as one process, and the database is one in any case.
 
-**Impact**: Vertical scaling only. If the instance goes down, artifact serving stops.
-Not suitable for large enterprises (100+ developers with HA requirements).
+**Impact**: If the instance goes down, artifact serving stops until it is restarted.
 
-**Mitigation**: Acceptable for target market (small teams). PostgreSQL provides
-data durability. S3 blob store enables stateless-ish operation. If HA becomes a
-requirement: add read replicas + load balancer for GET traffic, use S3 as shared
-blob store. This is a future concern, not a current blocker.
+**Mitigation**: PostgreSQL provides data durability. Two instances can work with one
+database and shared storage, see "Several Instances" in the admin guide: tasks run on
+one of them, and changes reach the other within 30 seconds. An upload of a Docker layer
+is in the memory of one instance, so the load balancer has to keep a client on it, and
+an upgrade stops all of them.
 
 ### Risk 4: Proxy Fetch Thundering Herd (MEDIUM)
 

@@ -100,10 +100,9 @@ public class AssetController {
     }
 
     private AssetXO toXO(AssetEntity asset, RepositoryEntity repo) {
-        String downloadUrl = "/repository/" + repo.getName() + "/" + asset.getPath();
         return new AssetXO(
                 asset.getId(),
-                downloadUrl,
+                AssetXO.downloadUrl(repo.getName(), asset.getPath()),
                 asset.getPath(),
                 repo.getName(),
                 asset.getFormat(),

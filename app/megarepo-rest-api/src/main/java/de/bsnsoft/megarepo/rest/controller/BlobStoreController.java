@@ -116,6 +116,12 @@ public class BlobStoreController {
         if (request.prefix() != null && !request.prefix().isBlank()) {
             config.put("prefix", request.prefix());
         }
+        try {
+            blobStoreManager.tryS3(config);
+        } catch (RuntimeException e) {
+            log.warn("The S3 blob store '{}' was not created, because its bucket cannot be used", request.name(), e);
+            throw new ValidationException("The bucket '%s' cannot be used: %s".formatted(request.bucket(), e.getMessage()));
+        }
         entity.setConfig(config);
 
         Instant now = Instant.now();

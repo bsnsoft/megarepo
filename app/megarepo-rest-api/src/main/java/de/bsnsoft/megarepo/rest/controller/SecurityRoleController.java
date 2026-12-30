@@ -16,7 +16,6 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.net.URI;
 import java.util.HashSet;
 import java.util.List;
 
@@ -44,7 +43,7 @@ public class SecurityRoleController {
                 request.description(),
                 new HashSet<>(request.privileges()),
                 new HashSet<>(request.roles()));
-        return ResponseEntity.created(URI.create("/api/v1/security/roles/" + entity.getId()))
+        return ResponseEntity.created(CreatedAt.of("/api/v1/security/roles", entity.getId()))
                 .body(toXO(entity));
     }
 

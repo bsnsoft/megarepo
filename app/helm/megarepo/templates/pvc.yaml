@@ -5,6 +5,10 @@ metadata:
   name: {{ include "megarepo.fullname" . }}-data
   labels:
     {{- include "megarepo.labels" . | nindent 4 }}
+  annotations:
+    # "helm uninstall" leaves the volume of the database as well, and neither is of use without the other.
+    # An installation with the same name takes both over again.
+    helm.sh/resource-policy: keep
 spec:
   accessModes:
     - {{ .Values.persistence.accessMode }}

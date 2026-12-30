@@ -227,7 +227,7 @@ class SecurityAdminAuthorizationTest {
         verify(ldapServerService, never()).update(any(), any());
         verify(ldapServerService, never()).delete(any());
         verify(ldapServerService, never()).changeOrder(any());
-        verify(ldapServerService, never()).verifyConnection(any());
+        verify(ldapServerService, never()).verify(any());
     }
 
     /**

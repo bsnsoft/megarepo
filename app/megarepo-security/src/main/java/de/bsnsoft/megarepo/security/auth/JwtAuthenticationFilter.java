@@ -25,7 +25,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
      * {@code Authorization: Bearer}, just delivered in the header the
      * NuGet client uses.
      */
-    private static final String NUGET_API_KEY_HEADER = "X-NuGet-ApiKey";
+    static final String NUGET_API_KEY_HEADER = "X-NuGet-ApiKey";
 
     private final AccessTokens accessTokens;
 

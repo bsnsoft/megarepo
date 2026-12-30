@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import de.bsnsoft.megarepo.core.format.FormatResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.ContentResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.ErrorResponse;
+import de.bsnsoft.megarepo.core.format.FormatResponse.ErrorResponseWithHeaders;
 import de.bsnsoft.megarepo.core.format.FormatResponse.NotFoundResponse;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.core.repository.RepositoryType;
@@ -170,7 +171,7 @@ class NugetRequestHandlerTest {
     @Test
     void hostedPut_wrongPath_returns400() {
         FormatResponse response = handler.handleHostedPut(HOSTED, "v3-flatcontainer/x/1.0.0/x.nupkg", request);
-        ErrorResponse error = assertInstanceOf(ErrorResponse.class, response);
+        ErrorResponseWithHeaders error = assertInstanceOf(ErrorResponseWithHeaders.class, response);
         assertEquals(400, error.statusCode());
     }
 

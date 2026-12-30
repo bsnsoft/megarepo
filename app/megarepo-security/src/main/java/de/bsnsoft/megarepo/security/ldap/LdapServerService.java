@@ -106,8 +106,7 @@ public class LdapServerService {
         }
     }
 
-    public boolean verifyConnection(String name) {
-        LdapServerEntity entity = findByName(name);
-        return ldapAuthenticationService.verifyConnection(entity);
+    public LdapAuthenticationService.Verification verify(String name) {
+        return ldapAuthenticationService.verify(findByName(name));
     }
 }

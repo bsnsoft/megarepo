@@ -410,7 +410,7 @@ class RepositoryPermissionsEndToEndTest extends HostedRepositoryTestBase {
                 new Case("PUT", "/repository/nm-all-raw/a.txt", file, "400", true),
                 new Case("PUT", "/repository/nm-all-npm/pkg", npm, "400", true),
                 new Case("PUT", "/repository/nm-all-maven2/org/x/1/x-1.pom", file, "400", true),
-                new Case("PUT", "/repository/nm-all-nuget/api/v2/package", nupkg("Pkg", "1.0.0"), "409", false),
+                new Case("PUT", "/repository/nm-all-nuget/api/v2/package", nupkg("Pkg", "1.0.0"), "409", true),
                 new Case("PUT", tag, manifest("two").getBytes(StandardCharsets.UTF_8), "400", true),
                 new Case("PUT", "/repository/nm-releases/org/x/1-SNAPSHOT/x-1-SNAPSHOT.jar", file, "400", false),
                 new Case("POST", "/repository/nm-closed/v2/app/blobs/uploads/", file, "400", true))) {

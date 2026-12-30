@@ -19,7 +19,6 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.net.URI;
 import java.security.Principal;
 import java.util.HashSet;
 import java.util.List;
@@ -58,7 +57,7 @@ public class SecurityUserController {
                 request.password(),
                 request.status(),
                 new HashSet<>(request.roles()));
-        return ResponseEntity.created(URI.create("/api/v1/security/users/" + entity.getUserId()))
+        return ResponseEntity.created(CreatedAt.of("/api/v1/security/users", entity.getUserId()))
                 .body(toXO(entity));
     }
 

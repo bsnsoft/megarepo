@@ -26,7 +26,7 @@ Affordable artifact repository manager by [bsnsoft.de](https://bsnsoft.de). A So
 ## Quick Start
 
 ```bash
-cp .env.example .env     # then set POSTGRES_PASSWORD in it
+echo "POSTGRES_PASSWORD=$(openssl rand -hex 24)" > .env     # more settings: .env.example
 docker compose -f docker-compose.prod.yml up -d
 ```
 
@@ -65,6 +65,23 @@ Add the following to your `~/.m2/settings.xml`:
       <url>http://localhost:8080/repository/my-maven-group/</url>
     </mirror>
   </mirrors>
+
+  <!-- Without this, Maven does not even ask for SNAPSHOT versions -->
+  <profiles>
+    <profile>
+      <id>snapshots</id>
+      <repositories>
+        <repository>
+          <id>central</id>
+          <url>https://repo.maven.apache.org/maven2</url>
+          <snapshots><enabled>true</enabled></snapshots>
+        </repository>
+      </repositories>
+    </profile>
+  </profiles>
+  <activeProfiles>
+    <activeProfile>snapshots</activeProfile>
+  </activeProfiles>
 </settings>
 ```
 
@@ -160,7 +177,7 @@ Requires Java 21 and Docker (for integration tests with Testcontainers).
 ./gradlew build
 
 # Run locally (start PostgreSQL first)
-docker compose up db -d
+POSTGRES_PASSWORD=megarepo docker compose up db -d     # the default of application.yml
 ./gradlew :megarepo-app:bootRun
 
 # Run full stack via Docker Compose

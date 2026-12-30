@@ -363,7 +363,6 @@ class OperationalAdminAuthorizationTest {
                 .andExpect(status().isForbidden());
 
         verify(blacklistService, never()).getBlacklistPatterns(any());
-        verify(blacklistService, never()).invalidateCache(any());
         verify(repositoryRepo, never()).save(any());
     }
 

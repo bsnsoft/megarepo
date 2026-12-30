@@ -43,7 +43,7 @@ import java.util.UUID;
 
 /**
  * Base integration test that uses an external PostgreSQL instance (docker compose up db).
- * Run: docker compose up db -d   (before running integration tests)
+ * Run: POSTGRES_PASSWORD=megarepo docker compose up db -d   (before running integration tests)
  *
  * <p>If port 5432 is already taken on the developer machine, point the tests at a
  * different instance via {@code -Pmegarepo.it.db.url=jdbc:postgresql://localhost:55432/megarepo?stringtype=unspecified}

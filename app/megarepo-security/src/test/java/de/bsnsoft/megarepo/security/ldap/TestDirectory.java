@@ -60,8 +60,8 @@ final class TestDirectory extends LdapAuthenticationService {
     @Override
     public Standing lookUp(String username, UUID serverId) {
         return search(username).stream().findFirst()
-                .map(entry -> new Standing(entry, entry.groups(), SERVER))
-                .orElse(new Standing(null, Set.of(), SERVER));
+                .map(entry -> new Standing(entry, entry.groups(), SERVER, false))
+                .orElse(new Standing(null, Set.of(), SERVER, false));
     }
 
     @Override

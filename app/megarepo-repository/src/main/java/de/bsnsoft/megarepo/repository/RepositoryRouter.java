@@ -57,6 +57,12 @@ public class RepositoryRouter {
 
     private static final Logger log = LoggerFactory.getLogger(RepositoryRouter.class);
 
+    /**
+     * A request attribute, present if the client has not named a repository but asked for {@code /v2/},
+     * where Docker clients go. Addresses in the answer have to stay there.
+     */
+    public static final String ADDRESSED_AT_ROOT = RepositoryRouter.class.getName() + ".ADDRESSED_AT_ROOT";
+
     private final RepositoryConfigService repositoryConfigService;
     private final FormatRegistry formatRegistry;
     private final GroupHandler groupHandler;
@@ -68,6 +74,7 @@ public class RepositoryRouter {
     private final FirewallBlockProperties firewallBlockProperties;
     private final RoutingRules routingRules;
     private final CallerPermissions caller;
+    private final HostedPaths hostedPaths;
 
     public RepositoryRouter(
             RepositoryConfigService repositoryConfigService,
@@ -80,7 +87,8 @@ public class RepositoryRouter {
             FirewallEnforcementService firewallEnforcementService,
             FirewallBlockProperties firewallBlockProperties,
             RoutingRules routingRules,
-            CallerPermissions caller) {
+            CallerPermissions caller,
+            HostedPaths hostedPaths) {
         this.repositoryConfigService = repositoryConfigService;
         this.formatRegistry = formatRegistry;
         this.groupHandler = groupHandler;
@@ -92,6 +100,7 @@ public class RepositoryRouter {
         this.firewallBlockProperties = firewallBlockProperties;
         this.routingRules = routingRules;
         this.caller = caller;
+        this.hostedPaths = hostedPaths;
     }
 
     @RequestMapping(
@@ -121,7 +130,7 @@ public class RepositoryRouter {
                     "Repository '%s' is offline".formatted(repoName));
             return;
         }
-        String path = canonicalPath(repo, requestedPath);
+        String path = hostedPaths.of(repo, canonicalPath(repo, requestedPath));
 
         FormatResponse formatResponse;
         // The repository the firewall has to judge, which is not always the one
@@ -157,7 +166,9 @@ public class RepositoryRouter {
         // The handler has already opened the content. Whatever happens from here on —
         // a HEAD request, a firewall block, a client that hangs up — it is closed again.
         try {
-            serve(formatResponse, repo, resolvedRepo, viaGroup, path, startTime, request, response);
+            // The firewalls look the asset up by its path, which a member can keep under another spelling.
+            serve(formatResponse, repo, resolvedRepo, viaGroup, hostedPaths.of(resolvedRepo, path), startTime,
+                    request, response);
         } finally {
             closeContent(formatResponse);
         }
@@ -344,6 +355,7 @@ public class RepositoryRouter {
             if (repo.type() == RepositoryType.GROUP) {
                 formatResponse = groupHandler.handlePut(repo, path, request);
             } else {
+                path = hostedPaths.of(repo, path);
                 FormatPlugin plugin = formatRegistry.getPlugin(repo.format());
                 FormatRequestHandler handler = plugin.getRequestHandler();
                 formatResponse = handler.handleHostedPut(UploadPermission.apply(request, repo), path, request);
@@ -403,7 +415,7 @@ public class RepositoryRouter {
                     "DELETE is only supported for hosted repositories");
             return;
         }
-        path = canonicalPath(repo, path);
+        path = hostedPaths.of(repo, canonicalPath(repo, path));
 
         FormatPlugin plugin = formatRegistry.getPlugin(repo.format());
         FormatRequestHandler handler = plugin.getRequestHandler();
@@ -501,7 +513,7 @@ public class RepositoryRouter {
         }
         try {
             String decoded = java.net.URLDecoder.decode(path, java.nio.charset.StandardCharsets.UTF_8);
-            if (!decoded.equals(path) && containsDotDotSegment(decoded)) {
+            if (!decoded.equals(path) && (containsDotDotSegment(decoded) || decoded.indexOf('\0') >= 0)) {
                 return true;
             }
         } catch (IllegalArgumentException e) {

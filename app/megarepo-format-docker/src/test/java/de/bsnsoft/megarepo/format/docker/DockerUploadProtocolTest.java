@@ -5,6 +5,7 @@ import de.bsnsoft.megarepo.core.format.FormatResponse.ContentResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.CreatedResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.EmptyResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.ErrorResponseWithHeaders;
+import de.bsnsoft.megarepo.repository.RepositoryRouter;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -50,6 +51,29 @@ class DockerUploadProtocolTest extends DockerRegistryTest {
         assertThat(content(request("GET", "v2/app/blobs/" + digest))).isEqualTo(bytes("hello world"));
 
         assertThat(errorCode(request("GET", location))).isEqualTo("BLOB_UPLOAD_UNKNOWN");
+    }
+
+    /**
+     * With its older image store (overlay2), Docker 29.10.2 sends its login only to addresses below
+     * the /v2/ that has asked for it. An upload that went on at /repository/ failed with 401.
+     */
+    @Test
+    @DisplayName("a client that has come to /v2/ is not sent anywhere else")
+    void uploadAtTheRoot() {
+        Map<String, Object> atRoot = Map.of(RepositoryRouter.ADDRESSED_AT_ROOT, true);
+        String digest = digest(bytes("layer"));
+
+        EmptyResponse started = (EmptyResponse) request("POST", UPLOADS, bytes(""), Map.of(), atRoot);
+        String location = started.headers().get("Location");
+        assertThat(location).startsWith("/v2/app/blobs/uploads/");
+        var completed = (CreatedResponse) request(
+                "PUT", location.substring(1) + "?digest=" + digest, bytes("layer"), Map.of(), atRoot);
+        assertThat(completed.headers()).containsEntry("Location", "/v2/app/blobs/" + digest);
+
+        pushImage("app", "1", "config", "layer");
+        pushImage("app", "2", "config", "layer");
+        var tags = (ContentResponse) request("GET", "v2/app/tags/list?n=1", bytes(""), Map.of(), atRoot);
+        assertThat(tags.headers()).containsEntry("Link", "</v2/app/tags/list?n=1&last=1>; rel=\"next\"");
     }
 
     @Test

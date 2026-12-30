@@ -502,6 +502,36 @@ describe('settings that are easily lost', () => {
     await waitFor(() => expect(last(mock, 'PUT')?.body).toMatchObject({ protocol: 'ldaps', port: 636, sortOrder: 3, authPassword: null }));
   });
 
+  it('an LDAP server can be filled in for Active Directory', async () => {
+    const user = userEvent.setup();
+    const mock = open('/admin/ldap', [
+      { match: '/security/ldap', body: [] },
+      { match: '/security/ldap', method: 'POST', status: 201, body: {} },
+    ]);
+    await user.click(await screen.findByRole('button', { name: 'Add Server' }));
+    await user.type(screen.getByLabelText('Name'), 'corp');
+    await user.click(screen.getByRole('button', { name: 'Fill in for Active Directory' }));
+    await user.type(screen.getByLabelText('Hostname'), 'dc1.corp.example.com');
+    await user.type(screen.getByLabelText('Search Base'), 'DC=corp,DC=example,DC=com');
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Add Server' }));
+    await waitFor(() =>
+      expect(last(mock, 'POST')?.body).toMatchObject({
+        name: 'corp', protocol: 'ldaps', port: 636, userBaseDn: '', userObjectClass: 'user',
+        userIdAttribute: 'sAMAccountName', groupType: 'dynamic', userMemberOfAttribute: 'memberOf',
+      }),
+    );
+  });
+
+  it('the check of an LDAP server says what is wrong, until somebody has read it', async () => {
+    const user = userEvent.setup();
+    open('/admin/ldap', [
+      { match: '/security/ldap', body: [{ name: 'corp', protocol: 'ldap', hostname: 'x', port: 389, searchBase: 'dc=x', enabled: true }] },
+      { match: '/security/ldap/corp/verify', method: 'POST', body: { server: 'corp', success: false, message: 'Cannot connect or log in: x:389' } },
+    ]);
+    await user.click(await screen.findByRole('button', { name: 'Verify corp' }));
+    expect(await screen.findByText('Cannot connect or log in: x:389.')).toBeInTheDocument();
+  });
+
   /** The page asked for the certificates of a host, without naming one, and showed the error as "none". */
   it('the certificates are those of the trust store', async () => {
     const mock = open('/admin/ssl', [

@@ -43,6 +43,11 @@ public class BlobStoreDirectories {
         return dataDirectory;
     }
 
+    /** Where MegaRepo was started, as an absolute path. */
+    public Path workingDirectory() {
+        return workingDirectory;
+    }
+
     /** Where a blob store with this configuration belongs, and where a new one is created. */
     public Path expected(String configuredPath) {
         Path path = Path.of(configuredPath).normalize();

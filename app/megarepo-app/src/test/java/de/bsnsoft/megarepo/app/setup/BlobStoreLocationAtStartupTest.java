@@ -19,7 +19,9 @@ import org.springframework.boot.DefaultApplicationArguments;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.web.server.servlet.context.ServletWebServerApplicationContext;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.env.MockEnvironment;
+import org.springframework.transaction.support.TransactionOperations;
 
 import java.io.ByteArrayInputStream;
 import java.nio.file.Path;
@@ -114,7 +116,9 @@ class BlobStoreLocationAtStartupTest {
         RepositoryJpaRepository repositories = mock(RepositoryJpaRepository.class);
         when(repositories.count()).thenReturn(1L);
 
-        new FirstRunSetup(manager, directories, blobStores, assets, repositories, mock(GroupMemberJpaRepository.class),
+        new FirstRunSetup(new BlobStoreSettings(manager, directories, blobStores, assets), manager, directories,
+                blobStores, repositories, mock(GroupMemberJpaRepository.class),
+                TransactionOperations.withoutTransaction(), mock(JdbcTemplate.class),
                 mock(ServletWebServerApplicationContext.class, Mockito.RETURNS_DEEP_STUBS), environment)
                 .run(new DefaultApplicationArguments());
         return manager;

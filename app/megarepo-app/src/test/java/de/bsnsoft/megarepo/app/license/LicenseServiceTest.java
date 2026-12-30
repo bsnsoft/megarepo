@@ -2,6 +2,7 @@ package de.bsnsoft.megarepo.app.license;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import de.bsnsoft.megarepo.database.repository.AuditLogJpaRepository;
+import de.bsnsoft.megarepo.storage.file.BlobStoreDirectories;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -27,6 +28,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.spy;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -58,13 +60,55 @@ class LicenseServiceTest {
 
     @BeforeEach
     void setUp() {
-        var licensePath = tempDir.resolve("megarepo.license").toString();
-        licenseService = spy(new LicenseService(auditLogJpaRepository, new ObjectMapper(), licensePath));
+        licenseService = service(tempDir.resolve("megarepo.license").toString());
+    }
+
+    private LicenseService service(String licensePath) {
+        var directories = new BlobStoreDirectories("data", tempDir);
+        return spy(new LicenseService(auditLogJpaRepository, new ObjectMapper(), directories, licensePath));
     }
 
     private static void givenAValidLicense(LicenseService service) {
         doReturn(new LicenseInfo("ACME Corp", "admin@example.com", "2026-04-01", "2027-04-01", "lic-test-0001", true))
                 .when(service).parseLicense(any());
+    }
+
+    /** The working directory of a container is not on a volume, and may be read-only. */
+    @Test
+    void uploadLicense_withoutASetting_savesInTheDataDirectory() throws IOException {
+        var service = service("");
+        givenAValidLicense(service);
+        service.uploadLicense(LICENSE.getBytes(StandardCharsets.UTF_8));
+
+        assertTrue(Files.exists(tempDir.resolve("data/megarepo.license")));
+        assertFalse(Files.exists(tempDir.resolve("megarepo.license")));
+    }
+
+    @Test
+    void loadLicense_fromWhereEarlierVersionsStoredIt() throws IOException {
+        Files.writeString(tempDir.resolve("megarepo.license"), LICENSE);
+        var service = service("");
+        givenAValidLicense(service);
+        service.loadLicense();
+        assertTrue(service.isLicensed());
+
+        service.removeLicense();
+        service.loadLicense();
+
+        assertFalse(service.isLicensed());
+    }
+
+    @Test
+    void loadLicense_prefersTheOneInTheDataDirectory() throws IOException {
+        Files.writeString(tempDir.resolve("megarepo.license"), "the old one");
+        Files.createDirectories(tempDir.resolve("data"));
+        Files.writeString(tempDir.resolve("data/megarepo.license"), "the new one");
+        var service = service("");
+        givenAValidLicense(service);
+
+        service.loadLicense();
+
+        verify(service).parseLicense("the new one".getBytes(StandardCharsets.UTF_8));
     }
 
     @Test
@@ -90,13 +134,13 @@ class LicenseServiceTest {
         signer.update(signed.getBytes(StandardCharsets.UTF_8));
         var signature = Base64.getEncoder().encodeToString(signer.sign());
 
-        assertEquals(Boolean.TRUE, verify(signed, signature, pair.getPublic()));
-        assertEquals(Boolean.FALSE, verify(signed.replace("2027", "2099"), signature, pair.getPublic()));
-        assertEquals(Boolean.FALSE, verify(signed, signature, keys.generateKeyPair().getPublic()));
-        assertEquals(Boolean.FALSE, verify(signed, "no signature", pair.getPublic()));
+        assertEquals(Boolean.TRUE, isSigned(signed, signature, pair.getPublic()));
+        assertEquals(Boolean.FALSE, isSigned(signed.replace("2027", "2099"), signature, pair.getPublic()));
+        assertEquals(Boolean.FALSE, isSigned(signed, signature, keys.generateKeyPair().getPublic()));
+        assertEquals(Boolean.FALSE, isSigned(signed, "no signature", pair.getPublic()));
     }
 
-    private Boolean verify(String data, String signature, PublicKey key) {
+    private Boolean isSigned(String data, String signature, PublicKey key) {
         return ReflectionTestUtils.invokeMethod(licenseService, "verifySignature", data, signature, key);
     }
 
@@ -133,7 +177,7 @@ class LicenseServiceTest {
         var licensePath = tempDir.resolve("megarepo.license");
         Files.writeString(licensePath, LICENSE);
 
-        var service = spy(new LicenseService(auditLogJpaRepository, new ObjectMapper(), licensePath.toString()));
+        var service = service(licensePath.toString());
         givenAValidLicense(service);
         service.loadLicense();
 
