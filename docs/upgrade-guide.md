@@ -157,7 +157,7 @@ Breaking changes are listed here and flagged in the release notes.
 
 ### What Counts as a Download, and Which Versions Are Listed
 
-*After 0.12.0.* Nothing has to be done for this, but figures and answers change:
+*Since the release after 0.12.0.* Nothing has to be done for this, but figures and answers change:
 
 - Requests with `HEAD` have the action `HEAD` in the audit log. They used to be recorded as `DOWNLOAD`,
   with the size of the file although nothing was sent. If you evaluate `GET /api/v1/audit` or its export,
