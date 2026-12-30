@@ -50,7 +50,7 @@ public class BlacklistController {
     @PutMapping
     public ResponseEntity<List<String>> replacePatterns(
             @PathVariable String name, @RequestBody List<String> patterns) {
-        RepositoryConfig repo = findProxyRepo(name);
+        findProxyRepo(name);
         validatePatterns(patterns);
 
         RepositoryEntity entity = repositoryJpaRepository
@@ -68,8 +68,6 @@ public class BlacklistController {
         entity.setAttributes(attributes);
         entity.setUpdatedAt(Instant.now());
         repositoryJpaRepository.save(entity);
-
-        blacklistService.invalidateCache(repo.id());
 
         return ResponseEntity.ok(patterns);
     }

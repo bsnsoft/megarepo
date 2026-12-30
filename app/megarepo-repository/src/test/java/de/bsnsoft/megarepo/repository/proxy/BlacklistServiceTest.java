@@ -91,15 +91,13 @@ class BlacklistServiceTest {
     }
 
     @Test
-    void cacheInvalidation_recompilesPatterns() {
+    void changedPatterns_countAtOnce() {
         RepositoryConfig repo1 = createRepo(
                 Map.of("proxy", Map.of("remoteUrl", "https://repo.example.com", "blacklist", List.of(".*old.*"))));
 
         assertTrue(service.isBlacklisted(repo1, "some/old/path.jar"));
 
-        // Invalidate and provide a new config with different patterns
-        service.invalidateCache(REPO_ID);
-
+        // Changed in the settings of the repository, or by another instance
         RepositoryConfig repo2 = new RepositoryConfig(
                 REPO_ID,
                 "proxy-repo",

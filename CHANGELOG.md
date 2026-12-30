@@ -33,6 +33,8 @@
   answered with 500: it refuses the signed chunks in which the client of Amazon sends content over
   `http`. For blob stores with an `endpoint`, MegaRepo sends content in one piece now, with the
   checksums in the headers, as every server that speaks S3 can read it.
+- **Blocked paths of a proxy repository** — a list that was changed together with the other settings of the
+  repository, or by another instance, took effect after the next restart only.
 - **More than 50 downloads at once from S3** — the next ones waited for ten seconds and were answered
   with 500.
 
