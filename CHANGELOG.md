@@ -182,8 +182,10 @@ containerd, Podman, Buildah, Skopeo, crane, Helm, npm, pnpm, Yarn, Maven 3 and 4
   background, no nightly task ran any more until the next restart. If you set `socketFactory` or
   `tcpKeepAlive` in your JDBC URL, your values apply.
 - A client whose upload is refused by the write policy or the firewall keeps its connection for 30 seconds at most
-  if it goes on sending. An upload into a proxy or an offline repository is read as well, so that the client
-  gets the reason and no broken pipe.
+  if it goes on sending.
+- **An upload to the wrong place says what is wrong** — into a proxy, a group without a hosted member, an offline
+  repository or one that does not exist, at a path that Maven does not have, or without a package in it. There
+  was only the status, or a broken pipe.
 
 ## 0.12.0 (2026-12-27)
 
