@@ -1446,8 +1446,9 @@ With [permissions per repository](#roles-and-permissions), those on the group co
 Before it uploads something, a client asks whether it is there already. If a proxy in the group cannot
 reach its upstream then, the answer to somebody who may push is what the other members have, so a push
 does not depend on Docker Hub. A pull is answered with 502 in that case, see
-[above](#how-a-group-resolves-a-request). This is tested with `helm push`. A client that asks for the
-manifest in another way may still be answered with 502; it can push to `docker-hosted` directly.
+[above](#how-a-group-resolves-a-request). This is tested with Docker (both image stores), Buildx, containerd,
+Podman, Buildah, Skopeo, crane and Helm. Another client may ask in a way of its own and still be answered with
+502; it can push to `docker-hosted` directly.
 
 #### Finding damaged images
 

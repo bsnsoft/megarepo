@@ -101,6 +101,9 @@ public class DockerRequestHandler implements FormatRequestHandler {
 
     private static final Pattern CONTENT_RANGE = Pattern.compile("(?:bytes[ =])?(\\d{1,18})-\\d{1,18}(?:/.*)?");
 
+    /** The first type of manifests, which registries have stopped to take long ago. */
+    private static final String SCHEMA_1 = "application/vnd.docker.distribution.manifest.v1+json";
+
     static final String DEFAULT_MANIFEST_TYPE = "application/vnd.docker.distribution.manifest.v2+json";
     private static final String BLOB_TYPE = "application/octet-stream";
 
@@ -360,12 +363,19 @@ public class DockerRequestHandler implements FormatRequestHandler {
      * Before it pushes, a client looks for every layer and for the manifest.
      *
      * <p>A pull can begin with a HEAD for the manifest as well, and nothing in the protocol tells the
-     * two apart. This goes by what is asked for. Helm (4.0.5, recorded) asks for the digest of what it
-     * is about to push, and lists all types of manifests. Whoever accepts one type at most is taken for
-     * a push, too, and everybody else for a pull, also if they ask for a digest but would take
-     * anything. That other clients behave like this is an assumption. A wrong guess matters only
-     * while a proxy cannot reach its upstream: a push fails with 502, or a pull that would have
-     * failed with that is told 404.
+     * two apart. This goes by what the clients accept; it is recorded from them, and
+     * {@code DockerGroupTest} has the list. Before a push,
+     * <ul>
+     *   <li>Docker, containerd and BuildKit accept the one type they are about to send, and anything
+     *       ({@code *}{@code /*}),
+     *   <li>Helm asks for a digest and lists all types, without "anything",
+     *   <li>crane, and presumably everything else that is built on go-containerregistry, lists all types,
+     *       for a tag as well, and even those of 2015, which nobody else does with a HEAD,
+     *   <li>Docker with its older image store, Podman, Buildah and Skopeo do not ask for the manifest.
+     * </ul>
+     * A pull with Docker or containerd begins with a HEAD for the four types of today. All others pull
+     * with a GET. A client that is taken for the wrong one notices it only while a proxy cannot reach its
+     * upstream: a push fails with 502, or a pull that would have failed with that is told 404.
      */
     @Override
     public boolean asksBeforeUpload(String path, HttpServletRequest request) {
@@ -384,7 +394,9 @@ public class DockerRequestHandler implements FormatRequestHandler {
                 .map(type -> type.split(";", 2)[0].trim())
                 .collect(Collectors.toSet());
         boolean anything = accepted.remove("*/*");
-        return accepted.size() <= 1 || DockerDigest.isValid(manifest.group(2)) && !anything;
+        return accepted.size() <= 1
+                || accepted.contains(SCHEMA_1)
+                || DockerDigest.isValid(manifest.group(2)) && !anything;
     }
 
     /**
@@ -659,9 +671,10 @@ public class DockerRequestHandler implements FormatRequestHandler {
      * Notes the use of a manifest, for the cleanup policies.
      *
      * <p>It counts for all names of the manifest. Which one a client asks for depends on the
-     * client: containerd looks up the tag with a HEAD request and then downloads by digest,
-     * if it does not have the image yet. So the HEAD counts as well; often it is all that is
-     * seen of an image that is in use every day.
+     * client: Docker and containerd look up the tag with a HEAD request and then download by
+     * digest, if they do not have the image yet. So the HEAD counts as well; it is all that is seen
+     * of an image that is in use every day (recorded with Docker 29.10.2, both image stores).
+     * Podman, Buildah, Skopeo, crane and Helm download the tag itself.
      */
     private void recordDownload(RepositoryConfig repo, String imageName, AssetEntity asset) {
         Instant last = asset.getLastDownloaded();

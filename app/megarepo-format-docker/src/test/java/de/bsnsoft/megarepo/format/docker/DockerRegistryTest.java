@@ -83,7 +83,8 @@ import static org.mockito.Mockito.when;
 
 /**
  * A registry with a real database and a real blob store, and a client that pushes and pulls
- * the way containerd does: layers first, the manifest last, and on a pull everything by digest.
+ * the way Docker and containerd do: layers first, the manifest last, and on a pull everything by
+ * digest. What the real ones send can be recorded with {@code test-projects/clients}.
  */
 @SpringBootTest(classes = DockerRegistryTest.Config.class, webEnvironment = SpringBootTest.WebEnvironment.NONE)
 abstract class DockerRegistryTest {

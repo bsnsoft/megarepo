@@ -26,6 +26,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.web.context.request.RequestContextHolder;
@@ -41,9 +43,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.params.provider.Arguments.arguments;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -412,27 +416,60 @@ class DockerGroupTest extends DockerRegistryTest {
                 String.class, member.id(), path)).isEqualTo(digest(fast).substring("sha256:".length()));
     }
 
-    /**
-     * What Helm 4.0.5 sends when it pushes was recorded. Nobody has recorded docker and containerd:
-     * the other cases say what the rule makes of such a request, not that these clients send it.
-     */
-    @Test
-    @DisplayName("a HEAD for a manifest is before a push or before a pull, depending on what it asks for")
-    void pushOrPull() {
-        String all = "application/vnd.docker.distribution.manifest.v2+json, "
-                + "application/vnd.docker.distribution.manifest.list.v2+json, " + MANIFEST + ", " + INDEX;
-        String tag = "v2/team/app/manifests/2.0";
-        String byDigest = "v2/team/app/manifests/" + digest(bytes("manifest"));
-        internet.put("hub.example/" + tag, 503);
-        internet.put("hub.example/" + byDigest, 503);
+    private static final String DOCKER_MANIFEST = "application/vnd.docker.distribution.manifest.v2+json";
+    private static final String DOCKER_LIST = "application/vnd.docker.distribution.manifest.list.v2+json";
+    private static final String SCHEMA_1 = "application/vnd.docker.distribution.manifest.v1+json,"
+            + "application/vnd.docker.distribution.manifest.v1+prettyjws";
+    private static final String ALL = String.join(", ", DOCKER_MANIFEST, DOCKER_LIST, MANIFEST, INDEX);
 
-        assertThat(headAccepting(byDigest, all + ", application/vnd.oci.artifact.manifest.v1+json"))
-                .as("push with Helm").isEqualTo(404);
-        assertThat(headAccepting(tag, MANIFEST + ", */*")).as("tag, one type").isEqualTo(404);
-        assertThat(headAccepting(byDigest, MANIFEST + ", */*")).as("digest, one type").isEqualTo(404);
-        assertThat(headAccepting(tag, all + ", */*")).as("tag, all types and anything").isEqualTo(502);
-        assertThat(headAccepting(byDigest, all + ", */*")).as("digest, all types and anything").isEqualTo(502);
-        assertThat(headAccepting(tag, all.split(", "))).as("tag, all types").isEqualTo(502);
+    /**
+     * Every HEAD for a manifest that the clients have sent, recorded with
+     * {@code test-projects/clients/clients.py --record}. Clients that are not here send none.
+     */
+    static Stream<Arguments> headsBeforeAPush() {
+        return Stream.of(
+                arguments("Docker 29.10.2, containerd store, index", "2.0", INDEX + ", */*"),
+                arguments("Docker 29.10.2, containerd store, platform", "digest", MANIFEST + ", */*"),
+                arguments("BuildKit 0.35.2, index or cache", "2.0", INDEX + ", */*"),
+                arguments("BuildKit 0.35.2, one platform", "2.0", MANIFEST + ", */*"),
+                arguments("containerd 2.4.2 (ctr), index", "2.0", INDEX + ", */*"),
+                arguments("Helm 3.22.2 and 4.3.3", "digest", ALL + ", application/vnd.oci.artifact.manifest.v1+json"),
+                arguments("crane 0.22.1, platform", "digest",
+                        String.join(",", SCHEMA_1, DOCKER_MANIFEST, MANIFEST, DOCKER_LIST, INDEX)),
+                arguments("crane 0.22.1, index", "2.0",
+                        String.join(",", SCHEMA_1, DOCKER_MANIFEST, MANIFEST, DOCKER_LIST, INDEX)));
+    }
+
+    static Stream<Arguments> headsBeforeAPull() {
+        return Stream.of(
+                arguments("Docker 29.10.2, containerd store", "2.0", ALL + ", */*"),
+                arguments("Docker 29.10.2, containerd store, by digest", "digest", ALL + ", */*"),
+                // In a different order every time.
+                arguments("Docker 29.10.2, overlay2 store", "2.0",
+                        String.join(",", DOCKER_LIST, INDEX, MANIFEST, DOCKER_MANIFEST)),
+                arguments("BuildKit 0.35.2, FROM", "2.0", ALL + ", */*"),
+                arguments("containerd 2.4.2 (ctr)", "2.0", ALL + ", */*"));
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("headsBeforeAPush")
+    @DisplayName("a push asks what is there already, and a proxy without upstream has no say in that")
+    void looksBeforeAPush(String client, String reference, String accept) {
+        assertThat(headWithoutUpstream(reference, accept)).isEqualTo(404);
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("headsBeforeAPull")
+    @DisplayName("a pull is told that the proxy could not be asked, and not that there is no such image")
+    void looksBeforeAPull(String client, String reference, String accept) {
+        assertThat(headWithoutUpstream(reference, accept)).isEqualTo(502);
+    }
+
+    private int headWithoutUpstream(String reference, String accept) {
+        String path = "v2/team/app/manifests/"
+                + (reference.equals("digest") ? digest(bytes("manifest")) : reference);
+        internet.put("hub.example/" + path, 503);
+        return headAccepting(path, accept);
     }
 
     /**
