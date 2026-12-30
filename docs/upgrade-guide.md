@@ -919,6 +919,27 @@ The names of the LDAP accounts 'JDoe' (ACTIVE), 'jdoe' (DISABLED) differ only in
 Somebody whose account was locked may have used another one since. If a line names a locked account, the
 audit log says what was done under the other names.
 
+### Compose Files With a Known Database Password
+
+Some of our Compose files had a password for the database that everybody can read, and two of them opened port
+5432 to the network as well. `docker-compose.prod.yml` was never affected, it has always asked for a password.
+
+**The examples in the admin guide and on Docker Hub** used `megarepo` and `changeme`. If you copied one of them, your
+installation still has that password; no upgrade changes it. Change it, and delete `ports: "5432:5432"` of the service `db`
+if it is there:
+
+```bash
+echo "POSTGRES_PASSWORD=$(openssl rand -hex 24)" >> .env
+. ./.env
+docker compose exec db psql -U megarepo -c "ALTER USER megarepo PASSWORD '$POSTGRES_PASSWORD'"
+# In docker-compose.yml, in both places: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+docker compose up -d
+```
+
+**`app/docker-compose.yml`**, which builds MegaRepo from the source, creates a random password for a new database *since the
+release after 0.12.0* and keeps it on a volume. An existing database keeps its password. The port can only be reached from
+the machine itself.
+
 ### S3 Blob Stores Are Tried Before They Are Created
 
 *Since the release after 0.12.0.* `POST /api/v1/blobstores/s3` stores, reads and deletes a small object, and answers

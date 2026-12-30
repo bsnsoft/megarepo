@@ -9,6 +9,10 @@
   controller of Samba now.
 
 ### Security
+- **No default password for the database in the Compose file for developers** — `app/docker-compose.yml`
+  generates a random one for a new database and keeps it; an existing database keeps its password. The
+  port of the database can only be reached from the machine itself. The examples in the documentation do
+  not contain a password any more.
 - **An account that is disabled or has expired in Active Directory loses its open sessions** — it could
   not log in any more, but a session that was open went on for up to 30 days as long as it was still in
   its groups. Other directories behave as before.

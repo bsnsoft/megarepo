@@ -16,7 +16,7 @@ services:
     environment:
       SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/megarepo?stringtype=unspecified
       SPRING_DATASOURCE_USERNAME: megarepo
-      SPRING_DATASOURCE_PASSWORD: changeme
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
     volumes:
       - megarepo-data:/opt/megarepo/data
     depends_on:
@@ -27,7 +27,7 @@ services:
     environment:
       POSTGRES_DB: megarepo
       POSTGRES_USER: megarepo
-      POSTGRES_PASSWORD: changeme
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -41,6 +41,7 @@ volumes:
 ```
 
 ```bash
+echo "POSTGRES_PASSWORD=$(openssl rand -hex 24)" > .env
 docker compose up -d
 # Initial password of "admin", generated on the first start:
 docker compose exec megarepo cat /opt/megarepo/data/admin.password

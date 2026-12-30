@@ -24,7 +24,7 @@ services:
     environment:
       SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/megarepo?stringtype=unspecified
       SPRING_DATASOURCE_USERNAME: megarepo
-      SPRING_DATASOURCE_PASSWORD: megarepo
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
     volumes:
       - megarepo-data:/opt/megarepo/data
     depends_on:
@@ -34,7 +34,7 @@ services:
     environment:
       POSTGRES_DB: megarepo
       POSTGRES_USER: megarepo
-      POSTGRES_PASSWORD: megarepo
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
     volumes:
       - pgdata:/var/lib/postgresql/data
 
@@ -42,6 +42,9 @@ volumes:
   megarepo-data:
   pgdata:
 ```
+
+Create the password of the database before the first start:
+`echo "POSTGRES_PASSWORD=$(openssl rand -hex 24)" > .env`
 
 The first start writes the initial password of `admin` to
 `/opt/megarepo/data/admin.password`.

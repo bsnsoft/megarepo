@@ -15,7 +15,7 @@ services:
     environment:
       SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/megarepo?stringtype=unspecified
       SPRING_DATASOURCE_USERNAME: megarepo
-      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-megarepo}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
       MEGAREPO_DATA_DIRECTORY: /opt/megarepo/data
     volumes:
       - megarepo-data:/opt/megarepo/data
@@ -29,7 +29,7 @@ services:
     environment:
       POSTGRES_DB: megarepo
       POSTGRES_USER: megarepo
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-megarepo}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
     volumes:
       - postgres-data:/var/lib/postgresql/data
     healthcheck:
@@ -37,8 +37,6 @@ services:
       interval: 5s
       timeout: 5s
       retries: 5
-    ports:
-      - "5432:5432"
     restart: unless-stopped
 
 volumes:
@@ -46,10 +44,11 @@ volumes:
   postgres-data:
 ```
 
-Create a `.env` file alongside it:
+Create a `.env` file alongside it, with a random password for the database. PostgreSQL takes it over at the
+first start; to change it later, change it in the database as well.
 
 ```bash
-POSTGRES_PASSWORD=<strong-random-password>
+echo "POSTGRES_PASSWORD=$(openssl rand -hex 24)" > .env
 ```
 
 Start with:
