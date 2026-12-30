@@ -5,6 +5,7 @@ import de.bsnsoft.megarepo.core.format.FormatPlugin;
 import de.bsnsoft.megarepo.core.format.FormatRegistry;
 import de.bsnsoft.megarepo.core.format.FormatRequestHandler;
 import de.bsnsoft.megarepo.core.format.FormatResponse;
+import de.bsnsoft.megarepo.core.format.RefusedUpload;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfigService;
 import de.bsnsoft.megarepo.core.repository.RepositoryType;
@@ -24,6 +25,7 @@ import de.bsnsoft.megarepo.repository.firewall.FirewallRequestContext;
 import de.bsnsoft.megarepo.repository.firewall.FirewallRuleViolation;
 import de.bsnsoft.megarepo.repository.group.GroupHandler;
 import de.bsnsoft.megarepo.repository.nvd.NvdFirewallService;
+import jakarta.servlet.ServletInputStream;
 import jakarta.servlet.ServletOutputStream;
 import jakarta.servlet.WriteListener;
 import jakarta.servlet.http.HttpServletRequest;
@@ -37,6 +39,9 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.Mockito;
+import org.springframework.mock.web.DelegatingServletInputStream;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.authentication.TestingAuthenticationToken;
 import org.springframework.security.core.context.SecurityContextHolder;
 
@@ -44,6 +49,7 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.Optional;
@@ -53,6 +59,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -483,12 +490,62 @@ class RepositoryRouterTest {
         setAuthenticated();
         var repo = new RepositoryConfig(
                 UUID.randomUUID(), "proxy-repo", "maven2", RepositoryType.PROXY, true, "default", Map.of());
-        when(request.getRequestURI()).thenReturn("/repository/proxy-repo/some/path");
         when(repositoryConfigService.getRepository("proxy-repo")).thenReturn(Optional.of(repo));
 
-        router.handlePut("proxy-repo", request, response);
+        assertRefusedAfterReading("proxy-repo", 400);
+    }
 
-        verify(response).sendError(eq(400), anyString());
+    @Test
+    void handlePut_refusedByTheFormat_readsWhatIsLeft() throws IOException {
+        givenHostedRepositoryThatRefuses();
+
+        assertRefusedAfterReading("releases", 409);
+    }
+
+    /** {@code RefusedUploadValve} then closes the connection. */
+    @Test
+    void handlePut_refused_doesNotKeepTheConnectionOfAClientThatStopsSending() throws IOException {
+        givenHostedRepositoryThatRefuses();
+        var upload = new MockHttpServletRequest("PUT", "/repository/releases/a.jar") {
+            @Override
+            public ServletInputStream getInputStream() {
+                return new DelegatingServletInputStream(new InputStream() {
+                    @Override
+                    public int read() throws IOException {
+                        throw new SocketTimeoutException();
+                    }
+                });
+            }
+        };
+        var answer = new MockHttpServletResponse();
+
+        router.handlePut("releases", upload, answer);
+
+        assertEquals(409, answer.getStatus());
+        assertEquals("close", answer.getHeader("Connection"));
+        assertTrue(RefusedUpload.isStillSending(upload));
+    }
+
+    private void givenHostedRepositoryThatRefuses() throws IOException {
+        setAuthenticated();
+        var repo = new RepositoryConfig(
+                UUID.randomUUID(), "releases", "maven2", RepositoryType.HOSTED, true, "default", Map.of());
+        when(repositoryConfigService.getRepository("releases")).thenReturn(Optional.of(repo));
+        when(formatPlugin.getRequestHandler()).thenReturn(formatRequestHandler);
+        when(formatRequestHandler.handleHostedPut(any(), anyString(), any()))
+                .thenReturn(new FormatResponse.ErrorResponse(409, "it is there already"));
+    }
+
+    private void assertRefusedAfterReading(String repository, int status) throws IOException {
+        var upload = new MockHttpServletRequest("PUT", "/repository/" + repository + "/a.jar");
+        upload.setContent(new byte[100_000]);
+        var answer = new MockHttpServletResponse();
+
+        router.handlePut(repository, upload, answer);
+
+        assertEquals(status, answer.getStatus());
+        assertEquals(-1, upload.getInputStream().read());
+        assertNull(answer.getHeader("Connection"));
     }
 
     @Test
@@ -683,11 +740,11 @@ class RepositoryRouterTest {
     @Test
     void handlePut_pathTraversal_returns400() throws IOException {
         setAuthenticated();
-        when(request.getRequestURI()).thenReturn("/repository/my-repo/../../etc/shadow");
+        var answer = new MockHttpServletResponse();
 
-        router.handlePut("my-repo", request, response);
+        router.handlePut("my-repo", new MockHttpServletRequest("PUT", "/repository/my-repo/../../etc/shadow"), answer);
 
-        verify(response).sendError(eq(400), anyString());
+        assertEquals(400, answer.getStatus());
     }
 
     @Test

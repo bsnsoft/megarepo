@@ -87,20 +87,15 @@ class AssetStoreTest extends AssetDatabaseTest {
     // ---- Refused ----
 
     @Test
-    @DisplayName("a refused upload is read to the end and leaves no trace")
+    @DisplayName("a refused upload leaves no trace")
     void refusedByTheWritePolicy() {
         repo = repository("releases", RepositoryType.HOSTED, "ALLOW_ONCE");
         store.store(upload("a.txt", "first"));
-        var read = new AtomicInteger();
 
-        FormatResponse response = store.store(upload("a.txt", out -> {
-            out.write(new byte[7]);
-            read.addAndGet(7);
-        }));
+        FormatResponse response = store.store(upload("a.txt", "second"));
 
         assertThat(((ErrorResponseWithHeaders) response).message())
                 .isEqualTo("Repository does not allow updating assets: releases (a.txt already exists)");
-        assertThat(read).hasValue(7);
         assertThat(contentOf("a.txt")).isEqualTo("first");
         assertThat(marked()).isEmpty();
         assertThat(storedBlobs()).hasSize(1);

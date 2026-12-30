@@ -26,7 +26,6 @@ import de.bsnsoft.megarepo.format.npm.upload.NpmTarballReader;
 import de.bsnsoft.megarepo.repository.assets.AssetStore;
 import de.bsnsoft.megarepo.repository.assets.AssetUpload;
 import de.bsnsoft.megarepo.repository.assets.StagedBlob;
-import de.bsnsoft.megarepo.repository.assets.WritePolicyGuard;
 import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -116,7 +115,7 @@ public class NpmPublishHandler {
         InputStream body = request.getInputStream();
         ObjectNode document = objectMapper.createObjectNode();
         try (JsonParser parser = objectMapper.getFactory().createParser(body)) {
-            // The router reads what is left if the firewall refuses the package
+            // The router reads what is left if the package is refused
             parser.disable(JsonParser.Feature.AUTO_CLOSE_SOURCE);
             if (parser.nextToken() == JsonToken.START_OBJECT) {
                 while (parser.nextToken() == JsonToken.FIELD_NAME) {
@@ -133,7 +132,6 @@ public class NpmPublishHandler {
                                 ? refusal(repo, packageName, document)
                                 : Optional.empty();
                         if (refusal.isPresent()) {
-                            WritePolicyGuard.drain(body);
                             return refusal.get();
                         }
                         receiveTarballs(repo, parser, tarballs);

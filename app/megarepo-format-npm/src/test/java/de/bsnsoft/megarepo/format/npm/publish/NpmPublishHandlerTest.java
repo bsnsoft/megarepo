@@ -188,7 +188,7 @@ class NpmPublishHandlerTest {
     }
 
     @Test
-    void handlePublish_refusedVersion_isNotReceived_butReadToTheEnd() throws IOException {
+    void handlePublish_refusedVersion_isNotReceived_andCanStillBeRead() throws IOException {
         var refusal = new ErrorResponse(400, "already there");
         when(assetStore.refusal(any())).thenReturn(Optional.of(refusal));
 
@@ -196,7 +196,7 @@ class NpmPublishHandlerTest {
                 version("pkg", "1.0.0"), attachment("pkg-1.0.0.tgz", "x".repeat(100_000)))));
 
         assertTrue(received.isEmpty());
-        assertEquals(-1, request.getInputStream().read());
+        assertTrue(request.getInputStream().readAllBytes().length > 0, "the router reads the rest");
     }
 
     @Test

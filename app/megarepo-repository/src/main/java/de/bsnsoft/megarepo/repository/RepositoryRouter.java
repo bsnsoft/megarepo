@@ -12,6 +12,7 @@ import de.bsnsoft.megarepo.core.format.FormatResponse.ErrorResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.ErrorResponseWithHeaders;
 import de.bsnsoft.megarepo.core.format.FormatResponse.NotFoundResponse;
 import de.bsnsoft.megarepo.core.format.FormatResponse.RedirectResponse;
+import de.bsnsoft.megarepo.core.format.RefusedUpload;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfigService;
 import de.bsnsoft.megarepo.core.repository.RepositoryType;
@@ -25,7 +26,6 @@ import de.bsnsoft.megarepo.repository.firewall.FirewallEvaluation;
 import de.bsnsoft.megarepo.repository.firewall.FirewallRequestContext;
 import de.bsnsoft.megarepo.repository.firewall.UploadBlockedException;
 import de.bsnsoft.megarepo.repository.group.GroupHandler;
-import de.bsnsoft.megarepo.repository.assets.WritePolicyGuard;
 import de.bsnsoft.megarepo.repository.nvd.NvdFirewallService;
 import de.bsnsoft.megarepo.repository.routing.RoutingRules;
 import jakarta.servlet.http.HttpServletRequest;
@@ -326,24 +326,26 @@ public class RepositoryRouter {
         }
         String path = extractPath(request, repoName);
         if (path == null) {
-            sendError(response, HttpServletResponse.SC_BAD_REQUEST, "Invalid path: path traversal not allowed");
+            refuseUpload(request, response, HttpServletResponse.SC_BAD_REQUEST, "Invalid path: path traversal not allowed");
             return;
         }
         Optional<RepositoryConfig> maybeRepo = repositoryConfigService.getRepository(repoName);
         if (maybeRepo.isEmpty()) {
-            sendError(response, HttpServletResponse.SC_NOT_FOUND, "Repository not found: " + repoName);
+            refuseUpload(request, response, HttpServletResponse.SC_NOT_FOUND, "Repository not found: " + repoName);
             return;
         }
         RepositoryConfig repo = maybeRepo.get();
         if (!repo.online()) {
-            sendError(
+            refuseUpload(
+                    request,
                     response,
                     HttpServletResponse.SC_SERVICE_UNAVAILABLE,
                     "Repository '%s' is offline".formatted(repoName));
             return;
         }
         if (repo.type() == RepositoryType.PROXY) {
-            sendError(
+            refuseUpload(
+                    request,
                     response,
                     HttpServletResponse.SC_BAD_REQUEST,
                     "PUT is not supported for proxy repositories");
@@ -363,11 +365,16 @@ public class RepositoryRouter {
         } catch (UploadBlockedException e) {
             // The handler asked the repository firewall before it stored anything, see
             // FirewallUploadGate.
-            WritePolicyGuard.drain(request.getInputStream());
+            RefusedUpload.drain(request, response);
             writeFirewallBlockResponse(request, response, e.evaluation(), e.context());
             return;
         }
 
+        if (formatResponse instanceof ErrorResponse
+                || formatResponse instanceof ErrorResponseWithHeaders
+                || formatResponse instanceof NotFoundResponse) {
+            RefusedUpload.drain(request, response);
+        }
         writeResponse(formatResponse, request, response);
 
         if (formatResponse instanceof CreatedResponse) {
@@ -378,6 +385,12 @@ public class RepositoryRouter {
             activityBroadcaster.broadcast(new ActivityEvent(
                     Instant.now(), user, "UPLOAD", repoName, path, repo.format(), size, 0L, null));
         }
+    }
+
+    private void refuseUpload(HttpServletRequest request, HttpServletResponse response, int status, String message)
+            throws IOException {
+        RefusedUpload.drain(request, response);
+        sendError(response, status, message);
     }
 
     @RequestMapping(value = "/repository/{repoName}/**", method = DELETE)

@@ -1,6 +1,7 @@
 package de.bsnsoft.megarepo.security.rbac;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import de.bsnsoft.megarepo.core.format.RefusedUpload;
 import de.bsnsoft.megarepo.security.auth.ClientRefusal;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -40,7 +41,7 @@ public class RepositoryAccessDeniedHandler implements AccessDeniedHandler {
         }
         log.info("Refused {} {} for {}: {}",
                 request.getMethod(), request.getRequestURI(), request.getRemoteUser(), decision.reason());
-        ClientRefusal.drain(request);
+        RefusedUpload.drain(request, response);
         if (!request.getRequestURI().startsWith("/api/")) {
             ClientRefusal.write(request, response, HttpStatus.FORBIDDEN, "DENIED", decision.reason());
             return;
