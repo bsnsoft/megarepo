@@ -46,6 +46,9 @@
   the meantime had their next run on a date in the future and did not run until then, cached index
   pages of an upstream were not refreshed, and "not found" answers stayed. All of these are now
   recognised and corrected within a minute, or with the next request.
+- `GET /api/v1/activity/stream`: a client that no longer reads its stream does not hold up downloads
+  and uploads any more, and open streams do not delay a shutdown by 30 seconds, which is longer than
+  Docker waits by default.
 
 ## 0.12.0 (2026-12-27)
 
