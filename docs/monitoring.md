@@ -55,7 +55,8 @@ scrape_configs:
 | `megarepo_proxy_upstream_skipped_total` | Counter | By `repository`: requests that did not go to an unreachable upstream |
 
 The counters start at 0 with every start of the application, and each instance counts its
-own requests.
+own requests. `megarepo_components_count` and `megarepo_storage_bytes` come from the database. With
+several hundred thousand files they can be up to a minute old, because counting them takes time.
 
 - **Files, not packages.** A Maven artifact is several files (JAR, POM, checksums,
   `maven-metadata.xml`), a Docker image is its manifests and layers. Every one of them
