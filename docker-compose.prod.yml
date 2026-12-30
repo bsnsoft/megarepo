@@ -49,8 +49,8 @@ services:
       SPRING_SERVLET_MULTIPART_MAX_FILE_SIZE: ${MEGAREPO_MAX_UPLOAD_SIZE:-1GB}
       SPRING_SERVLET_MULTIPART_MAX_REQUEST_SIZE: ${MEGAREPO_MAX_UPLOAD_SIZE:-1GB}
 
-      # --- JVM tuning (container-aware defaults) ---
-      JAVA_OPTS: ${JAVA_OPTS:--XX:MaxRAMPercentage=75.0 -XX:+UseG1GC}
+      # --- JVM tuning. The heap gets half of MEGAREPO_MEMORY_LIMIT, see "Sizing" in docs/admin-guide.md ---
+      JAVA_OPTS: ${JAVA_OPTS:--XX:MaxRAMPercentage=50.0 -XX:+UseG1GC}
     volumes:
       - megarepo-data:/opt/megarepo/data
     depends_on:

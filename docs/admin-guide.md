@@ -124,7 +124,7 @@ Key values in `values.yaml`:
 | `externalDatabase.password` | `""` | The password itself, instead of a Secret of your own |
 | `ingress.enabled` | `false` | Enable Ingress resource |
 | `resources.requests.memory` | `256Mi` | Memory request |
-| `resources.limits.memory` | `1Gi` | Memory limit |
+| `resources.limits.memory` | `1Gi` | Memory limit. The heap gets half of it, see [Sizing](#sizing) |
 
 For TLS with Ingress:
 
@@ -191,7 +191,8 @@ Requirements: Java 21+, PostgreSQL 16+.
 
 On `SIGTERM` MegaRepo accepts no new requests, gives running uploads and downloads up to 30 seconds to
 finish, interrupts background tasks, which start again later, and writes the last audit entries. That
-takes less than a second if nothing is going on, and 45 seconds at most.
+takes less than a second if nothing is going on, 30 seconds if a transfer does not come to an end, and less than
+a minute if the database does not answer either.
 
 Docker kills a container after 10 seconds unless it is told otherwise, so set `stop_grace_period: 1m` as
 above, or use `docker stop -t 60`. The Helm chart does the same. For systemd, the default of 90 seconds
@@ -200,6 +201,52 @@ is enough; `SuccessExitStatus=143` tells it that this is not a failure.
 If the process is killed, nothing that was acknowledged is lost, except audit entries of the last
 moment. Uploads that were on their way have to be repeated. What they leave on the disk is deleted
 with the next start or by the task "Check blob stores".
+
+### Sizing
+
+What MegaRepo needs depends on how much is going on at the same time, hardly on how many artifacts there
+are. These figures are from the [load test](../test-projects/load-test/README.md): 14 builds, 4
+publishers and the web UI, in all formats and mostly through groups and proxies, about 70 requests a second for
+two hours, with `-Xmx512m`.
+
+| | |
+|---|---|
+| Heap in use after a garbage collection | 75 MB, the same at the end as at the beginning |
+| Memory of the process | 300 to 600 MB |
+| Threads, open files and connections | up to 60, up to 80 |
+| Connections to PostgreSQL | up to 20 for each instance (`spring.datasource.hikari.maximum-pool-size`). The default of PostgreSQL, `max_connections = 100`, is enough for four |
+
+Files are streamed, so their size does not matter: with a heap of 130 MB, files of 100 MB go in and out in
+every format.
+
+**The limit of a container.** If the heap is used up to its limit, the process needs about 350 MB in
+addition to it. So the Compose file and the Helm chart give half of the memory to the heap: with a
+limit of 1 GB, that is 512 MB, enough for the load above. The same load without a container also ran with
+256 MB.
+
+**The database.** An artifact is usually one or two files. With all indexes:
+
+| | Each | |
+|---|---|---|
+| File | 1.5 KB | a million files are 1.5 GB |
+| Component (a version of a package) | 0.4 KB | |
+| Entry of the audit log | 0.3 KB | every upload, deletion and download is one, and is kept for 180 days. With 100,000 downloads a day, that is 5 GB |
+
+So the audit log is usually the largest part. If that is too much, keep it for a shorter time:
+[Audit Log](#audit-log).
+
+**Disk for the artifacts.** Files that are deleted or replaced stay for 24 hours, until the task "Compact
+blob store" runs after that. If the disk is full, uploads and first downloads through a proxy fail with
+an error, and everything else goes on. If the database is on the same disk, changes of any kind fail.
+As soon as there is space again, everything works again, and nothing has to be restarted unless
+PostgreSQL has stopped because of it, see [below](#the-disk-of-the-database-is-full).
+
+**A large installation.** With 300,000 files, 210,000 components and 1.5 million audit entries, the database
+has 1 GB. Requests of build tools were answered in 5 to 40 ms there, and the pages of the web UI in a third
+of a second at most, except for these, which read a large part of the tables: the audit log filtered by
+a path (3 seconds), the preview of a cleanup policy (3 seconds) and missing content (8 seconds). The
+nightly tasks took less than 15 seconds each, and no download waited for longer than 0.15 seconds meanwhile.
+The machine was busy with other work at the time.
 
 ---
 
@@ -2137,11 +2184,18 @@ Failed to initialize blob store 'default'
 
 ### Out of Memory
 
-Increase JVM heap:
+If the log has `OutOfMemoryError`, the heap is too small. If the container just disappears and
+`docker inspect` says `"OOMKilled": true`, or `kubectl describe pod` `OOMKilled`, heap and everything else
+together need more than the container may have.
+
+In both cases raise the limit of the container. The heap gets half of it:
+
 ```bash
-JAVA_OPTS="-Xmx1g" docker compose up -d
+MEGAREPO_MEMORY_LIMIT=2g docker compose -f docker-compose.prod.yml up -d
 ```
-Or in Helm: `env.JAVA_OPTS: "-Xmx768m"`.
+
+With Helm it is `resources.limits.memory`. If you set the heap yourself (`JAVA_OPTS="-Xmx1g"`,
+`env.JAVA_OPTS` with Helm), leave 400 MB for the rest.
 
 ### Large File Upload Fails
 

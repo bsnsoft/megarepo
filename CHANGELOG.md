@@ -58,6 +58,10 @@ containerd, Podman, Buildah, Skopeo, crane, Helm, npm, pnpm, Yarn, Maven 3 and 4
 - `docker-compose.prod.yml` and the Helm chart give MegaRepo a minute to stop, so that running uploads
   and downloads can finish. Docker's default of 10 seconds broke them off. If you have your own Compose
   file, add `stop_grace_period: 1m`.
+- **The Compose file and the Helm chart give half of the memory of the container to the heap** (Compose: three
+  quarters, Helm: a quarter, as Java does by itself). In addition to the heap MegaRepo needs about 350 MB, so with the limit of
+  1 GB in the Compose file, the container was killed as soon as the heap was used up. If you set
+  `JAVA_OPTS` yourself, nothing changes; [Sizing](docs/admin-guide.md#sizing) has the figures.
 
 ### Fixed
 - **`docker push` works with every Docker** — it ended with "unauthorized" for Docker 28 and older and for
@@ -177,6 +181,9 @@ containerd, Podman, Buildah, Skopeo, crane, Helm, npm, pnpm, Yarn, Maven 3 and 4
   ever: requests kept their connections until the pool was used up, and if it hit the threads in the
   background, no nightly task ran any more until the next restart. If you set `socketFactory` or
   `tcpKeepAlive` in your JDBC URL, your values apply.
+- A client whose upload is refused by the write policy or the firewall keeps its connection for 30 seconds at most
+  if it goes on sending. An upload into a proxy or an offline repository is read as well, so that the client
+  gets the reason and no broken pipe.
 
 ## 0.12.0 (2026-12-27)
 
