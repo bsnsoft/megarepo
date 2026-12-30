@@ -57,7 +57,7 @@ python3 soak.py run megarepo.jar --minutes 130 --directory /var/tmp/soak --disk 
 `--everything-on-the-disk` puts the database and the temporary files on the same small file system,
 like an installation with a single volume. `--minutes 5 --no-faults` is a quick look at the response
 times. The run ends early if less than 15 GB are free on the disk (`--min-free-gb`) or if it takes
-more than 3 GB itself (`--max-gb`).
+more than 3 GB itself (`--max-gb`). `SOAK_PORT` is the first of the five ports it uses, 18090 if not set.
 
 ## large.py
 

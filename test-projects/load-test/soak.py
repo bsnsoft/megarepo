@@ -22,6 +22,7 @@ import json
 import os
 import shutil
 import signal
+import socket
 import statistics
 import subprocess
 import sys
@@ -198,6 +199,7 @@ class Programs:
         self.start_python("upstream", self.work, PORT=str(UPSTREAM_PORT))
 
     def start_all(self):
+        check_ports()
         self.create_disk()
         if self.options.everything_on_the_disk:
             self.database = os.path.join(self.disk, "database")
@@ -242,6 +244,16 @@ class Programs:
     @staticmethod
     def exists(root, name):
         return os.path.lexists(os.path.join(root, name))
+
+
+def check_ports():
+    """A program of somebody else on one of them would be taken for ours, and the run would be worthless."""
+    for port in range(FIRST_PORT, LDAP_PORT + 1):
+        with socket.socket() as probe:
+            try:
+                probe.bind(("127.0.0.1", port))
+            except OSError:
+                sys.exit(f"Port {port} is in use. Choose five others with SOAK_PORT, the first of them")
 
 
 def directory_entries():
@@ -732,6 +744,7 @@ def main():
     for command in (runs, commands.add_parser("report")):
         command.add_argument("--directory", default=os.path.join(HERE, "results"))
     options = parser.parse_args()
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit("Stopped"))
     run(options) if options.command == "run" else report(os.path.abspath(options.directory))
 
 
