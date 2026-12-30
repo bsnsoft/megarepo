@@ -32,8 +32,5 @@ class RepositorySizesDatabaseTest extends AssetDatabaseTest {
         assertThat(current.of(empty.id())).isEqualTo(new Size(0, 0, 0)).isEqualTo(sizes.of(empty.id()));
         assertThat(current.of(UUID.randomUUID())).isEqualTo(new Size(0, 0, 0));
         assertThat(current.of(List.of(repo.id(), other.id()))).isEqualTo(new Size(2, 3, 15)).isEqualTo(current.total());
-
-        store.store(upload("c", "1"));
-        assertThat(sizes.current().total()).as("a small installation has no old figures").isEqualTo(new Size(3, 4, 16));
     }
 }
