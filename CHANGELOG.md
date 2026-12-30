@@ -98,6 +98,9 @@ containerd, Podman, Buildah, Skopeo, crane, Helm, npm, pnpm, Yarn, Maven 3 and 4
   answered with 500: it refuses the signed chunks in which the client of Amazon sends content over
   `http`. For blob stores with an `endpoint`, MegaRepo sends content in one piece now, with the
   checksums in the headers, as every server that speaks S3 can read it.
+- **Repository firewall, if the clocks of MegaRepo and its database differ** — what was published right after the
+  firewall had been switched on, for as long as the clock of the database was behind, counted as stored before,
+  and was never blocked.
 - **Blocked paths of a proxy repository** — a list that was changed together with the other settings of the
   repository, or by another instance, took effect after the next restart only.
 - **The license is still there after an update of the container** — it was stored beside the program, which is

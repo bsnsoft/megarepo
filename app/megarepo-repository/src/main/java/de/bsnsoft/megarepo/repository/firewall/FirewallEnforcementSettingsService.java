@@ -62,7 +62,10 @@ import java.util.concurrent.atomic.AtomicReference;
  * stored asset predates it were already in the repository when the operator
  * flipped the switch and are audited but never blocked. Until it is stamped —
  * including before the first successful database read — it is null, and a null
- * watermark grandfathers everything, so the failure direction is "serve".
+ * watermark grandfathers everything, so the failure direction is "serve". It is
+ * read from the clock of the database, as the time of an asset is: with a clock
+ * of its own that is a second ahead, what is published in the second after the
+ * switch would count as old for ever.
  *
  * <p>Nothing here throws at a caller. A database problem leaves the last known
  * snapshot in place; if there never was one, enforcement is off.
@@ -142,7 +145,7 @@ public class FirewallEnforcementSettingsService {
         entity.setConfigured(true);
         entity.setEnabled(enabled);
         if (enabled && entity.getEnforcingSince() == null) {
-            entity.setEnforcingSince(Instant.now());
+            entity.setEnforcingSince(repository.now());
         }
         entity.setUpdatedAt(Instant.now());
         entity.setUpdatedBy(updatedBy);
@@ -191,7 +194,7 @@ public class FirewallEnforcementSettingsService {
 
             Instant since = entity == null ? null : entity.getEnforcingSince();
             if (enabled && since == null && entity != null) {
-                since = Instant.now();
+                since = repository.now();
                 entity.setEnforcingSince(since);
                 entity.setUpdatedAt(Instant.now());
                 repository.save(entity);

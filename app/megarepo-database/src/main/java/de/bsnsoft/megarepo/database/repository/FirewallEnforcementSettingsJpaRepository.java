@@ -2,7 +2,10 @@ package de.bsnsoft.megarepo.database.repository;
 
 import de.bsnsoft.megarepo.database.entity.FirewallEnforcementSettingsEntity;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
 import org.springframework.stereotype.Repository;
+
+import java.time.Instant;
 
 /**
  * Access to the singleton global enforcement switch.
@@ -29,4 +32,11 @@ public interface FirewallEnforcementSettingsJpaRepository
         return findById(FirewallEnforcementSettingsEntity.SINGLETON_ID)
                 .orElseGet(FirewallEnforcementSettingsEntity::new);
     }
+
+    /**
+     * The time on the clock of the database, which also says when an artifact was stored. The one
+     * of the server MegaRepo runs on may be ahead.
+     */
+    @Query(value = "SELECT clock_timestamp()", nativeQuery = true)
+    Instant now();
 }
