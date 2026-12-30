@@ -120,6 +120,19 @@ class MegaRepoTaskSchedulerTest {
         verify(taskRunner, never()).runIfDue(any());
     }
 
+    /** V24 gives operators 24 hours to look at the retention before the first entries are deleted. */
+    @Test
+    void firstRunThatAMigrationHasPutOff_staysAsItIs() {
+        var task = createTask("Purge old audit log entries", "audit.purge", "0 0 * * * ?");
+        task.setNextRun(Instant.now().plus(24, ChronoUnit.HOURS));
+        when(taskRepository.findAll()).thenReturn(List.of(task));
+
+        scheduler.checkAndRunDueTasks();
+
+        verify(store, never()).correctNextRun(any(), any(), any());
+        verify(taskRunner, never()).runIfDue(any());
+    }
+
     /**
      * Manual-only tasks have no cron expression. A missing next_run must not be read as
      * "due right now", otherwise such a task would fire on every single scheduler pass.

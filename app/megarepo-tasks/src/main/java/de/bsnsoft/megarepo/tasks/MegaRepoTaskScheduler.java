@@ -8,6 +8,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.scheduling.support.CronExpression;
 import org.springframework.stereotype.Component;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Set;
 import java.util.UUID;
@@ -31,6 +32,8 @@ import java.util.concurrent.ConcurrentHashMap;
 public class MegaRepoTaskScheduler {
 
     private static final Logger log = LoggerFactory.getLogger(MegaRepoTaskScheduler.class);
+
+    private static final Duration LONGEST_FIRST_DELAY = Duration.ofDays(1);
 
     private final ScheduledTaskJpaRepository taskRepository;
     private final TaskRunner taskRunner;
@@ -81,10 +84,14 @@ public class MegaRepoTaskScheduler {
      * A next run is the first slot after the time it was calculated at. So if there is a slot between
      * now and then, it was calculated later than now: by a clock that was ahead and has been set
      * right since. The task would wait until that clock is right again, which can take years.
+     *
+     * <p>Not so in the first day: migrations let a new task wait for up to that long, whatever its
+     * schedule says, so that there is time to look at its settings before it deletes something.
      */
     private void correctNextRun(ScheduledTaskEntity task, Instant now) {
         var cron = task.getCronExpression();
-        if (cron == null || !CronExpression.isValidExpression(cron)) {
+        if (!task.getNextRun().isAfter(now.plus(LONGEST_FIRST_DELAY))
+                || cron == null || !CronExpression.isValidExpression(cron)) {
             return;
         }
         taskRunner.calculateNextRun(cron, now)
