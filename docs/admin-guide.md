@@ -185,6 +185,10 @@ spring:
     password: megarepo
 ```
 
+MegaRepo checks every half minute whether the other end of a connection is still there while it waits
+for an answer. If the machine of the database has disappeared, it gives up after a minute and
+connects again. This needs `tcpKeepAlive`, which is on; the JDBC URL can change it.
+
 ### Initial Admin Password
 
 ```yaml

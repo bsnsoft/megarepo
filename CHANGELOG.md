@@ -72,6 +72,11 @@
   for it grew with the square of the number of components.
 - If the memory runs out for a moment, the audit log and running background tasks go on. The thread that
   writes the audit log ended, and up to 10,000 entries were never written.
+- **The database machine may disappear without a word** — if it loses its power or the network, or fails over to
+  another one, MegaRepo notices within a minute. Whoever was waiting for an answer at that moment waited for
+  ever: requests kept their connections until the pool was used up, and if it hit the threads in the
+  background, no nightly task ran any more until the next restart. If you set `socketFactory` or
+  `tcpKeepAlive` in your JDBC URL, your values apply.
 
 ## 0.12.0 (2026-12-27)
 

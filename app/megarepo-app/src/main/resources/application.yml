@@ -20,6 +20,12 @@ spring:
       max-lifetime: 600000
       connection-timeout: 10000
       pool-name: MegaRepoPool
+      # Parameters of the JDBC driver. Those in the URL take precedence.
+      data-source-properties:
+        # Notice within a minute when the machine of the database is gone. Without this, whoever
+        # waits for an answer waits for ever, and the connection is lost for the pool.
+        tcpKeepAlive: true
+        socketFactory: de.bsnsoft.megarepo.database.config.KeepAliveSocketFactory
   jpa:
     hibernate:
       ddl-auto: validate
