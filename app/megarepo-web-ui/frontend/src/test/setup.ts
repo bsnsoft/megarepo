@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest';
 import { afterEach } from 'vitest';
-import { cleanup } from '@testing-library/react';
+import { cleanup, configure } from '@testing-library/react';
 
 /**
  * jsdom's own `localStorage` is not usable in every Node/jsdom combination this
@@ -39,6 +39,10 @@ function installMemoryStorage(): void {
 }
 
 installMemoryStorage();
+
+// A test that waits for something waits until it is there. The second that is the default is not
+// enough for a whole page on a machine that is busy with other work.
+configure({ asyncUtilTimeout: 10_000 });
 
 afterEach(() => {
   cleanup();
