@@ -22,8 +22,7 @@ import java.util.Optional;
  *
  * <h2>Why this class exists</h2>
  *
- * It exists because it did not, and the bug that produced it (osTicket #155155)
- * is the shape that always follows: the download path consulted the exemptions
+ * It exists because it did not, and the bug that produced it is the shape that always follows: the download path consulted the exemptions
  * and the upload path did not, so an operator could approve an exemption, watch
  * the component download, and watch the very same component be refused on
  * publish into the very same repository. That is not a missing feature in the

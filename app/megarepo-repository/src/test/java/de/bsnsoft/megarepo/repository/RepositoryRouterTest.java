@@ -655,7 +655,7 @@ class RepositoryRouterTest {
      * The bug this branch fixes: a download served through a group used to be
      * checked against the <em>group's</em> id, which owns no assets and no
      * firewall configuration, so the firewall found nothing and served
-     * everything (osTicket #155155).
+     * everything.
      *
      * <p>Asserted at the router rather than only end-to-end because this is the
      * seam: the group resolves to a member, and the two firewall hooks have to

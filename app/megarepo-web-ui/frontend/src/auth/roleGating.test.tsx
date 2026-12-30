@@ -90,7 +90,7 @@ function handlers(token: string): RouteHandler[] {
     { match: '/security/users/me', body: { userId: 'somebody', status: 'ACTIVE' } },
     { match: '/security/roles', body: [] },
     { match: '/metrics', body: {} },
-    // Operational surfaces, all nx-admin since osTicket #155155.
+    // Operational surfaces, all nx-admin.
     { match: '/tasks', body: [] },
     { match: '/blobstores', body: [{ name: 'default', type: 'File', blobCount: 1, totalSizeInBytes: 1, availableSpaceInBytes: null, config: {} }] },
     { match: '/cleanup-policies', body: [] },
@@ -174,10 +174,9 @@ describe('administration routes reached by URL', () => {
 });
 
 /**
- * The operational screens closed by the third security round (osTicket
- * #155155). Each of these pages lives on one endpoint prefix that the server
- * now closes whole, reads included — so the whole route is guarded, and the
- * page must not fire a single request for an account that cannot have it.
+ * The operational screens closed by the third security round. Each of these pages
+ * lives on one endpoint prefix that the server now closes whole, reads included —
+ * so the whole route is guarded, and the page must not fire a single request for an account that cannot have it.
  */
 describe('operational administration screens', () => {
   const OPERATIONAL: { route: string; heading: string; endpoint: string }[] = [

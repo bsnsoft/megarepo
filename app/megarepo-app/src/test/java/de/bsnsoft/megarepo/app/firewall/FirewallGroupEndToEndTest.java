@@ -84,7 +84,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 /**
  * The firewall, exercised the way this customer actually consumes artifacts:
- * through a <b>group</b> repository (osTicket #155155).
+ * through a <b>group</b> repository.
  *
  * <h2>Why a second end-to-end test</h2>
  *

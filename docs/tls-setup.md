@@ -58,7 +58,7 @@ docker run -p 443:8080 \
   -e SPRING_DATASOURCE_URL='jdbc:postgresql://db-host:5432/megarepo?stringtype=unspecified' \
   -e SPRING_DATASOURCE_USERNAME=megarepo \
   -e SPRING_DATASOURCE_PASSWORD=... \
-  bsnsoft/megarepo:0.12.0
+  bsnsoft/megarepo:0.13.0
 ```
 
 In the container MegaRepo still listens on port 8080, now with HTTPS. The health check of the image

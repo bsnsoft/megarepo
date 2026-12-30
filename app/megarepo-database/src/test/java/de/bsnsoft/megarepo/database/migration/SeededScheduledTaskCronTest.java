@@ -17,7 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * A scheduled task whose cron expression Spring cannot parse never gets a next run and
  * therefore never executes — silently. This guards every task seeded by a Flyway migration,
- * including the ones added after this test was written (osTicket #155155).
+ * including the ones added after this test was written.
  */
 class SeededScheduledTaskCronTest {
 

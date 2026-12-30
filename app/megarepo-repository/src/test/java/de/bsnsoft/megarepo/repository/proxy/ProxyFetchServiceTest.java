@@ -322,7 +322,7 @@ class ProxyFetchServiceTest {
 
     @Test
     void nonOkStatusWithNullBody_returns502_doesNotThrowNpe() throws IOException {
-        // Reproduces the eurodata report: a forward proxy returns a non-2xx status
+        // A forward proxy returns a non-2xx status
         // (e.g. 403/407) with a null response body. The error-handling branch must not
         // call body().close() on null and crash with a 500 NPE.
         RepositoryConfig repo = createProxyRepo();

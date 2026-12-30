@@ -52,7 +52,7 @@ class MegaRepoTaskSchedulerTest {
 
     /**
      * The bug: Flyway-seeded task rows carry next_run = NULL, so the scheduler skipped them
-     * forever and they never ran automatically (osTicket #155155).
+     * forever and they never ran automatically.
      */
     @Test
     void seededTaskWithoutNextRun_getsItsFirstRunScheduled() {

@@ -80,7 +80,7 @@ public class GroupHandler {
      * produced it.
      *
      * <p>The second half is what makes the repository firewall work through a
-     * group (osTicket #155155). A group owns no assets and no components: the
+     * group. A group owns no assets and no components: the
      * artifact behind {@code /repository/my-group/…} physically lives in one of
      * the members, and so do its {@code assets} row, its component, and the
      * {@code firewall_repository_config} that says whether it may be handed out.
@@ -177,7 +177,7 @@ public class GroupHandler {
      * exactly one member, and that member's mode, policy and fail mode are what
      * govern it — the same rule the GET path already follows. It is also the
      * repository a refused upload has to be retracted from, and retracting from
-     * the group would delete nothing (osTicket #155155).
+     * the group would delete nothing.
      */
     public GroupResponse handlePutVia(
             RepositoryConfig groupRepo, String path, HttpServletRequest request) {

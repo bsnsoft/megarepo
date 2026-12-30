@@ -26,7 +26,7 @@ public final class ComparisonReportMarkdown {
         StringBuilder out = new StringBuilder(8_192);
 
         out.append("# Repository Firewall — CPE matching vs. purl matching\n\n");
-        out.append("Phase 1 measurement, osTicket #155155. Both methods were run over the same\n")
+        out.append("Phase 1 measurement. Both methods were run over the same\n")
                 .append("components from the same database; neither wrote anything.\n\n");
 
         if (report.synthetic()) {

@@ -157,7 +157,7 @@ Breaking changes are listed here and flagged in the release notes.
 
 ### What Counts as a Download, and Which Versions Are Listed
 
-*Since the release after 0.12.0.* Nothing has to be done for this, but figures and answers change:
+*Since 0.13.0.* Nothing has to be done for this, but figures and answers change:
 
 - Requests with `HEAD` have the action `HEAD` in the audit log. They used to be recorded as `DOWNLOAD`,
   with the size of the file although nothing was sent. If you evaluate `GET /api/v1/audit` or its export,
@@ -902,7 +902,7 @@ Users* and take away what is not marked with *(LDAP)* and not wanted. Start with
 
 ### Active Directory: Disabled Accounts Lose Their Sessions
 
-*Since the release after 0.12.0*, and only with Active Directory. When a session is renewed, MegaRepo
+*Since 0.13.0*, and only with Active Directory. When a session is renewed, MegaRepo
 also looks whether the account is disabled or has expired. If so, the session ends and the roles from
 its groups are gone, as if the account had been deleted. That also ends tokens of technical accounts
 that are disabled in the directory and still renew theirs.
@@ -937,8 +937,8 @@ audit log says what was done under the other names.
 
 *Docker, with an upgrade from 0.10.0-beta or older to 0.11.0 or newer.* MegaRepo runs as user 101 in the images since
 December 2026, and ran as user 100 before. The files on the volume belong to the former user: downloads go on, but
-**every upload fails** with 500, `/actuator/health` is `DOWN` and Docker calls the container unhealthy. Since the release
-after 0.12.0 the log has the reason as well:
+**every upload fails** with 500, `/actuator/health` is `DOWN` and Docker calls the container unhealthy. Since
+0.13.0 the log has the reason as well:
 
 ```
 Nothing can be uploaded: MegaRepo runs as user 101 and must not write to 18 director(ies). [...]
@@ -958,7 +958,7 @@ volume to a group that MegaRepo is in.
 
 ### Helm: PostgreSQL Is the Official Image
 
-*Chart 0.3.0, since the release after 0.12.0.* The image of PostgreSQL that the chart used,
+*Chart 0.3.0, since 0.13.0.* The image of PostgreSQL that the chart used,
 `bitnami/postgresql:17.0.0-debian-12-r9`, has been withdrawn from Docker Hub. An installation
 whose node still has it goes on, until the pod is moved to another one; a new installation of an earlier chart
 does not start at all. The chart uses the official image of PostgreSQL 17 now.
@@ -1021,13 +1021,13 @@ docker compose exec db psql -U megarepo -c "ALTER USER megarepo PASSWORD '$POSTG
 docker compose up -d
 ```
 
-**`app/docker-compose.yml`**, which builds MegaRepo from the source, creates a random password for a new database *since the
-release after 0.12.0* and keeps it on a volume. An existing database keeps its password. The port can only be reached from
+**`app/docker-compose.yml`**, which builds MegaRepo from the source, creates a random password for a new database *since
+0.13.0* and keeps it on a volume. An existing database keeps its password. The port can only be reached from
 the machine itself.
 
 ### S3 Blob Stores Are Tried Before They Are Created
 
-*Since the release after 0.12.0.* `POST /api/v1/blobstores/s3` stores, reads and deletes a small object, and answers
+*Since 0.13.0.* `POST /api/v1/blobstores/s3` stores, reads and deletes a small object, and answers
 400 with the reason if that does not work. It used to answer 201, and the first upload failed. If a script creates the blob
 store before the bucket, change the order.
 
@@ -1041,7 +1041,7 @@ you can notice: a password that is changed **in the directory** keeps working fo
 
 ### Docker: A Line for Reverse Proxies With a Host Name per Repository
 
-*Since the release after 0.12.0*, only if your reverse proxy maps `/v2/` of a host name to
+*Since 0.13.0*, only if your reverse proxy maps `/v2/` of a host name to
 `/repository/<name>/v2/`. Nothing gets worse without a change, but `docker push` from Docker 28 and older, or a
 newer one with the image store `overlay2`, keeps failing with "unauthorized" there: these clients send their
 login only below the address they were given. Add the `proxy_redirect` of the
@@ -1050,7 +1050,7 @@ login only below the address they were given. Add the `proxy_redirect` of the
 
 ### File Names Are Stored as They Are Meant
 
-*Since the release after 0.12.0.* A hosted repository stored `release%20notes.txt` under exactly that name.
+*Since 0.13.0.* A hosted repository stored `release%20notes.txt` under exactly that name.
 Now it is `release notes.txt`, and both spellings lead to it. What is stored already keeps its name and its
 address, and uploading it again replaces it there or is refused, depending on the write policy. New files
 appear in the web UI, in the API and in the audit log without percent signs. If a script looks for such names,

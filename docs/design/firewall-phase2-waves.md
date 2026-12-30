@@ -1,6 +1,6 @@
 # Repository Firewall Phase 2 — work packages
 
-osTicket #155155 · branch `feat/firewall-phase2` · supersedes nothing, extends
+Branch `feat/firewall-phase2` · supersedes nothing, extends
 Phase 1 (merged as `8cf025e`)
 
 This document cuts Phase 2 into packages that can be implemented in parallel.

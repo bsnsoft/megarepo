@@ -17,7 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Verifies the 401-challenge split between browser (SPA) requests and tooling
- * clients (Maven, npm, Docker), see osTicket #117649:
+ * clients (Maven, npm, Docker):
  *
  * <ul>
  *   <li>Web-UI requests ({@code /api/v1/**} or {@code X-Requested-With:
