@@ -330,6 +330,22 @@ class DockerGroupTest extends DockerRegistryTest {
         assertThat(status(request("HEAD", layer, group).response())).as("who may not push").isEqualTo(502);
     }
 
+    /** Docker 29.10.2 waits 30 seconds for this answer and gives the push up then (recorded). */
+    @Test
+    @DisplayName("nor does a push wait for an upstream that says nothing")
+    void pushWithSilentUpstream() {
+        String layer = "v2/team/app/blobs/" + digest(bytes("new layer"));
+        String tag = "v2/team/app/manifests/2.0";
+        internet.put("hub.example/" + layer, Duration.ofSeconds(1));
+        internet.put("hub.example/" + tag, Duration.ofSeconds(1));
+
+        for (String path : List.of(layer, tag)) {
+            long start = System.nanoTime();
+            assertThat(headAccepting(path, INDEX + ", */*")).as(path).isEqualTo(404);
+            assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofMillis(900));
+        }
+    }
+
     /** The layer is in a member that is asked after the proxy, so the proxy is asked for it as well. */
     @Test
     @DisplayName("layers of another member come along while a proxy cannot reach its upstream")

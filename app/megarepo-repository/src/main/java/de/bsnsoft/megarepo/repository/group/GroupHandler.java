@@ -238,8 +238,10 @@ public class GroupHandler {
             FormatRequestHandler handler,
             List<RepositoryConfig> failedMembers) {
         List<RepositoryConfig> slowMembers = new ArrayList<>();
+        // Docker gives a push up after 30 seconds, as long as a proxy may take to answer.
+        boolean neverWait = handler.isDispensable(path) || isBeforeUpload(groupRepo, path, request, handler);
         for (RepositoryConfig member : members) {
-            boolean last = member == members.getLast();
+            boolean last = member == members.getLast() && !neverWait;
             Attempt<FormatResponse> attempt = last
                     ? new Attempt<>(dispatchGet(handler, member, path, request), false)
                     : dispatchHurriedGet(handler, member, path, request);
@@ -250,8 +252,7 @@ public class GroupHandler {
                 return Optional.of(new GroupResponse(attempt.result(), member));
             }
         }
-        if (!slowMembers.isEmpty()
-                && (handler.isDispensable(path) || isBeforeUpload(groupRepo, path, request, handler))) {
+        if (neverWait) {
             return Optional.empty();
         }
         // Nobody else has it, so there is nothing left that waiting would hold up.
