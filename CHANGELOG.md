@@ -70,6 +70,8 @@
   long, the figures are used again for up to a minute, so they can be that old. The list of names for
   the repository firewall, which is built at every start and every half hour, is read in one pass; the time
   for it grew with the square of the number of components.
+- If the memory runs out for a moment, the audit log and running background tasks go on. The thread that
+  writes the audit log ended, and up to 10,000 entries were never written.
 
 ## 0.12.0 (2026-12-27)
 

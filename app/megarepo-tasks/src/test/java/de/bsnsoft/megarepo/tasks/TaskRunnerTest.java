@@ -20,6 +20,7 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
@@ -221,6 +222,31 @@ class TaskRunnerTest {
             assertThat(b.runIfDue(task)).isFalse();
             Thread.sleep(50);
         }
+    }
+
+    @Test
+    @DisplayName("a moment without memory does not cost a task its lease")
+    void leaseIsExtendedAfterAnError() throws Exception {
+        var task = dueTask(TYPE);
+        var first = new AtomicBoolean(true);
+        var instance = new TaskRunner(tasks, new TaskRunStore(jdbcTemplate) {
+            @Override
+            Optional<String> renew(UUID taskId, UUID runId, Duration lease) {
+                if (first.getAndSet(false)) {
+                    throw new OutOfMemoryError("Java heap space");
+                }
+                return super.renew(taskId, runId, lease);
+            }
+        }, SHORT_LEASE);
+        instance.registerHandler(TYPE, this::waitForEnd);
+        instance.start();
+        instances.add(instance);
+        instance.runIfDue(task);
+
+        Thread.sleep(SHORT_LEASE.toMillis() * 3 / 2);
+
+        instance.releaseAbandonedRuns();
+        assertThat(state(task)).isEqualTo("RUNNING");
     }
 
     @Test

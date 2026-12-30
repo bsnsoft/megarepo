@@ -100,6 +100,9 @@ final class WriteBehindQueue<T> implements AutoCloseable {
                 }
                 log.warn("{}: the database is not available, {} entries are waiting: {}",
                         name, batch.size() + queue.size(), e.getMessage());
+            } catch (OutOfMemoryError e) {
+                // Of some request, most likely, which has failed by that. This thread has to go on.
+                log.warn("{}: not enough memory, {} entries are waiting", name, batch.size() + queue.size());
             }
             if (closed.await(wait, TimeUnit.MILLISECONDS)) {
                 TimeUnit.MILLISECONDS.sleep(FIRST_RETRY_MILLIS);

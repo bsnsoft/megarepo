@@ -248,8 +248,9 @@ public class TaskRunner implements SmartLifecycle {
                         run.interrupt(Interruption.STOP_REQUESTED);
                     }
                 }
-            } catch (RuntimeException e) {
-                log.warn("Could not extend the lease of task '{}': {}", run.name, e.getMessage());
+            } catch (RuntimeException | OutOfMemoryError e) {
+                // Whatever got out of here would end all further renewals.
+                log.warn("Could not extend the lease of task '{}': {}", run.name, e.toString());
                 if (asked - run.leaseRenewedAt >= lease.toNanos()) {
                     // Another instance may be running the task by now.
                     run.interrupt(Interruption.LEASE_LOST);
