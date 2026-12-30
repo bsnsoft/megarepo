@@ -24,7 +24,7 @@ public class DirectorySessions {
         /** The account is there, and has the roles its groups give now. */
         record Confirmed(DirectoryCheck check) implements Answer {}
 
-        /** There is no such account any more. It has lost the roles of its groups. */
+        /** There is no such account any more, or it is disabled. It has lost the roles of its groups. */
         record Gone() implements Answer {}
 
         /** The account must not be used, because another one of the same person is locked. */
@@ -61,7 +61,8 @@ public class DirectorySessions {
             roles.update(userId, standing.groups());
         }
         if (found == null) {
-            log.info("'{}' is no longer in the directory, so their session is not renewed", userId);
+            log.info("'{}' is {}, so their session is not renewed", userId,
+                    standing.disabled() ? "disabled in the directory, or has expired there" : "no longer in the directory");
             return new Answer.Gone();
         }
         if (found.locked().isPresent()) {

@@ -14,4 +14,6 @@ dependencies {
     runtimeOnly(libs.jjwt.jackson)
     testImplementation(libs.spring.boot.starter.test)
     testImplementation(libs.spring.security.test)
+    // ActiveDirectoryTest runs against a domain controller made of Samba.
+    testImplementation(libs.testcontainers.junit.jupiter)
 }

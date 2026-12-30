@@ -886,6 +886,17 @@ them, once per account:
 Look for these lines during the first days, or go through the LDAP accounts under *Security →
 Users* and take away what is not marked with *(LDAP)* and not wanted. Start with `nx-admin`.
 
+### Active Directory: Disabled Accounts Lose Their Sessions
+
+*Since the release after 0.12.0*, and only with Active Directory. When a session is renewed, MegaRepo
+also looks whether the account is disabled or has expired. If so, the session ends and the roles from
+its groups are gone, as if the account had been deleted. That also ends tokens of technical accounts
+that are disabled in the directory and still renew theirs.
+
+Groups that never gave their role may do so now, because MegaRepo did not understand their names:
+those with a comma, a plus or a quotation mark in it. Only a role with exactly the name of the group
+is given, so look at your roles if you have one like that.
+
 ### LDAP Accounts Have One Name
 
 *Since 0.12.0.* An LDAP directory finds `jdoe` also as `JDoe` or with a space behind it, and MegaRepo

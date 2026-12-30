@@ -2,7 +2,33 @@
 
 ## Unreleased
 
+### Added
+- **Active Directory, step by step** — the [admin guide](docs/admin-guide.md#active-directory) says how to
+  set it up, a button in *Security → LDAP* fills in the settings, and *Verify* looks for users and
+  groups and says what is wrong. It only tried the login so far. All of it is tested against a domain
+  controller of Samba now.
+
+### Security
+- **An account that is disabled or has expired in Active Directory loses its open sessions** — it could
+  not log in any more, but a session that was open went on for up to 30 days as long as it was still in
+  its groups. Other directories behave as before.
+- **A deleted account loses its sessions also where the search starts at the root of the domain** — Active
+  Directory adds references to other servers to such a search. MegaRepo took them for an error, so
+  the sessions went on for 24 hours, with all roles.
+
 ### Fixed
+- **Active Directory from the root of the domain** — for the same reason nobody could log in when the
+  groups were searched for (*Static*), and every wrong name left a warning in the log.
+- **People and groups with special characters in Active Directory** — somebody whose full name contains
+  a slash, a quotation mark or a backslash could not log in, and a group with a comma in its name did not
+  give its role.
+- **Groups of an account with more than 1,500 of them** are read to the end; the roles used to stay as they
+  were.
+- **An LDAP base DN that is left empty** counts as the search base. The form said so by its examples, and
+  filled in `ou=users`, with which nothing was found.
+- **Roles, LDAP servers, users, cleanup policies and routing rules with a space in their name** were created
+  and answered with 400.
+- **A certificate of your own authority for another host name** was reported as one of an unknown authority.
 - **Garage and other S3 servers** — a blob store on Garage could be created, but every upload was
   answered with 500: it refuses the signed chunks in which the client of Amazon sends content over
   `http`. For blob stores with an `endpoint`, MegaRepo sends content in one piece now, with the

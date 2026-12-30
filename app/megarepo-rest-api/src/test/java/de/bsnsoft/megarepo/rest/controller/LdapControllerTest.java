@@ -6,9 +6,12 @@ import de.bsnsoft.megarepo.core.exception.NotFoundException;
 import de.bsnsoft.megarepo.database.entity.LdapServerEntity;
 import de.bsnsoft.megarepo.rest.advice.GlobalExceptionHandler;
 import de.bsnsoft.megarepo.rest.dto.security.LdapServerXO;
+import de.bsnsoft.megarepo.security.ldap.LdapAuthenticationService;
 import de.bsnsoft.megarepo.security.ldap.LdapServerService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -67,10 +70,12 @@ class LdapControllerTest {
                 .andExpect(jsonPath("$[1].name").value("dev-ldap"));
     }
 
-    @Test
-    void createLdapServer_returns201() throws Exception {
-        LdapServerXO request = createTestXO("new-ldap");
-        LdapServerEntity savedEntity = createTestEntity("new-ldap", 1);
+    /** A server with a space in its name was created, and then the answer was 400. */
+    @ParameterizedTest
+    @CsvSource({"new-ldap, new-ldap", "'Active Directory / Köln', Active%20Directory%20%2F%20K%C3%B6ln"})
+    void createLdapServer_returns201(String name, String encoded) throws Exception {
+        LdapServerXO request = createTestXO(name);
+        LdapServerEntity savedEntity = createTestEntity(name, 1);
 
         when(ldapServerService.create(any())).thenReturn(savedEntity);
 
@@ -78,8 +83,8 @@ class LdapControllerTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isCreated())
-                .andExpect(header().string("Location", "/api/v1/security/ldap/new-ldap"))
-                .andExpect(jsonPath("$.name").value("new-ldap"))
+                .andExpect(header().string("Location", "/api/v1/security/ldap/" + encoded))
+                .andExpect(jsonPath("$.name").value(name))
                 .andExpect(jsonPath("$.hostname").value("ldap.example.com"))
                 .andExpect(jsonPath("$.port").value(389))
                 .andExpect(jsonPath("$.authPassword").doesNotExist());
@@ -148,12 +153,14 @@ class LdapControllerTest {
 
     @Test
     void verifyConnection_returnsResult() throws Exception {
-        when(ldapServerService.verifyConnection("corporate-ldap")).thenReturn(true);
+        when(ldapServerService.verify("corporate-ldap"))
+                .thenReturn(new LdapAuthenticationService.Verification(true, "It shows no groups"));
 
         mockMvc.perform(post("/api/v1/security/ldap/corporate-ldap/verify"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.success").value(true))
-                .andExpect(jsonPath("$.server").value("corporate-ldap"));
+                .andExpect(jsonPath("$.server").value("corporate-ldap"))
+                .andExpect(jsonPath("$.message").value("It shows no groups"));
     }
 
     @Test

@@ -199,9 +199,10 @@ class AddedCertificatesTest {
         directoryServer.setAuthUsername("cn=reader");
         directoryServer.setAuthPassword("password");
 
-        assertThat(ldap.verifyConnection(directoryServer)).isFalse();
+        assertThat(ldap.verify(directoryServer).message()).contains("certification path");
         service.addCertificateFromPem(pem(valid));
-        assertThat(ldap.verifyConnection(directoryServer)).isTrue();
+        // The login is all that the server here can answer.
+        assertThat(ldap.verify(directoryServer).message()).startsWith("Cannot search for users");
     }
 
     // ---- Looking at certificates ----

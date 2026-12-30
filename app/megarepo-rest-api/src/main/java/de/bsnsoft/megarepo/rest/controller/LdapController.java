@@ -15,7 +15,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.net.URI;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -39,7 +39,7 @@ public class LdapController {
     public ResponseEntity<LdapServerXO> create(@Valid @RequestBody LdapServerXO request) {
         LdapServerEntity entity = toEntity(request);
         LdapServerEntity saved = ldapServerService.create(entity);
-        return ResponseEntity.created(URI.create("/api/v1/security/ldap/" + saved.getName()))
+        return ResponseEntity.created(CreatedAt.of("/api/v1/security/ldap", saved.getName()))
                 .body(toXO(saved));
     }
 
@@ -81,8 +81,12 @@ public class LdapController {
 
     @PostMapping("/{name}/verify")
     public ResponseEntity<Map<String, Object>> verify(@PathVariable String name) {
-        boolean success = ldapServerService.verifyConnection(name);
-        return ResponseEntity.ok(Map.of("success", success, "server", name));
+        var result = ldapServerService.verify(name);
+        Map<String, Object> answer = new HashMap<>(Map.of("success", result.success(), "server", name));
+        if (result.message() != null) {
+            answer.put("message", result.message());
+        }
+        return ResponseEntity.ok(answer);
     }
 
     private LdapServerXO toXO(LdapServerEntity entity) {

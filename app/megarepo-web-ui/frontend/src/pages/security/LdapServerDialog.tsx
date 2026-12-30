@@ -20,7 +20,7 @@ const DEFAULT_SERVER: Omit<LdapServerXO, 'sortOrder'> = {
   connectionTimeout: 30,
   retryDelay: 0,
   maxRetries: 3,
-  userBaseDn: 'ou=users',
+  userBaseDn: '',
   userSubtree: true,
   userObjectClass: 'inetOrgPerson',
   userIdAttribute: 'uid',
@@ -28,17 +28,33 @@ const DEFAULT_SERVER: Omit<LdapServerXO, 'sortOrder'> = {
   userEmailAttribute: 'mail',
   ldapGroupsAsRoles: false,
   groupType: 'static',
-  groupBaseDn: 'ou=groups',
+  groupBaseDn: '',
   groupSubtree: true,
   groupObjectClass: 'groupOfUniqueNames',
   groupIdAttribute: 'cn',
   groupMemberAttribute: 'uniqueMember',
-  groupMemberFormat: null,
+  groupMemberFormat: '${dn}',
   userMemberOfAttribute: null,
   enabled: true,
 };
 
 type Key = keyof typeof DEFAULT_SERVER;
+
+/** The same as in the admin guide, which has been tested. */
+const ACTIVE_DIRECTORY: Partial<typeof DEFAULT_SERVER> = {
+  protocol: 'ldaps',
+  port: 636,
+  userObjectClass: 'user',
+  userIdAttribute: 'sAMAccountName',
+  userNameAttribute: 'displayName',
+  userEmailAttribute: 'mail',
+  groupType: 'dynamic',
+  groupObjectClass: 'group',
+  groupIdAttribute: 'cn',
+  groupMemberAttribute: 'member',
+  groupMemberFormat: '${dn}',
+  userMemberOfAttribute: 'memberOf',
+};
 
 interface FormField {
   key: Key;
@@ -78,7 +94,12 @@ const SECTIONS: { title: string; fields: FormField[] }[] = [
           { value: 'CRAM-MD5', label: 'CRAM-MD5' },
         ],
       },
-      { key: 'authUsername', label: 'Login Name', placeholder: 'cn=admin,dc=example,dc=com' },
+      {
+        key: 'authUsername',
+        label: 'Login Name',
+        placeholder: 'cn=admin,dc=example,dc=com',
+        hint: 'A DN, or name@domain for Active Directory.',
+      },
       { key: 'authPassword', label: 'Login Password', type: 'password' },
       { key: 'connectionTimeout', label: 'Connection Timeout (s)', type: 'number' },
       { key: 'retryDelay', label: 'Retry Delay (s)', type: 'number' },
@@ -89,7 +110,12 @@ const SECTIONS: { title: string; fields: FormField[] }[] = [
   {
     title: 'User Mapping',
     fields: [
-      { key: 'userBaseDn', label: 'User Base DN', placeholder: 'ou=users' },
+      {
+        key: 'userBaseDn',
+        label: 'User Base DN',
+        placeholder: 'ou=users,dc=example,dc=com',
+        hint: 'Complete. Empty: the search base.',
+      },
       { key: 'userObjectClass', label: 'User Object Class', placeholder: 'inetOrgPerson' },
       { key: 'userIdAttribute', label: 'User ID Attribute', placeholder: 'uid' },
       { key: 'userNameAttribute', label: 'User Name Attribute', placeholder: 'cn' },
@@ -106,18 +132,24 @@ const SECTIONS: { title: string; fields: FormField[] }[] = [
         label: 'Group Type',
         type: 'select',
         options: [
-          { value: 'static', label: 'Static Groups' },
-          { value: 'dynamic', label: 'Dynamic Groups' },
+          { value: 'static', label: 'Static: the groups list their members' },
+          { value: 'dynamic', label: 'Dynamic: the users list their groups' },
         ],
       },
-      { key: 'groupBaseDn', label: 'Group Base DN', placeholder: 'ou=groups' },
+      {
+        key: 'groupBaseDn',
+        label: 'Group Base DN',
+        placeholder: 'ou=groups,dc=example,dc=com',
+        hint: 'Complete. Empty: the search base.',
+      },
       { key: 'groupObjectClass', label: 'Group Object Class', placeholder: 'groupOfUniqueNames' },
       { key: 'groupIdAttribute', label: 'Group ID Attribute', placeholder: 'cn' },
       { key: 'groupMemberAttribute', label: 'Group Member Attribute', placeholder: 'uniqueMember' },
       {
         key: 'groupMemberFormat',
         label: 'Group Member Format',
-        placeholder: 'uid=${username},ou=users,dc=example,dc=com',
+        placeholder: '${dn}',
+        hint: 'What a static group has as a member: ${dn}, or a text with ${username}.',
       },
       { key: 'userMemberOfAttribute', label: 'User Member-Of Attribute', placeholder: 'memberOf' },
       { key: 'groupSubtree', label: 'Search below the base DN as well', type: 'checkbox' },
@@ -143,6 +175,7 @@ export default function LdapServerDialog({
   const [errors, setErrors] = useState<Partial<Record<Key, string>>>({});
   const [failure, setFailure] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [filledIn, setFilledIn] = useState(false);
 
   function change(key: Key, value: unknown) {
     setForm((current) => ({
@@ -154,6 +187,11 @@ export default function LdapServerDialog({
         : {}),
     }));
     setErrors((current) => ({ ...current, [key]: undefined }));
+  }
+
+  function fillInForActiveDirectory() {
+    setForm((current) => ({ ...current, ...ACTIVE_DIRECTORY }));
+    setFilledIn(true);
   }
 
   async function save() {
@@ -208,6 +246,18 @@ export default function LdapServerDialog({
           <Notice tone="danger" title="The server was not saved">
             {failure}
           </Notice>
+        )}
+        {!server && (
+          <div className="flex flex-wrap items-center gap-3">
+            <Button size="sm" onClick={fillInForActiveDirectory}>
+              Fill in for Active Directory
+            </Button>
+            <p role="status" className="text-sm text-gray-600">
+              {filledIn
+                ? 'Filled in. Enter the name, the hostname, the search base and the login.'
+                : 'Sets everything below but the hostname, the search base and the login.'}
+            </p>
+          </div>
         )}
         {SECTIONS.map((section) => (
           <fieldset key={section.title}>

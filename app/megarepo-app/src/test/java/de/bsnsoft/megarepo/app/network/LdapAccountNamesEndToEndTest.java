@@ -62,8 +62,8 @@ class LdapAccountNamesEndToEndTest extends HostedRepositoryTestBase {
     void answers() throws Exception {
         when(directory.authenticate(any(), eq(PASSWORD))).thenAnswer(call -> find(call.getArgument(0)));
         when(directory.lookUp(any(), any())).thenAnswer(call -> find(call.getArgument(0))
-                .map(entry -> new Standing(entry, entry.groups(), SERVER))
-                .orElse(new Standing(null, Set.of(), SERVER)));
+                .map(entry -> new Standing(entry, entry.groups(), SERVER, false))
+                .orElse(new Standing(null, Set.of(), SERVER, false)));
         when(directory.namesOf(any(), any())).thenAnswer(call -> new Names(call.<Collection<String>>getArgument(1).stream()
                 .filter(name -> find(name).equals(Optional.of(call.<LdapUserInfo>getArgument(0))))
                 .collect(Collectors.toSet()), Set.of()));

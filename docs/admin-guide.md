@@ -796,6 +796,93 @@ with a token. What it remembers is no password and of no use outside the running
   `megarepo.security.ldap.password-check-interval` to change the time, or to `0` to ask the
   directory with every request.
 
+### Active Directory
+
+Tested with a domain controller of Samba 4.22, which speaks the same protocol as Windows Server.
+What Windows does differently is marked below.
+
+1. **An account for MegaRepo.** Create an ordinary user in the domain, for example `svc-megarepo`, with a
+   password that does not expire. It needs no rights beyond those of every user: MegaRepo only
+   reads.
+
+2. **The certificate.** Domain controllers have one from the certificate authority of the company.
+   Get the certificate of that authority as a PEM file and paste it under **Security → SSL
+   Certificates**, see [Certificates of Other Servers](#certificates-of-other-servers). MegaRepo can also
+   show what the server sends, but only if its network is allowed under *System → HTTP → Networks*,
+   which logging in with LDAP does not need.
+
+3. **The server.** Under **Security → LDAP**, choose *Add Server* and *Fill in for Active Directory*, then
+   enter:
+
+   | Field | Value |
+   |---|---|
+   | Name | as you like |
+   | Hostname | the full name of a domain controller, as it is in the certificate: `dc1.corp.example.com` |
+   | Search Base | the root of the domain: `DC=corp,DC=example,DC=com` |
+   | Login Name | `svc-megarepo@corp.example.com` |
+   | Login Password | its password |
+
+4. **Verify.** The button in the list logs in, looks for users and groups, and says what is missing.
+
+5. **Roles.** To give roles by groups, create a role in MegaRepo with exactly the name of the group in
+   Active Directory (its `cn`), and tick *Map LDAP Groups as Roles*. See
+   [Roles From LDAP Groups](#roles-from-ldap-groups).
+
+The same with the API:
+
+```bash
+curl -X POST http://localhost:8080/api/v1/security/ldap \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{
+    "name": "Corporate directory", "sortOrder": 1, "enabled": true,
+    "protocol": "ldaps", "hostname": "dc1.corp.example.com", "port": 636,
+    "searchBase": "DC=corp,DC=example,DC=com",
+    "authScheme": "simple", "authUsername": "svc-megarepo@corp.example.com", "authPassword": "<password>",
+    "connectionTimeout": 10, "retryDelay": 0, "maxRetries": 0,
+    "userSubtree": true, "userObjectClass": "user", "userIdAttribute": "sAMAccountName",
+    "userNameAttribute": "displayName", "userEmailAttribute": "mail",
+    "ldapGroupsAsRoles": true, "groupType": "dynamic", "userMemberOfAttribute": "memberOf",
+    "groupSubtree": true, "groupObjectClass": "group", "groupIdAttribute": "cn",
+    "groupMemberAttribute": "member", "groupMemberFormat": "${dn}"
+  }'
+curl -X POST "http://localhost:8080/api/v1/security/ldap/Corporate%20directory/verify" \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+**What people type.** The name before the `@`, in any case: `jdoe`. `jdoe@corp.example.com` and
+`CORP\jdoe` are refused. With `userPrincipalName` as *User ID Attribute*, it is `jdoe@corp.example.com` and
+nothing else. Decide at the beginning, because the account in MegaRepo is called after it.
+
+**Groups inside groups.** Active Directory lists only the groups that somebody is in directly, and not the
+primary group (*Domain Users*). To count those above them as well, change the group mapping:
+
+| Field | Value |
+|---|---|
+| Group Type | Static |
+| Group Base DN | the unit with your groups, to keep the search short |
+| Group Member Attribute | `member:1.2.840.113556.1.4.1941:` |
+| Group Member Format | `${dn}` |
+
+The number is a rule by which Active Directory follows the groups itself. With a group of 1,700
+members, a login took as long as without it. Windows Server may need longer in a large domain.
+
+**Accounts that nobody may use.** One that is disabled or has expired in Active Directory cannot log in. A
+session that is open ends when it is renewed, which the web UI does every 15 minutes, and the roles from
+groups are gone for all tokens of the account then. An account that Active Directory has locked
+because of wrong passwords cannot log in either, but its sessions go on, because anybody could end them
+otherwise. For this, the account of MegaRepo has to be allowed to read `userAccountControl` and
+`accountExpires`. In a domain that has restricted that, *Verify* says so.
+
+**Several domains.** MegaRepo looks for people and groups in the domain of the controller only. Add a
+server for each domain, or use port `3269` instead of `636`: that is the global catalog, which has the
+users of all domains of the forest, but not every group. It has been tested with one domain.
+
+**Not possible:** StartTLS, and logging in with Kerberos or NTLM. Without TLS (`ldap`, port 389) a
+domain controller refuses the password; Samba does so always, Windows if signing is required.
+
+**Not tested, because it takes a Windows Server:** accents in names, which Windows ignores (`muller`
+finds `müller`), and more than 1,500 groups of one account, which it returns in several pieces. MegaRepo
+is prepared for both.
+
 ### Roles From LDAP Groups
 
 With *Map LDAP Groups as Roles* (*Security → LDAP*), every login gives an account the roles that
@@ -819,13 +906,13 @@ is renewed; an open web UI does that every 15 minutes. A role that is taken away
 sessions and tokens of the account at once. For the renewal MegaRepo looks the account up as it does
 before a login, with the user name and password in the settings of the LDAP server, if there are any.
 
-- **The account is no longer in the directory:** it loses the roles of its groups, and its sessions
-  are not renewed.
+- **The account is no longer in the directory, or Active Directory has it as disabled or expired:** it
+  loses the roles of its groups, and its sessions are not renewed.
 - **The directory does not answer:** sessions go on, but only until 24 hours after it last confirmed
   the account. Then the password is needed.
-- **The account is only disabled in the directory** but still there with its groups: nobody can log
-  in with it, but MegaRepo does not see that when it renews a session.
-
+- **The account is only disabled in another directory** but still there with its groups: nobody can log
+  in with it, but MegaRepo does not see that when it renews a session. How that is noted differs from
+  one product to the next; so far MegaRepo only knows it for [Active Directory](#active-directory).
 - **The directory does not say which groups the account is in:** the roles stay as they are. If it
   reports an error, a timeout or a limit for example, that is no answer, and nobody can log in until
   it is solved. If it shows no groups at all, logins go on, and the log says so: the account in the
