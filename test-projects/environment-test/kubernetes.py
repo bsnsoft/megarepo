@@ -247,6 +247,7 @@ print(len(stored), len(failed), len(lost), sorted(set(failed))[:4])
 """
     node = "http://127.0.0.1:" + port
     login = "Basic " + base64.b64encode(f"admin:{seed.ADMIN_PASSWORD}".encode()).decode()
+    sh("docker", "pull", "-q", "python:3-alpine")  # Not with the load, which has 90 seconds, and its output is read.
     load = subprocess.Popen(["docker", "run", "--rm", "-i", "--network", f"container:{release.cluster.lab.name('k3s')}",
                              "python:3-alpine", "python", "-", node, login, "90"], stdin=subprocess.PIPE,
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
