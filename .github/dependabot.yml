@@ -58,8 +58,12 @@ updates:
       # Von diesen werden mehrere Hauptversionen getestet. Eine neue kommt von Hand dazu.
       - dependency-name: "alpine/helm"
         update-types: [version-update:semver-major]
+      # Vom Tag „3.10.3-eclipse-temurin-21-alpine“ schlägt Dependabot „3-eclipse-temurin-27-alpine“ vor
+      # (PR #65): eine andere Java-Version und keine genaue Maven-Version mehr. Neue Versionen von Hand.
       - dependency-name: "maven"
-        update-types: [version-update:semver-major]
+      # Gerade Nebenversionen sind die stabile Linie, ungerade die Entwicklung.
+      - dependency-name: "nginx"
+        update-types: [version-update:semver-minor]
       - dependency-name: "*dotnet/sdk"
         update-types: [version-update:semver-major]
       # Bleibt die älteste, die laut Dokumentation unterstützt wird.

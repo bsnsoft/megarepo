@@ -22,8 +22,12 @@ class Dotnet11(PackageClient):
     SAYS_MAY_NOT_USE = r"\b403\b"
 
     def start(self):
+        # MSBuild leaves processes behind for the next command. They have read the NuGet.Config of the home
+        # directory they were started with, and `paste` has a new one each time: without the credentials of
+        # that one they send an empty name and password.
         self.box = self.containers.run_idle(self.name, self.world.images[self.images[0]], env={
-            "DOTNET_CLI_TELEMETRY_OPTOUT": "1", "DOTNET_NOLOGO": "1", "DOTNET_CLI_HOME": "/home-of-dotnet"})
+            "DOTNET_CLI_TELEMETRY_OPTOUT": "1", "DOTNET_NOLOGO": "1", "DOTNET_CLI_HOME": "/home-of-dotnet",
+            "MSBUILDDISABLENODEREUSE": "1"})
         self.box.write("/usr/local/share/ca-certificates/tests.crt", self.world.nginx.ca)
         must(self.box.sh("update-ca-certificates"))
         self.runs = 0
