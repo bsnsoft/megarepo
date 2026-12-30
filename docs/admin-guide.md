@@ -1264,19 +1264,29 @@ MegaRepo implements the **NuGet V3 protocol** (service index, flat container, re
 
 ```bash
 dotnet nuget add source http://megarepo:8080/repository/nuget-public/index.json \
-  --name megarepo
+  --name megarepo --allow-insecure-connections
 ```
 
-**API key = MegaRepo token.** `dotnet nuget push` authenticates via the `X-NuGet-ApiKey` header; MegaRepo accepts its standard JWT there (the same token used for `Authorization: Bearer`):
+`--allow-insecure-connections` is for plain `http`, which the client refuses otherwise. Leave it out with
+`https`. If anonymous access is off, add `--username` and `--password`, and on Linux and macOS
+`--store-password-in-clear-text`. If the source is a hosted repository, `dotnet nuget push --source <name>` then
+works without an API key, too, and only warns that there is none.
+
+**API key = MegaRepo token.** `dotnet nuget push` authenticates via the `X-NuGet-ApiKey` header; MegaRepo accepts its standard JWT there (the same token used for `Authorization: Bearer`). The client sends
+it with the package only, and not when it asks for the index of the repository before. So while anonymous
+access is off, a source with a user name and password is needed in any case.
 
 ```bash
 TOKEN=$(curl -s -X POST http://megarepo:8080/api/v1/security/auth/login \
   -H 'Content-Type: application/json' \
   -d '{"username":"deployer","password":"…"}' | jq -r '.token')
 
-dotnet nuget push MyPackage.1.0.0.nupkg \
-  --source megarepo --api-key "$TOKEN"
+dotnet nuget push MyPackage.1.0.0.nupkg --api-key "$TOKEN" \
+  --source http://megarepo:8080/repository/nuget-hosted/index.json --allow-insecure-connections
 ```
+
+Push to the hosted repository. A group takes packages only if it has a writable member, which
+`nuget-public` has not.
 
 **Getting and resetting the API key in the UI.** Each user's API key is simply
 their personal access token, so it is available without any API scripting on the
@@ -1301,7 +1311,7 @@ their personal access token, so it is available without any API scripting on the
 > deleting the account does the same. A persistent, individually revocable
 > personal-access-token model is planned; see the changelog.
 
-Pushing an already existing version returns `409 Conflict` — NuGet versions are immutable, whatever the write policy of the repository. `1.0`, `1.0.0` and `1.0.0+build.7` are the same version, and so are `1.0.0-Beta` and `1.0.0-beta`. A version can be removed with `dotnet nuget delete MyPackage 1.0.0 --source megarepo --api-key "$TOKEN"` (this deletes the package version; MegaRepo does not keep unlisted-but-restorable versions).
+Pushing an already existing version returns `409 Conflict` — NuGet versions are immutable, whatever the write policy of the repository. `1.0`, `1.0.0` and `1.0.0+build.7` are the same version, and so are `1.0.0-Beta` and `1.0.0-beta`. A version can be removed with `dotnet nuget delete MyPackage 1.0.0` and the same options as for pushing (this deletes the package version; MegaRepo does not keep unlisted-but-restorable versions).
 
 **Restore** works against the same source:
 

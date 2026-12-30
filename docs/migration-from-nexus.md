@@ -404,6 +404,7 @@ In your `pom.xml` `<distributionManagement>`:
 repositories {
     maven {
         url = uri("http://megarepo.example.com:8080/repository/maven-public/")
+        isAllowInsecureProtocol = true // not needed with https
         // credentials if anonymous read is disabled
         credentials {
             username = "deployer"
@@ -417,6 +418,7 @@ publishing {
         maven {
             name = "megarepo"
             url = uri("http://megarepo.example.com:8080/repository/maven-releases/")
+            isAllowInsecureProtocol = true // not needed with https
             credentials {
                 username = "deployer"
                 password = "s3curePassw0rd"

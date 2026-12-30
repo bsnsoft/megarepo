@@ -16,15 +16,16 @@ import java.util.regex.Pattern;
  * Tells a build tool why it is turned away, in every place where one of them looks.
  *
  * <p>Maven prints {@code detail} (RFC 9457), npm and Yarn {@code error}, Docker clients the first of
- * {@code errors}, uv, pnpm and twine the whole body. NuGet prints no body at all, only the header
- * {@code X-NuGet-Warning}. Gradle and pip show the status and nothing else.
+ * {@code errors}, uv, pnpm and twine the whole body. NuGet prints no body at all, but when it pushes, the
+ * header {@code X-NuGet-Warning}. Gradle and pip show the status and nothing else, and so does NuGet if it
+ * is refused the index of a repository. Tested with the versions in {@code test-projects/clients}.
  */
 public final class ClientRefusal {
 
-    /** NuGet clients print it, whatever the status of the response is. */
+    /** NuGet clients print it when they push, whatever the status of the response is. */
     public static final String NUGET_WARNING = "X-NuGet-Warning";
 
-    /** Sent by NuGet clients with every request. */
+    /** Sent by NuGet clients with every request; recorded from the .NET SDK 10.0.405 and 11.0.101. */
     private static final String NUGET_CLIENT = "X-NuGet-Session-Id";
 
     /** The addresses of the Docker registry protocol. */

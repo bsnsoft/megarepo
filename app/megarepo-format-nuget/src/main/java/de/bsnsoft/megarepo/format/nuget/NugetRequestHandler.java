@@ -391,7 +391,7 @@ public class NugetRequestHandler implements FormatRequestHandler, CanonicalPaths
     /** What a group or a routing rule says for all formats, so that NuGet clients print it. */
     @Override
     public FormatResponse refusal(String path, FormatResponse general) {
-        return general instanceof ErrorResponseWithHeaders ? explained(general) : general;
+        return explained(general);
     }
 
     private FormatResponse answerAsProxy(RepositoryConfig repo, String path, HttpServletRequest request) {

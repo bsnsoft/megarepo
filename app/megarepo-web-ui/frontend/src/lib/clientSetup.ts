@@ -229,13 +229,13 @@ export function publishGuides(repository: Repository, context: SetupContext): Gu
         {
           id: 'nuget',
           label: '.NET',
+          // An API key alone is not enough: the client sends it with the package, but it needs the
+          // index of the repository first, and asks for that without the key.
           snippets: [
-            {
-              title: 'Terminal',
-              code: `dotnet nuget push MyPackage.1.0.0.nupkg --source ${url} --api-key YOUR_API_KEY`,
-            },
+            { title: 'Once per machine', code: nugetSource(repository, context) },
+            { title: 'Terminal', code: `dotnet nuget push MyPackage.1.0.0.nupkg --source ${repository.name}` },
           ],
-          note: 'The API key is on your account page. It is a session token and expires; a build server logs in with a user name and password in its nuget.config instead.',
+          note: 'NuGet warns that there is no API key. The login is enough.',
         },
       ];
     case 'docker':

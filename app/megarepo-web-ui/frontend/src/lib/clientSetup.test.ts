@@ -28,7 +28,7 @@ describe('addresses clients are configured with', () => {
     // Not the /simple/ directory, which twine cannot upload to.
     expect(publish('pypi')).toContain('--repository-url https://repo.example.com/repository/own/ ');
     expect(publish('npm')).toContain('npm publish --registry=https://repo.example.com/repository/own/');
-    expect(publish('nuget')).toContain('--source https://repo.example.com/repository/own/index.json');
+    expect(publish('nuget')).toContain('add source https://repo.example.com/repository/own/index.json');
     expect(publish('maven2')).toContain('<url>https://repo.example.com/repository/own/</url>');
   });
 

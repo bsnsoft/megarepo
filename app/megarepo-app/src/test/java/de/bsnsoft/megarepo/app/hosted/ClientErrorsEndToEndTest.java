@@ -86,6 +86,10 @@ class ClientErrorsEndToEndTest extends HostedRepositoryTestBase {
                 .satisfies(warns(400, "Invalid NuGet package"));
         assertThat(putAs(push, nupkg("Errors.Demo", "2.0.0"), "X-NuGet-ApiKey", "expired", "X-NuGet-Session-Id", "1"))
                 .satisfies(warns(401, "The token is no longer valid"));
+        createRepository("errors-nuget-all", "nuget", "GROUP",
+                Map.of("group", Map.of("memberNames", List.of("errors-nuget"))));
+        assertThat(putAs("errors-nuget-all/api/v2/package/", nupkg("Errors.Demo", "2.0.0"), "Authorization", authorization()))
+                .satisfies(warns(405, "Group repository 'errors-nuget-all' has no writable member"));
         assertThat(putAs("errors-login/file", "Authorization", basic("admin", "wrong")).headers().map())
                 .as("others").doesNotContainKey("X-NuGet-Warning");
     }
