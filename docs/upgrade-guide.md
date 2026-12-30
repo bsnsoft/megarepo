@@ -1025,6 +1025,23 @@ you can notice: a password that is changed **in the directory** keeps working fo
 `megarepo.security.ldap.password-check-interval` to `0` to have it as before. See
 [Passwords of Build Tools](admin-guide.md#passwords-of-build-tools).
 
+### Docker: A Line for Reverse Proxies With a Host Name per Repository
+
+*Since the release after 0.12.0*, only if your reverse proxy maps `/v2/` of a host name to
+`/repository/<name>/v2/`. Nothing gets worse without a change, but `docker push` from Docker 28 and older, or a
+newer one with the image store `overlay2`, keeps failing with "unauthorized" there: these clients send their
+login only below the address they were given. Add the `proxy_redirect` of the
+[nginx guide](nginx-docker-proxy.md#more-than-one-docker-repository). One address for all images
+(`megarepo.docker.default-repository`) needs no change.
+
+### File Names Are Stored as They Are Meant
+
+*Since the release after 0.12.0.* A hosted repository stored `release%20notes.txt` under exactly that name.
+Now it is `release notes.txt`, and both spellings lead to it. What is stored already keeps its name and its
+address, and uploading it again replaces it there or is refused, depending on the write policy. New files
+appear in the web UI, in the API and in the audit log without percent signs. If a script looks for such names,
+or a cleanup policy has one in its pattern, write them the same way.
+
 ## Tips
 
 - **Always test upgrades in staging first.** Deploy the new image against a copy

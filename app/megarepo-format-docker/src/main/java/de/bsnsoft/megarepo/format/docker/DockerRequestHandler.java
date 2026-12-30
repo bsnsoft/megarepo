@@ -97,7 +97,12 @@ public class DockerRequestHandler implements FormatRequestHandler {
     private static final Pattern V2_BLOB_UPLOAD_INIT = Pattern.compile("^v2/(.+)/blobs/uploads/?$");
     private static final Pattern V2_BLOB_UPLOAD = Pattern.compile("^v2/(.+)/blobs/uploads/([a-f0-9\\-]+)$");
 
+    private static final Pattern REFERRERS_TAG = Pattern.compile("^v2/(.+)/manifests/sha256-[0-9a-f]{64}$");
+
     private static final Pattern CONTENT_RANGE = Pattern.compile("(?:bytes[ =])?(\\d{1,18})-\\d{1,18}(?:/.*)?");
+
+    /** The first type of manifests, which registries have stopped to take long ago. */
+    private static final String SCHEMA_1 = "application/vnd.docker.distribution.manifest.v1+json";
 
     static final String DEFAULT_MANIFEST_TYPE = "application/vnd.docker.distribution.manifest.v2+json";
     private static final String BLOB_TYPE = "application/octet-stream";
@@ -290,7 +295,7 @@ public class DockerRequestHandler implements FormatRequestHandler {
         Matcher tagsMatcher = V2_TAGS_LIST.matcher(path);
         if (tagsMatcher.matches()) {
             String imageName = tagsMatcher.group(1);
-            return proxy.listTags(repo, imageName, request.getQueryString(), tagsPath(repo, imageName),
+            return proxy.listTags(repo, imageName, request.getQueryString(), address(repo.name(), request, tagsPath(imageName)),
                     () -> listTags(repo, imageName, request));
         }
 
@@ -299,8 +304,11 @@ public class DockerRequestHandler implements FormatRequestHandler {
         if (manifestMatcher.matches()) {
             String imageName = manifestMatcher.group(1);
             String reference = manifestMatcher.group(2);
-            return proxy.fetchManifest(repo, imageName, reference)
+            FormatResponse manifest = proxy.fetchManifest(repo, imageName, reference)
                     .orElseGet(() -> getManifest(repo, imageName, reference));
+            return manifest.isServerError() && isDispensable(path)
+                    ? DockerErrors.error(404, "MANIFEST_UNKNOWN", "manifest unknown")
+                    : manifest;
         }
 
         // GET/HEAD /v2/{name}/blobs/{digest}
@@ -339,8 +347,8 @@ public class DockerRequestHandler implements FormatRequestHandler {
     public Optional<FormatResponse> mergeMetadata(
             RepositoryConfig groupRepo, String path, List<FormatResponse> memberResponses) {
         // The members have checked it, so it is a number or missing.
-        Integer limit = RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes current
-                        && queryParameter(current.getRequest(), "n") instanceof String requested
+        Integer limit = currentRequest() instanceof HttpServletRequest current
+                        && queryParameter(current, "n") instanceof String requested
                         && requested.matches("\\d{1,9}")
                 ? Integer.valueOf(requested)
                 : null;
@@ -348,19 +356,26 @@ public class DockerRequestHandler implements FormatRequestHandler {
                 memberResponses,
                 V2_CATALOG.matcher(path).matches() ? "repositories" : "tags",
                 limit,
-                "/repository/" + groupRepo.name() + "/" + path);
+                address(groupRepo.name(), currentRequest(), path));
     }
 
     /**
      * Before it pushes, a client looks for every layer and for the manifest.
      *
      * <p>A pull can begin with a HEAD for the manifest as well, and nothing in the protocol tells the
-     * two apart. This goes by what is asked for. Helm (4.0.5, recorded) asks for the digest of what it
-     * is about to push, and lists all types of manifests. Whoever accepts one type at most is taken for
-     * a push, too, and everybody else for a pull, also if they ask for a digest but would take
-     * anything. That other clients behave like this is an assumption. A wrong guess matters only
-     * while a proxy cannot reach its upstream: a push fails with 502, or a pull that would have
-     * failed with that is told 404.
+     * two apart. This goes by what the clients accept; it is recorded from them, and
+     * {@code DockerGroupTest} has the list. Before a push,
+     * <ul>
+     *   <li>Docker, containerd and BuildKit accept the one type they are about to send, and anything
+     *       ({@code *}{@code /*}),
+     *   <li>Helm asks for a digest and lists all types, without "anything",
+     *   <li>crane, and presumably everything else that is built on go-containerregistry, lists all types,
+     *       for a tag as well, and even those of 2015, which nobody else does with a HEAD,
+     *   <li>Docker with its older image store, Podman, Buildah and Skopeo do not ask for the manifest.
+     * </ul>
+     * A pull with Docker or containerd begins with a HEAD for the four types of today. All others pull
+     * with a GET. A client that is taken for the wrong one notices it only while a proxy cannot reach its
+     * upstream: a push fails with 502, or a pull that would have failed with that is told 404.
      */
     @Override
     public boolean asksBeforeUpload(String path, HttpServletRequest request) {
@@ -379,7 +394,20 @@ public class DockerRequestHandler implements FormatRequestHandler {
                 .map(type -> type.split(";", 2)[0].trim())
                 .collect(Collectors.toSet());
         boolean anything = accepted.remove("*/*");
-        return accepted.size() <= 1 || DockerDigest.isValid(manifest.group(2)) && !anything;
+        return accepted.size() <= 1
+                || accepted.contains(SCHEMA_1)
+                || DockerDigest.isValid(manifest.group(2)) && !anything;
+    }
+
+    /**
+     * What is attached to an image, such as signatures, under the name it has in registries without
+     * the referrers API: {@code sha256-<digest>}. Docker 29 looks for it after every manifest it
+     * pulls. It is content with a 404, but gives the pull up with any other error. So an image that
+     * MegaRepo has could not be pulled while Docker Hub was down.
+     */
+    @Override
+    public boolean isDispensable(String path) {
+        return REFERRERS_TAG.matcher(path).matches();
     }
 
     /** The login and the list of images are answered from here, whatever a rule says. */
@@ -523,7 +551,7 @@ public class DockerRequestHandler implements FormatRequestHandler {
     private FormatResponse listRepositories(RepositoryConfig repo, HttpServletRequest request) {
         return listNames(
                 request,
-                "/repository/" + repo.name() + "/v2/_catalog",
+                address(repo.name(), request, "v2/_catalog"),
                 "repositories",
                 Map.of(),
                 (limit, after) -> assets.images(repo.id(), limit, after));
@@ -536,14 +564,32 @@ public class DockerRequestHandler implements FormatRequestHandler {
         }
         return Optional.of(listNames(
                 request,
-                tagsPath(repo, imageName),
+                address(repo.name(), request, tagsPath(imageName)),
                 "tags",
                 Map.of("name", imageName),
                 (limit, after) -> assets.tags(repo.id(), imageName, limit, after)));
     }
 
-    private static String tagsPath(RepositoryConfig repo, String imageName) {
-        return "/repository/" + repo.name() + "/v2/" + imageName + "/tags/list";
+    private static String tagsPath(String imageName) {
+        return "v2/" + imageName + "/tags/list";
+    }
+
+    private static HttpServletRequest currentRequest() {
+        return RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes current
+                ? current.getRequest()
+                : null;
+    }
+
+    /**
+     * The address of a path, below the one that the client has asked for.
+     *
+     * <p>A client that has come to {@code /v2/} must not be sent to {@code /repository/…/v2/}. With
+     * its older image store (overlay2), Docker sends its login only to addresses below the
+     * {@code /v2/} where it was asked for it, and uploads failed with 401 (recorded with 29.10.2).
+     */
+    private static String address(String repository, HttpServletRequest request, String path) {
+        boolean atRoot = request != null && request.getAttribute(RepositoryRouter.ADDRESSED_AT_ROOT) != null;
+        return (atRoot ? "/" : "/repository/" + repository + "/") + path;
     }
 
     /**
@@ -551,7 +597,7 @@ public class DockerRequestHandler implements FormatRequestHandler {
      * and not necessarily for the member that stores the image.
      */
     private static String location(RepositoryConfig repo, HttpServletRequest request, String path) {
-        return "/repository/" + RepositoryRouter.requestedRepository(request, repo) + "/" + path;
+        return address(RepositoryRouter.requestedRepository(request, repo), request, path);
     }
 
     /**
@@ -625,9 +671,10 @@ public class DockerRequestHandler implements FormatRequestHandler {
      * Notes the use of a manifest, for the cleanup policies.
      *
      * <p>It counts for all names of the manifest. Which one a client asks for depends on the
-     * client: containerd looks up the tag with a HEAD request and then downloads by digest,
-     * if it does not have the image yet. So the HEAD counts as well; often it is all that is
-     * seen of an image that is in use every day.
+     * client: Docker and containerd look up the tag with a HEAD request and then download by
+     * digest, if they do not have the image yet. So the HEAD counts as well; it is all that is seen
+     * of an image that is in use every day (recorded with Docker 29.10.2, both image stores).
+     * Podman, Buildah, Skopeo, crane and Helm download the tag itself.
      */
     private void recordDownload(RepositoryConfig repo, String imageName, AssetEntity asset) {
         Instant last = asset.getLastDownloaded();

@@ -8,8 +8,7 @@
 #   - Redirects HTTP to HTTPS
 #   - Terminates TLS with Let's Encrypt certificates
 #   - Proxies all traffic to MegaRepo on port 8080
-#   - Supports large artifact uploads (up to 2 GB)
-#   - Handles WebSocket connections for live UI updates
+#   - Supports large artifact uploads
 # =============================================================================
 
 # Redirect HTTP -> HTTPS
@@ -29,7 +28,8 @@ server {
 
 # HTTPS server
 server {
-    listen 443 ssl http2;
+    listen 443 ssl;
+    http2 on;
     server_name YOUR_DOMAIN;
 
     # --- TLS certificates (managed by certbot) ---
@@ -48,21 +48,26 @@ server {
     add_header X-Content-Type-Options nosniff always;
     add_header X-Frame-Options DENY always;
 
-    # --- Artifact upload size (match MegaRepo's limit) ---
-    client_max_body_size 2g;
+    # --- No limit for uploads: image layers can have several gigabytes ---
+    client_max_body_size 0;
+
+    # --- Addresses in answers stay as they are, also if clients use another port than 443 ---
+    absolute_redirect off;
 
     # --- Proxy to MegaRepo ---
     location / {
         proxy_pass http://megarepo:8080;
 
-        proxy_set_header Host              $host;
+        proxy_http_version 1.1;
+        proxy_set_header Connection        "";
+        proxy_set_header Host              $http_host;
         proxy_set_header X-Real-IP         $remote_addr;
         proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
 
         # Timeouts for large uploads
-        proxy_read_timeout    600s;
-        proxy_send_timeout    600s;
+        proxy_read_timeout    900s;
+        proxy_send_timeout    900s;
         proxy_connect_timeout 10s;
 
         # Buffering off for streaming large artifacts

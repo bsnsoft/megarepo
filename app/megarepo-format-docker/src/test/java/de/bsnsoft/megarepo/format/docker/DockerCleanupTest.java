@@ -44,7 +44,7 @@ class DockerCleanupTest extends DockerRegistryTest {
         assertThat(paths()).hasSize(4);
     }
 
-    /** containerd: HEAD for the tag, then everything by digest. The tag itself is never downloaded. */
+    /** Docker 29 and containerd: HEAD for the tag, then everything by digest. The tag itself is never downloaded. */
     @Test
     @DisplayName("a pull by digest counts for the tags that point to it")
     void pullByDigest() {

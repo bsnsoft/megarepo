@@ -68,7 +68,7 @@ class PypiProxyRequestTest {
 
         String cached = rewriteThroughHandler(PAGE);
 
-        assertEquals("<a href=\"../../" + WHEEL + "\">numpy</a>", cached);
+        assertEquals("<a href=\"../../" + WHEEL + "#sha256=1234\">numpy</a>", cached);
         verify(assetStore).describe(PROXY, "proxy", Map.of(WHEEL, Map.of("upstreamUrl", WHEEL_URL)));
     }
 
@@ -98,6 +98,13 @@ class PypiProxyRequestTest {
                 new ContentResponse(new ByteArrayInputStream(new byte[3]), "application/zip", 3, Map.of(), Map.of()));
 
         assertInstanceOf(ContentResponse.class, handler.handleProxyGet(PROXY, WHEEL, null));
+    }
+
+    /** pip asks for {@code numpy-2.0.0%2Bmkl}, and what the page of the index said is known by the name. */
+    @Test
+    void packageFile_isFoundWhicheverWayItsNameIsWritten() {
+        assertEquals("packages/numpy-2.0.0+mkl.whl", handler.canonicalPath("packages/numpy-2.0.0%2Bmkl.whl"));
+        assertEquals("packages/numpy-2.0.0+mkl.whl", handler.canonicalPath("packages/numpy-2.0.0+mkl.whl"));
     }
 
     @Test

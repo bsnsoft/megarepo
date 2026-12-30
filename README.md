@@ -65,6 +65,23 @@ Add the following to your `~/.m2/settings.xml`:
       <url>http://localhost:8080/repository/my-maven-group/</url>
     </mirror>
   </mirrors>
+
+  <!-- Without this, Maven does not even ask for SNAPSHOT versions -->
+  <profiles>
+    <profile>
+      <id>snapshots</id>
+      <repositories>
+        <repository>
+          <id>central</id>
+          <url>https://repo.maven.apache.org/maven2</url>
+          <snapshots><enabled>true</enabled></snapshots>
+        </repository>
+      </repositories>
+    </profile>
+  </profiles>
+  <activeProfiles>
+    <activeProfile>snapshots</activeProfile>
+  </activeProfiles>
 </settings>
 ```
 

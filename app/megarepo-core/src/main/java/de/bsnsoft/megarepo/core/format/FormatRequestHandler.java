@@ -64,6 +64,14 @@ public interface FormatRequestHandler {
     }
 
     /**
+     * Whether a client gets along without this and only fails if it is told that nobody knows. Then
+     * a proxy that cannot reach its upstream says that it does not have it, and so does a group.
+     */
+    default boolean isDispensable(String path) {
+        return false;
+    }
+
+    /**
      * The words for a refusal that no repository has made: no member of a group has the path or
      * can store an upload, members could not be asked, or a routing rule keeps the path back.
      *

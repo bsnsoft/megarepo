@@ -9,8 +9,10 @@ import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfigService;
 import de.bsnsoft.megarepo.core.repository.RepositoryType;
 import de.bsnsoft.megarepo.core.security.CallerPermissions;
+import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import de.bsnsoft.megarepo.repository.ActivityBroadcaster;
 import de.bsnsoft.megarepo.repository.AuditService;
+import de.bsnsoft.megarepo.repository.HostedPaths;
 import de.bsnsoft.megarepo.repository.RepositoryRouter;
 import de.bsnsoft.megarepo.repository.firewall.FirewallBlockProperties;
 import de.bsnsoft.megarepo.repository.firewall.FirewallDownloadObserver;
@@ -202,6 +204,11 @@ class UploadBodyIntegrityTest {
         @Bean
         FormatRegistry formatRegistry() {
             return new FormatRegistry();
+        }
+
+        @Bean
+        HostedPaths hostedPaths() {
+            return new HostedPaths(mock(AssetJpaRepository.class));
         }
 
         @Bean

@@ -2,13 +2,13 @@
 
 ## Unreleased
 
-### Added
-- **Active Directory, step by step** — the [admin guide](docs/admin-guide.md#active-directory) says how to
-  set it up, a button in *Security → LDAP* fills in the settings, and *Verify* looks for users and
-  groups and says what is wrong. It only tried the login so far. All of it is tested against a domain
-  controller of Samba now.
+Every pull request now runs MegaRepo with the clients themselves: Docker with both of its image stores,
+containerd, Podman, Buildah, Skopeo, crane, Helm, npm, pnpm, Yarn, Maven 3 and 4, Gradle, pip, twine, uv and
+`dotnet`, see [test-projects/clients](test-projects/clients/README.md). That is how most of what follows was found.
 
 ### Security
+- **The checksums of a PyPI index reach the client** — a proxy dropped them from the links. pip compares
+  a file with them, and uv writes them into its lock file.
 - **Helm chart: no default password for the database** — a new installation gets a random one, which upgrades keep.
   An existing installation keeps its own, also `megarepo`; the
   [upgrade guide](docs/upgrade-guide.md#helm-postgresql-is-the-official-image) says how to change it.
@@ -26,7 +26,41 @@
   Directory adds references to other servers to such a search. MegaRepo took them for an error, so
   the sessions went on for 24 hours, with all roles.
 
+### Added
+- **Build tools say why they are refused** — an answer 401 for a repository was a web page or had no text at
+  all. It now says whether the login is missing or wrong, as a missing permission has said since 0.12.0. NuGet
+  prints the reason of every refused push, such as a version that exists already; before, it was a number.
+  And after a wrong password, a large file does not end with "broken pipe" any more, unless sending it takes
+  longer than 30 seconds.
+- **More lines to paste** — the web UI has them for Yarn 2 and later.
+- **Active Directory, step by step** — the [admin guide](docs/admin-guide.md#active-directory) says how to
+  set it up, a button in *Security → LDAP* fills in the settings, and *Verify* looks for users and
+  groups and says what is wrong. It only tried the login so far. All of it is tested against a domain
+  controller of Samba now.
+
 ### Fixed
+- **`docker push` works with every Docker** — it ended with "unauthorized" for Docker 28 and older and for
+  a Docker 29 that was upgraded from one, because uploads were continued at an address for which Docker does
+  not send its login. Docker 29 in a new installation has another image store and was not affected. If
+  repositories have a host name of their own, the reverse proxy needs a line for the same reason, see
+  [More Than One Docker Repository](docs/nginx-docker-proxy.md#more-than-one-docker-repository).
+- **`mvn deploy` works with Maven 3.10 and 4** — deploying a new artifact failed with 404, because these
+  versions took the page of a file that does not exist for a failure.
+- **Docker groups work while Docker Hub is down** — Docker 29 could not pull images that MegaRepo has, neither
+  hosted nor cached ones, because it also asks for their signatures. A push through a group failed after
+  30 seconds if the upstream did not answer at all, and with crane also if it refused the connection.
+- **PyPI proxies for other indexes than pypi.org** — pip found the versions and then got 404 for the file, for
+  example from Nexus, Artifactory, devpi, pypiserver or PyTorch.
+- **Files with spaces, umlauts or a plus sign in their name** — what was uploaded through the web UI or the
+  REST API could not be downloaded. And a version such as `1.0+build.5` existed twice, because Gradle writes the plus
+  sign differently from Maven. Files that are already stored keep their address.
+- **Lines to paste that did not work** — the login for npm on Linux with a long password; `dotnet nuget push`
+  while anonymous access is off, for which an API key is not enough, and passwords with characters such as `$`;
+  and those for Yarn, which since version 2 has a file of its own. In the guides, NuGet and Gradle over plain http.
+- **Builds that depend on a SNAPSHOT** did not find it with the `settings.xml` of the README, the web UI and the
+  migration guide: Maven has to be told to look for snapshots. The lines contain that now.
+- **The nginx configuration for Docker** also works on ports other than 443, and the
+  [migration guide](docs/migration-from-nexus.md) no longer tells Docker to use the port without TLS.
 - **The Helm chart can be installed again** — the image of PostgreSQL that it used has been withdrawn, so a new
   installation did not start, and an existing one only as long as its node still had the image. The chart uses the
   official image of PostgreSQL 17 now and takes over the data of the old one.
