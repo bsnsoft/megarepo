@@ -102,6 +102,7 @@ export function installGuides(repository: Repository, context: SetupContext): Gu
             { title: '.npmrc', code: `registry=${url}` },
             { title: 'Log in, if anonymous access is off', code: npmLogin(url, context) },
           ],
+          note: insecure ? INSECURE_PNPM : undefined,
         },
         {
           id: 'yarn',
@@ -405,6 +406,9 @@ export function mavenType(component: Component): string {
 
 const INSECURE_MAVEN =
   'Maven 3.8.1 and later refuse repositories on plain http. Use a group as a mirror in settings.xml instead, or https.';
+
+const INSECURE_PNPM =
+  'pnpm 12 downloads packages over plain http without the login, so if anonymous access is off, it needs https.';
 
 // ── Parts ────────────────────────────────────────────────────────────────
 
