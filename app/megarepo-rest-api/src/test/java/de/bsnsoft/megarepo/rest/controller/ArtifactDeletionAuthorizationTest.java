@@ -7,6 +7,7 @@ import de.bsnsoft.megarepo.core.format.FormatResponse;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfig;
 import de.bsnsoft.megarepo.core.repository.RepositoryConfigService;
 import de.bsnsoft.megarepo.core.repository.RepositoryType;
+import de.bsnsoft.megarepo.database.entity.AssetEntity;
 import de.bsnsoft.megarepo.database.entity.ComponentEntity;
 import de.bsnsoft.megarepo.database.entity.RepositoryEntity;
 import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
@@ -214,7 +215,9 @@ class ArtifactDeletionAuthorizationTest {
         entity.setName(REPO_NAME);
         when(repositoryRepo.findByName(REPO_NAME)).thenReturn(Optional.of(entity));
         when(componentRepo.findById(COMPONENT_ID)).thenReturn(Optional.of(new ComponentEntity()));
+        when(assetRepo.findByComponentId(any(), any())).thenReturn(Page.empty());
         when(assetStore.deleteComponent(COMPONENT_ID, List.of())).thenReturn(true);
+        when(assetRepo.findById(ASSET_ID)).thenReturn(Optional.of(new AssetEntity()));
         when(assetStore.delete(ASSET_ID)).thenReturn(true);
 
         mockMvc.perform(delete(REPOSITORY).with(admin())).andExpect(status().isNoContent());
@@ -414,7 +417,7 @@ class ArtifactDeletionAuthorizationTest {
             return new ComponentController(
                     componentRepo, repositoryRepo, configService, new GroupMemberResolver(configService),
                     assetStore, componentAssetFinder, componentViews,
-                    new RepositoryAccess(mock(AccessData.class), null, null, null));
+                    new RepositoryAccess(mock(AccessData.class), null, null, null), mock(AuditService.class));
         }
 
         @Bean
@@ -432,7 +435,7 @@ class ArtifactDeletionAuthorizationTest {
                 AssetJpaRepository assetRepo, RepositoryJpaRepository repositoryRepo, AssetStore assetStore) {
             return new AssetController(
                     assetRepo, repositoryRepo, assetStore,
-                    new RepositoryAccess(mock(AccessData.class), null, null, null));
+                    new RepositoryAccess(mock(AccessData.class), null, null, null), mock(AuditService.class));
         }
 
         @Bean

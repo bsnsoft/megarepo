@@ -354,6 +354,8 @@ task "Purge old audit log entries" deletes entries older than `retention-days`
 (`MEGAREPO_AUDIT_RETENTION_DAYS`) every day at 04:00 UTC, and not before 24 hours have
 passed since the installation or upgrade that introduced it.
 
+What the cleanup policies and other tasks delete is not in it, but in the log of the application.
+
 Entries are written in the background, so they appear a moment after the request. When the
 queue is full, requests wait for their entry to be written instead; entries are not
 dropped. An orderly shutdown writes what is waiting. If the process is killed, the entries

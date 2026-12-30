@@ -24,6 +24,8 @@
   uploads by form (web UI, twine, NuGet). Nobody deleted it. Now the next start does, and the task
   **Check blob stores**. Files of a process that is still running are not touched, and those that
   earlier versions have left behind go when they are 24 hours old.
+- **Deletions in the web UI and through the management API are in the audit log** — only those by a client
+  of the repository, such as `npm unpublish`, were. This also goes into the preview of repository permissions.
 
 ## 0.12.0 (2026-12-27)
 

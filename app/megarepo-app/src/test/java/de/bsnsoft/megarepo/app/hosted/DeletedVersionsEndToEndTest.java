@@ -75,6 +75,23 @@ class DeletedVersionsEndToEndTest extends HostedRepositoryTestBase {
                 .as("the list goes in the end, too").isZero();
     }
 
+    @Test
+    @DisplayName("deleting in the component list is in the audit log, with the name of who did it")
+    void deletionsAreRecorded() {
+        deploy("recorded", "1.0");
+        delete("/api/v1/components/" + component("recorded", "1.0"));
+        put("/repository/raw-hosted/recorded.txt", "x");
+        delete("/api/v1/assets/" + jdbc.queryForObject("SELECT id FROM assets WHERE path = 'recorded.txt'", String.class));
+
+        await().untilAsserted(() -> assertThat(jdbc.queryForList(
+                        "SELECT repository || ' ' || user_id || ' ' || path FROM audit_log "
+                                + "WHERE action = 'DELETE' AND path LIKE '%recorded%' ORDER BY id", String.class))
+                .containsExactlyInAnyOrder(
+                        "maven-releases admin com/acme/recorded/1.0/recorded-1.0.jar",
+                        "maven-releases admin com/acme/recorded/1.0/recorded-1.0.pom",
+                        "raw-hosted admin recorded.txt"));
+    }
+
     private void deploy(String artifact, String... versions) {
         StringBuilder listed = new StringBuilder();
         for (String version : versions) {
