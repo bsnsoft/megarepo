@@ -106,7 +106,7 @@ public class NpmPublishHandler {
     }
 
     private static FormatResponse unreadable(String packageName, IOException cause) {
-        log.error("Failed to read npm publish body for package={}: {}", packageName, cause.getMessage());
+        log.warn("Failed to read npm publish body for package={}: {}", packageName, cause.getMessage());
         return new ErrorResponse(400, "Failed to read publish payload: " + cause.getMessage());
     }
 

@@ -239,8 +239,8 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ErrorResponse> handleGeneric(Exception ex) {
         if (isCausedByTheClient(ex)) {
-            // A build that was cancelled, for example. There is nobody left to read an answer, but the
-            // status is what the metrics count, and the server has done nothing wrong.
+            // A build that was cancelled, for example. There is nobody left to read an answer, and
+            // nothing in it that an operator would have to look at.
             log.info("The client has closed the connection before the end of the transfer");
             return ResponseEntity.badRequest().build();
         }
