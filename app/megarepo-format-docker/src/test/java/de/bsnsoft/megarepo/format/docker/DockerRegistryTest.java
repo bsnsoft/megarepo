@@ -265,10 +265,16 @@ abstract class DockerRegistryTest {
     }
 
     FormatResponse request(String method, String path, byte[] body, Map<String, String> headers) {
+        return request(method, path, body, headers, Map.of());
+    }
+
+    FormatResponse request(
+            String method, String path, byte[] body, Map<String, String> headers, Map<String, Object> attributes) {
         String[] parts = path.split("\\?", 2);
         var request = new MockHttpServletRequest(method, "/repository/docker-hosted/" + parts[0]);
         request.setQueryString(parts.length == 2 ? parts[1] : null);
         headers.forEach(request::addHeader);
+        attributes.forEach(request::setAttribute);
         if (headers.containsKey("Content-Type")) {
             request.setContentType(headers.get("Content-Type"));
         }

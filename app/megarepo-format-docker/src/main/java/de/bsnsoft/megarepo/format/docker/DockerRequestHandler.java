@@ -290,7 +290,7 @@ public class DockerRequestHandler implements FormatRequestHandler {
         Matcher tagsMatcher = V2_TAGS_LIST.matcher(path);
         if (tagsMatcher.matches()) {
             String imageName = tagsMatcher.group(1);
-            return proxy.listTags(repo, imageName, request.getQueryString(), tagsPath(repo, imageName),
+            return proxy.listTags(repo, imageName, request.getQueryString(), address(repo.name(), request, tagsPath(imageName)),
                     () -> listTags(repo, imageName, request));
         }
 
@@ -339,8 +339,8 @@ public class DockerRequestHandler implements FormatRequestHandler {
     public Optional<FormatResponse> mergeMetadata(
             RepositoryConfig groupRepo, String path, List<FormatResponse> memberResponses) {
         // The members have checked it, so it is a number or missing.
-        Integer limit = RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes current
-                        && queryParameter(current.getRequest(), "n") instanceof String requested
+        Integer limit = currentRequest() instanceof HttpServletRequest current
+                        && queryParameter(current, "n") instanceof String requested
                         && requested.matches("\\d{1,9}")
                 ? Integer.valueOf(requested)
                 : null;
@@ -348,7 +348,7 @@ public class DockerRequestHandler implements FormatRequestHandler {
                 memberResponses,
                 V2_CATALOG.matcher(path).matches() ? "repositories" : "tags",
                 limit,
-                "/repository/" + groupRepo.name() + "/" + path);
+                address(groupRepo.name(), currentRequest(), path));
     }
 
     /**
@@ -523,7 +523,7 @@ public class DockerRequestHandler implements FormatRequestHandler {
     private FormatResponse listRepositories(RepositoryConfig repo, HttpServletRequest request) {
         return listNames(
                 request,
-                "/repository/" + repo.name() + "/v2/_catalog",
+                address(repo.name(), request, "v2/_catalog"),
                 "repositories",
                 Map.of(),
                 (limit, after) -> assets.images(repo.id(), limit, after));
@@ -536,14 +536,32 @@ public class DockerRequestHandler implements FormatRequestHandler {
         }
         return Optional.of(listNames(
                 request,
-                tagsPath(repo, imageName),
+                address(repo.name(), request, tagsPath(imageName)),
                 "tags",
                 Map.of("name", imageName),
                 (limit, after) -> assets.tags(repo.id(), imageName, limit, after)));
     }
 
-    private static String tagsPath(RepositoryConfig repo, String imageName) {
-        return "/repository/" + repo.name() + "/v2/" + imageName + "/tags/list";
+    private static String tagsPath(String imageName) {
+        return "v2/" + imageName + "/tags/list";
+    }
+
+    private static HttpServletRequest currentRequest() {
+        return RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes current
+                ? current.getRequest()
+                : null;
+    }
+
+    /**
+     * The address of a path, below the one that the client has asked for.
+     *
+     * <p>A client that has come to {@code /v2/} must not be sent to {@code /repository/…/v2/}. With
+     * its older image store (overlay2), Docker sends its login only to addresses below the
+     * {@code /v2/} where it was asked for it, and uploads failed with 401 (recorded with 29.10.2).
+     */
+    private static String address(String repository, HttpServletRequest request, String path) {
+        boolean atRoot = request != null && request.getAttribute(RepositoryRouter.ADDRESSED_AT_ROOT) != null;
+        return (atRoot ? "/" : "/repository/" + repository + "/") + path;
     }
 
     /**
@@ -551,7 +569,7 @@ public class DockerRequestHandler implements FormatRequestHandler {
      * and not necessarily for the member that stores the image.
      */
     private static String location(RepositoryConfig repo, HttpServletRequest request, String path) {
-        return "/repository/" + RepositoryRouter.requestedRepository(request, repo) + "/" + path;
+        return address(RepositoryRouter.requestedRepository(request, repo), request, path);
     }
 
     /**

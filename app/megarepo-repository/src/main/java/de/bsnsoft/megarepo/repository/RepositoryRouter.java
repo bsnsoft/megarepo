@@ -57,6 +57,12 @@ public class RepositoryRouter {
 
     private static final Logger log = LoggerFactory.getLogger(RepositoryRouter.class);
 
+    /**
+     * A request attribute, present if the client has not named a repository but asked for {@code /v2/},
+     * where Docker clients go. Addresses in the answer have to stay there.
+     */
+    public static final String ADDRESSED_AT_ROOT = RepositoryRouter.class.getName() + ".ADDRESSED_AT_ROOT";
+
     private final RepositoryConfigService repositoryConfigService;
     private final FormatRegistry formatRegistry;
     private final GroupHandler groupHandler;

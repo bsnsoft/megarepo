@@ -84,6 +84,7 @@ public class DockerV2Controller {
         String originalUri = original.getRequestURI();
         // Replace leading /v2 with /repository/{defaultRepo}/v2
         String rewrittenUri = "/repository/" + defaultRepository + originalUri;
+        original.setAttribute(RepositoryRouter.ADDRESSED_AT_ROOT, true);
 
         return new HttpServletRequestWrapper(original) {
             @Override
