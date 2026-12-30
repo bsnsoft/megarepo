@@ -24,7 +24,7 @@
 - **An S3 bucket that cannot be used** was accepted for a new blob store, and the first upload failed. MegaRepo
   stores, reads and deletes a small object now before it creates the blob store, and says what is wrong.
 - **An S3 server that hangs** held every request for one and a half minutes, and with that the threads
-  for all other repositories. After 30 seconds at the latest, requests are answered with 500 now.
+  for all other repositories. They are answered with 500 after about half a minute now.
 - **Active Directory from the root of the domain** — for the same reason nobody could log in when the
   groups were searched for (*Static*), and every wrong name left a warning in the log.
 - **People and groups with special characters in Active Directory** — somebody whose full name contains

@@ -367,8 +367,8 @@ UPDATE blob_stores SET config = config || '{"accessKeyId": "...", "secretAccessK
 WHERE name = 'team';
 ```
 
-**If the server is away**, requests for artifacts in the bucket are answered with 500, after 30 seconds
-at the latest if it does not answer at all. Everything else goes on, and MegaRepo continues by
+**If the server is away**, requests for artifacts in the bucket are answered with 500, after about half
+a minute if it accepts connections and does not answer. Everything else goes on, and MegaRepo continues by
 itself when the server is back.
 
 **Which servers.** MegaRepo is tested with SeaweedFS 4.59, Garage 2.6.0, versitygw 1.12.0 and RustFS

@@ -75,6 +75,11 @@ public class S3BlobStore implements BlobStore, AutoCloseable {
             .apiCallTimeout(Duration.ofSeconds(30))
             .build();
 
+    /** For tidying up after an upload that has failed, while the client waits for the answer. */
+    private static final AwsRequestOverrideConfiguration VERY_SHORT = AwsRequestOverrideConfiguration.builder()
+            .apiCallTimeout(Duration.ofSeconds(5))
+            .build();
+
     private final String name;
     private final OutboundNetwork network;
     private final ObjectMapper objectMapper;
@@ -212,8 +217,8 @@ public class S3BlobStore implements BlobStore, AutoCloseable {
     /** What failed may have arrived all the same. If this fails as well, {@link #visit} finds it. */
     private void removeRemains(String uuid) {
         try {
-            deleteObject(config.resolveKey(uuid, BYTES_SUFFIX));
-            deleteObject(config.resolveKey(uuid, PROPERTIES_SUFFIX));
+            deleteObject(config.resolveKey(uuid, BYTES_SUFFIX), VERY_SHORT);
+            deleteObject(config.resolveKey(uuid, PROPERTIES_SUFFIX), VERY_SHORT);
         } catch (SdkException e) {
             log.debug("Could not remove {} after a failed store: {}", uuid, e.getMessage());
         }
@@ -271,17 +276,17 @@ public class S3BlobStore implements BlobStore, AutoCloseable {
         try {
             boolean existed = exists(ref);
             // Also if the content is gone already: an earlier attempt may have ended in between.
-            deleteObject(config.resolveKey(ref.blobId(), BYTES_SUFFIX));
-            deleteObject(config.resolveKey(ref.blobId(), PROPERTIES_SUFFIX));
+            deleteObject(config.resolveKey(ref.blobId(), BYTES_SUFFIX), SHORT);
+            deleteObject(config.resolveKey(ref.blobId(), PROPERTIES_SUFFIX), SHORT);
             return existed;
         } catch (SdkException e) {
             throw new MegaRepoException("S3 error while deleting blob: " + e.getMessage(), e);
         }
     }
 
-    private void deleteObject(String key) {
+    private void deleteObject(String key, AwsRequestOverrideConfiguration patience) {
         s3Client.deleteObject(DeleteObjectRequest.builder()
-                .bucket(config.bucket()).key(key).overrideConfiguration(SHORT).build());
+                .bucket(config.bucket()).key(key).overrideConfiguration(patience).build());
     }
 
     @Override
@@ -352,7 +357,7 @@ public class S3BlobStore implements BlobStore, AutoCloseable {
                 visitor.blob(uuid, object.size(), object.lastModified());
             } else if (!uuid.equals(lastBlob) && !exists(new BlobRef(name, uuid))
                     && visitor.remains(objectName, object.size(), object.lastModified())) {
-                deleteObject(object.key());
+                deleteObject(object.key(), SHORT);
             }
         }
     }
