@@ -301,4 +301,5 @@ megarepo:
       # Example: ["registry.gitlab.com=gitlab.com"]
       token-servers: []
   license:
-    path: ${MEGAREPO_LICENSE_PATH:./megarepo.license}
+    # Empty: megarepo.license in the data directory.
+    path: ${MEGAREPO_LICENSE_PATH:}

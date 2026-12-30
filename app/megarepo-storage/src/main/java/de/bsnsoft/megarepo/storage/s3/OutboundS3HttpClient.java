@@ -33,6 +33,13 @@ final class OutboundS3HttpClient implements SdkHttpClient {
     /** How long downloads that are running when the proxy changes have to finish. */
     private static final Duration GRACE = Duration.ofHours(1);
 
+    /**
+     * A download keeps its connection for as long as the client of MegaRepo takes. With the 50 of the
+     * SDK, the next one waited for ten seconds and failed. This is more than requests that the web
+     * server works on at the same time, so it is that which sets the limit.
+     */
+    private static final int MAX_CONNECTIONS = 1000;
+
     private final OutboundNetwork network;
     private final boolean useOutboundProxy;
     private volatile Current current;
@@ -72,6 +79,7 @@ final class OutboundS3HttpClient implements SdkHttpClient {
 
     private SdkHttpClient client(Optional<OutboundProxy> outboundProxy) {
         var builder = Apache5HttpClient.builder()
+                .maxConnections(MAX_CONNECTIONS)
                 // Asked for every connection, so a new certificate needs no new client.
                 .tlsSocketStrategy((socket, host, port, attachment, context) -> new DefaultClientTlsStrategy(
                                 network.current().sslContext(), HostnameVerificationPolicy.BUILTIN, null)

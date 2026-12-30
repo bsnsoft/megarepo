@@ -886,6 +886,17 @@ them, once per account:
 Look for these lines during the first days, or go through the LDAP accounts under *Security →
 Users* and take away what is not marked with *(LDAP)* and not wanted. Start with `nx-admin`.
 
+### Active Directory: Disabled Accounts Lose Their Sessions
+
+*Since the release after 0.12.0*, and only with Active Directory. When a session is renewed, MegaRepo
+also looks whether the account is disabled or has expired. If so, the session ends and the roles from
+its groups are gone, as if the account had been deleted. That also ends tokens of technical accounts
+that are disabled in the directory and still renew theirs.
+
+Groups that never gave their role may do so now, because MegaRepo did not understand their names:
+those with a comma, a plus or a quotation mark in it. Only a role with exactly the name of the group
+is given, so look at your roles if you have one like that.
+
 ### LDAP Accounts Have One Name
 
 *Since 0.12.0.* An LDAP directory finds `jdoe` also as `JDoe` or with a space behind it, and MegaRepo
@@ -907,6 +918,104 @@ The names of the LDAP accounts 'JDoe' (ACTIVE), 'jdoe' (DISABLED) differ only in
 
 Somebody whose account was locked may have used another one since. If a line names a locked account, the
 audit log says what was done under the other names.
+
+### Files Belong to Another User
+
+*Docker, with an upgrade from 0.10.0-beta or older to 0.11.0 or newer.* MegaRepo runs as user 101 in the images since
+December 2026, and ran as user 100 before. The files on the volume belong to the former user: downloads go on, but
+**every upload fails** with 500, `/actuator/health` is `DOWN` and Docker calls the container unhealthy. Since the release
+after 0.12.0 the log has the reason as well:
+
+```
+Nothing can be uploaded: MegaRepo runs as user 101 and must not write to 18 director(ies). [...]
+  /opt/megarepo/data/blobs/default belongs to user 100
+```
+
+Give them to the new user, once, with MegaRepo stopped:
+
+```bash
+docker compose stop megarepo
+docker compose run --rm --no-deps --user root --entrypoint chown megarepo -R 101:102 /opt/megarepo/data
+docker compose up -d megarepo
+```
+
+The number does not change any more. Installations with the Helm chart are not affected, because the chart gives the
+volume to a group that MegaRepo is in.
+
+### Helm: PostgreSQL Is the Official Image
+
+*Chart 0.3.0, since the release after 0.12.0.* The image of PostgreSQL that the chart used,
+`bitnami/postgresql:17.0.0-debian-12-r9`, has been withdrawn from Docker Hub. An installation
+whose node still has it goes on, until the pod is moved to another one; a new installation of an earlier chart
+does not start at all. The chart uses the official image of PostgreSQL 17 now.
+
+**You do not have to do anything:** `helm upgrade` with `--reset-then-reuse-values` as always. The database
+starts on the data that is there, and keeps its password.
+
+- **If the pod of the database hangs in `ImagePullBackOff` already**, Kubernetes does not replace it by itself.
+  Upgrade, and delete it: `kubectl delete pod <release>-postgresql-0`.
+- **If you have set `postgresql.image.repository`** to `bitnamilegacy/postgresql` to get around it, remove
+  `postgresql.image` from your values. To keep that image, set its tag as well. The chart says so before it
+  changes anything.
+- **`helm rollback`** needs the old image, which cannot be pulled any more. Add
+  `bitnamilegacy/postgresql:17.0.0-debian-12-r9` under the old name on your nodes or in your own registry
+  before you rely on that way.
+- `postgresql.architecture: replication`, `postgresql.tls` and `postgresql.ldap` only work with an image of Bitnami.
+
+**The password of the database** was `megarepo` unless you had set one, and it is in our repository for
+everybody to read. New installations get a random one. Yours stays as it is: the database can only be
+reached from inside the cluster, but from every pod there, unless a network policy prevents it. To change it:
+
+```bash
+kubectl patch secret <release>-postgresql -p "{\"stringData\": {\"password\": \"$(openssl rand -hex 24)\"}}"
+kubectl rollout restart statefulset/<release>-postgresql
+kubectl rollout status statefulset/<release>-postgresql
+kubectl rollout restart deployment/<name of the deployment of MegaRepo>
+```
+
+If you have set `postgresql.auth.password` in your values, change it there instead and run `helm upgrade`.
+
+**Argo CD and `helm template`** cannot look into the cluster, so the chart cannot see your password and refuses to
+make up another one. Set `postgresql.auth.existingSecret` to a Secret of your own with the keys `password` and
+`postgres-password`, or both values, `postgresql.auth.password` and `postgresql.auth.postgresPassword`. The password is
+`megarepo` if you never set one.
+
+Three more changes to the chart:
+
+- **MegaRepo runs with fewer rights**: not as root, with a read-only file system except for its volume and `/tmp`,
+  as the pod security standard `restricted` wants it. If something of your own needs more, change
+  `containerSecurityContext`.
+- **`helm uninstall` leaves the volume with the artifacts**, as it always left that of the database. Delete it
+  yourself if you do not need it any more.
+- **The probes are different.** The pod is not restarted any more when only the database is away. If you have set
+  your own values for `livenessProbe`, you can remove them.
+
+### Compose Files With a Known Database Password
+
+Some of our Compose files had a password for the database that everybody can read, and two of them opened port
+5432 to the network as well. `docker-compose.prod.yml` was never affected, it has always asked for a password.
+
+**The examples in the admin guide and on Docker Hub** used `megarepo` and `changeme`. If you copied one of them, your
+installation still has that password; no upgrade changes it. Change it, and delete `ports: "5432:5432"` of the service `db`
+if it is there:
+
+```bash
+echo "POSTGRES_PASSWORD=$(openssl rand -hex 24)" >> .env
+. ./.env
+docker compose exec db psql -U megarepo -c "ALTER USER megarepo PASSWORD '$POSTGRES_PASSWORD'"
+# In docker-compose.yml, in both places: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+docker compose up -d
+```
+
+**`app/docker-compose.yml`**, which builds MegaRepo from the source, creates a random password for a new database *since the
+release after 0.12.0* and keeps it on a volume. An existing database keeps its password. The port can only be reached from
+the machine itself.
+
+### S3 Blob Stores Are Tried Before They Are Created
+
+*Since the release after 0.12.0.* `POST /api/v1/blobstores/s3` stores, reads and deletes a small object, and answers
+400 with the reason if that does not work. It used to answer 201, and the first upload failed. If a script creates the blob
+store before the bucket, change the order.
 
 ### Passwords Are Not Checked With Every Request
 

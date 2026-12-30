@@ -1,0 +1,70 @@
+name: Environments
+
+# MegaRepo with real S3 servers, in Kubernetes and with several instances. Too slow for every change,
+# and dependent on images of others. See test-projects/environment-test/README.md.
+on:
+  schedule:
+    - cron: '17 3 * * 0'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: environments-${{ github.ref }}
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - run: npm install -g pnpm@10.33.0
+      - name: Build the image
+        working-directory: app
+        run: ./gradlew :megarepo-app:bootJar && docker build -t megarepo:test . && docker save megarepo:test | gzip > "$RUNNER_TEMP/image.tar.gz"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: image
+          path: ${{ runner.temp }}/image.tar.gz
+          retention-days: 1
+
+  environment:
+    needs: image
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - run: s3.py seaweedfs
+          - run: s3.py garage
+          - run: s3.py versitygw
+          - run: s3.py rustfs
+          - run: instances.py files
+          - run: instances.py s3
+          - run: kubernetes.py from-0.11.0
+          - run: kubernetes.py external ingress
+          - run: kubernetes.py replicas withdrawn
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # The old chart comes from its tag.
+          fetch-depth: 0
+      - uses: actions/download-artifact@v8
+        with:
+          name: image
+          path: ${{ runner.temp }}
+      - run: docker load -i "$RUNNER_TEMP/image.tar.gz"
+      - name: ${{ matrix.run }}
+        env:
+          MEGAREPO_IMAGE: megarepo:test
+        run: python3 test-projects/environment-test/${{ matrix.run }}

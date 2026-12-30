@@ -1,8 +1,9 @@
 package de.bsnsoft.megarepo.app.setup;
 
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.env.MockEnvironment;
+import org.springframework.transaction.support.TransactionOperations;
 import de.bsnsoft.megarepo.storage.file.BlobStoreDirectories;
-import de.bsnsoft.megarepo.database.repository.AssetJpaRepository;
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
@@ -161,8 +162,9 @@ class GroupMemberOrderTest {
         var context = mock(ServletWebServerApplicationContext.class);
         when(context.getWebServer()).thenReturn(mock(WebServer.class));
         return new FirstRunSetup(
-                blobStores, new BlobStoreDirectories("data"), mock(BlobStoreJpaRepository.class),
-                mock(AssetJpaRepository.class), repositories, groupMembers, context, new MockEnvironment());
+                mock(BlobStoreSettings.class), blobStores, new BlobStoreDirectories("data"),
+                mock(BlobStoreJpaRepository.class), repositories, groupMembers,
+                TransactionOperations.withoutTransaction(), mock(JdbcTemplate.class), context, new MockEnvironment());
     }
 
     private static RepositoryConfig repository(String name, RepositoryType type) {

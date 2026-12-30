@@ -46,7 +46,7 @@ class Maven3(PackageClient):
                 -o -name '*.sha1' -o -name 'maven-metadata-*' | xargs rm -f
             find . -type f | while read -r file; do sha1sum "$file" | cut -d' ' -f1 | tr -d '\\n' > "$file.sha1"; done
             tar -c .""")
-        self.upstreams.http["maven2"].container.unpack("/usr/share/nginx/html", archive)
+        self.upstreams.http["maven2"].container.publish("/usr/share/nginx/html", archive)
 
     def find_version(self):
         return self.box.sh("mvn --version | sed -n 's/^Apache Maven \\([^ ]*\\).*/\\1/p'").output.strip()

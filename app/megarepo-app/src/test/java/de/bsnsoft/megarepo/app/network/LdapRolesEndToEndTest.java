@@ -73,7 +73,7 @@ class LdapRolesEndToEndTest extends HostedRepositoryTestBase {
     }
 
     private static Standing standing(String user, Set<String> groups) {
-        return new Standing(entry(user, groups), groups, SERVER);
+        return new Standing(entry(user, groups), groups, SERVER, false);
     }
 
     private String login(String user, Set<String> groups) {
@@ -169,7 +169,7 @@ class LdapRolesEndToEndTest extends HostedRepositoryTestBase {
         assertThat(as("Bearer " + renewed, "/api/v1/repositories")).as("not reachable for a while").isEqualTo(200);
         assertThat(rolesOf("sessions")).as("no answer takes nothing away").containsExactly("ci-developer");
 
-        doReturn(new Standing(null, Set.of(), SERVER)).when(directory).lookUp("sessions", SERVER);
+        doReturn(new Standing(null, Set.of(), SERVER, false)).when(directory).lookUp("sessions", SERVER);
         assertThat(renew(renewed)).as("not in the directory any more").isEqualTo("401");
         assertThat(rolesOf("sessions")).containsExactly("nx-viewer");
     }

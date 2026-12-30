@@ -9,6 +9,22 @@ containerd, Podman, Buildah, Skopeo, crane, Helm, npm, pnpm, Yarn, Maven 3 and 4
 ### Security
 - **The checksums of a PyPI index reach the client** — a proxy dropped them from the links. pip compares
   a file with them, and uv writes them into its lock file.
+- **Helm chart: no default password for the database** — a new installation gets a random one, which upgrades keep.
+  An existing installation keeps its own, also `megarepo`; the
+  [upgrade guide](docs/upgrade-guide.md#helm-postgresql-is-the-official-image) says how to change it.
+- **Helm chart: fewer rights** — MegaRepo and PostgreSQL run in namespaces with the pod security standard
+  `restricted`: not as root, without privileges, MegaRepo with a read-only file system, and without a token
+  for the API of Kubernetes.
+- **No default password for the database in the Compose file for developers** — `app/docker-compose.yml`
+  generates a random one for a new database and keeps it; an existing database keeps its password. The
+  port of the database can only be reached from the machine itself. The examples in the documentation do
+  not contain a password any more.
+- **An account that is disabled or has expired in Active Directory loses its open sessions** — it could
+  not log in any more, but a session that was open went on for up to 30 days as long as it was still in
+  its groups. Other directories behave as before.
+- **A deleted account loses its sessions also where the search starts at the root of the domain** — Active
+  Directory adds references to other servers to such a search. MegaRepo took them for an error, so
+  the sessions went on for 24 hours, with all roles.
 
 ### Added
 - **Build tools say why they are refused** — an answer 401 for a repository was a web page or had no text at
@@ -17,6 +33,10 @@ containerd, Podman, Buildah, Skopeo, crane, Helm, npm, pnpm, Yarn, Maven 3 and 4
   And after a wrong password, a large file does not end with "broken pipe" any more, unless sending it takes
   longer than 30 seconds.
 - **More lines to paste** — the web UI has them for Yarn 2 and later.
+- **Active Directory, step by step** — the [admin guide](docs/admin-guide.md#active-directory) says how to
+  set it up, a button in *Security → LDAP* fills in the settings, and *Verify* looks for users and
+  groups and says what is wrong. It only tried the login so far. All of it is tested against a domain
+  controller of Samba now.
 
 ### Fixed
 - **`docker push` works with every Docker** — it ended with "unauthorized" for Docker 28 and older and for
@@ -41,6 +61,52 @@ containerd, Podman, Buildah, Skopeo, crane, Helm, npm, pnpm, Yarn, Maven 3 and 4
   migration guide: Maven has to be told to look for snapshots. The lines contain that now.
 - **The nginx configuration for Docker** also works on ports other than 443, and the
   [migration guide](docs/migration-from-nexus.md) no longer tells Docker to use the port without TLS.
+- **The Helm chart can be installed again** — the image of PostgreSQL that it used has been withdrawn, so a new
+  installation did not start, and an existing one only as long as its node still had the image. The chart uses the
+  official image of PostgreSQL 17 now and takes over the data of the old one.
+- **Helm chart, releases without "megarepo" in their name** looked for the database under a name that did not exist.
+- **Helm chart: a database that is away for a while** made Kubernetes restart MegaRepo again and again. The pod gets
+  no requests until the database is back now, and goes on by itself. The first start and a long migration have 30 minutes.
+- **Helm chart: `helm uninstall` leaves the volume with the artifacts**, as it always left that of the database.
+- **Helm chart: more than one replica** is refused where they could not share their volume.
+- **A first start that is interrupted** after the first default repositories, by a full disk for example, left the
+  others out for good. They are created together or not at all now.
+- **Several instances on one database** — two that were started at the same time on an empty database could
+  both create the default repositories, and one of them failed. A blob store that was created on one instance could
+  not be used on the others until they were restarted.
+- **The user MegaRepo runs as in the image has a fixed number**, 101. It was the next free one, and in the image
+  of 0.11.0 it was another one than before, so that nothing could be uploaded after an upgrade from 0.10.0-beta. The
+  log has the reason and the way out now, see the
+  [upgrade guide](docs/upgrade-guide.md#files-belong-to-another-user).
+- **An S3 bucket that cannot be used** was accepted for a new blob store, and the first upload failed. MegaRepo
+  stores, reads and deletes a small object now before it creates the blob store, and says what is wrong.
+- **An S3 server that hangs** held every request for one and a half minutes, and with that the threads
+  for all other repositories. They are answered with 500 after about half a minute now.
+- **Active Directory from the root of the domain** — for the same reason nobody could log in when the
+  groups were searched for (*Static*), and every wrong name left a warning in the log.
+- **People and groups with special characters in Active Directory** — somebody whose full name contains
+  a slash, a quotation mark or a backslash could not log in, and a group with a comma in its name did not
+  give its role.
+- **Groups of an account with more than 1,500 of them** are read to the end; the roles used to stay as they
+  were.
+- **An LDAP base DN that is left empty** counts as the search base. The form said so by its examples, and
+  filled in `ou=users`, with which nothing was found.
+- **Roles, LDAP servers, users, cleanup policies and routing rules with a space in their name** were created
+  and answered with 400.
+- **A certificate of your own authority for another host name** was reported as one of an unknown authority.
+- **Garage and other S3 servers** — a blob store on Garage could be created, but every upload was
+  answered with 500: it refuses the signed chunks in which the client of Amazon sends content over
+  `http`. For blob stores with an `endpoint`, MegaRepo sends content in one piece now, with the
+  checksums in the headers, as every server that speaks S3 can read it.
+- **Repository firewall, if the clocks of MegaRepo and its database differ** — what was published right after the
+  firewall had been switched on, for as long as the clock of the database was behind, counted as stored before,
+  and was never blocked.
+- **Blocked paths of a proxy repository** — a list that was changed together with the other settings of the
+  repository, or by another instance, took effect after the next restart only.
+- **The license is still there after an update of the container** — it was stored beside the program, which is
+  not on a volume. It is in the data directory now. One that is still in the old place counts as before.
+- **More than 50 downloads at once from S3** — the next ones waited for ten seconds and were answered
+  with 500.
 
 ## 0.12.0 (2026-12-27)
 

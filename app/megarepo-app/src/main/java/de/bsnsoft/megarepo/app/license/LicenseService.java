@@ -3,6 +3,7 @@ package de.bsnsoft.megarepo.app.license;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import de.bsnsoft.megarepo.database.repository.AuditLogJpaRepository;
+import de.bsnsoft.megarepo.storage.file.BlobStoreDirectories;
 import jakarta.annotation.PostConstruct;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -28,6 +29,7 @@ public class LicenseService {
     private static final Logger log = LoggerFactory.getLogger(LicenseService.class);
 
     private static final int FREE_TIER_USER_LIMIT = 50;
+    private static final String FILE_NAME = "megarepo.license";
 
     // @formatter:off
     // RSA 2048-bit public key for license signature verification
@@ -46,23 +48,29 @@ public class LicenseService {
     private final AuditLogJpaRepository auditLogJpaRepository;
     private final ObjectMapper objectMapper;
     private final Path licensePath;
+    /** In the working directory, up to 0.12.0. In a container, that is not on a volume. */
+    private final Path formerPath;
 
     private volatile LicenseInfo cachedLicense;
 
     public LicenseService(
             AuditLogJpaRepository auditLogJpaRepository,
             ObjectMapper objectMapper,
-            @Value("${megarepo.license.path:./megarepo.license}") String licensePath) {
+            BlobStoreDirectories directories,
+            @Value("${megarepo.license.path:}") String licensePath) {
         this.auditLogJpaRepository = auditLogJpaRepository;
         this.objectMapper = objectMapper;
-        this.licensePath = Path.of(licensePath);
+        this.licensePath = licensePath.isBlank()
+                ? directories.dataDirectory().resolve(FILE_NAME) : Path.of(licensePath).toAbsolutePath();
+        this.formerPath = licensePath.isBlank() ? directories.workingDirectory().resolve(FILE_NAME) : this.licensePath;
     }
 
     @PostConstruct
     void loadLicense() {
-        if (Files.exists(licensePath)) {
+        Path file = Files.exists(licensePath) ? licensePath : formerPath;
+        if (Files.exists(file)) {
             try {
-                var content = Files.readAllBytes(licensePath);
+                var content = Files.readAllBytes(file);
                 cachedLicense = parseLicense(content);
                 if (cachedLicense.valid()) {
                     log.info("License loaded: licensed to {}", cachedLicense.company());
@@ -70,7 +78,7 @@ public class LicenseService {
                     log.warn("License file found but signature is invalid");
                 }
             } catch (IOException e) {
-                log.warn("Failed to read license file at {}: {}", licensePath, e.getMessage());
+                log.warn("Failed to read license file at {}: {}", file, e.getMessage());
             }
         } else {
             log.info("No license file found at {} - running as Community Edition", licensePath);
@@ -99,6 +107,7 @@ public class LicenseService {
 
     public void removeLicense() throws IOException {
         Files.deleteIfExists(licensePath);
+        Files.deleteIfExists(formerPath);
         cachedLicense = null;
         log.info("License removed");
     }

@@ -49,5 +49,8 @@ tools/license-keys/megarepo-private.pem
 .gitlab-ci.yml
 .gitlab/
 
+# Python of test-projects
+__pycache__/
+
 # test-projects/clients keeps downloads here
 test-projects/clients/.cache/

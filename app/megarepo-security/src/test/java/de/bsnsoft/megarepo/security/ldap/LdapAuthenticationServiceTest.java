@@ -13,6 +13,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import javax.naming.CommunicationException;
+import javax.naming.Name;
 import javax.naming.NamingEnumeration;
 import javax.naming.NamingException;
 import javax.naming.NoPermissionException;
@@ -26,6 +27,7 @@ import javax.naming.directory.BasicAttributes;
 import javax.naming.directory.SearchControls;
 import javax.naming.directory.SearchResult;
 import javax.naming.ldap.LdapContext;
+import javax.naming.ldap.LdapName;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.InetAddress;
@@ -130,14 +132,14 @@ class LdapAuthenticationServiceTest {
             SearchResult entry = mock(SearchResult.class);
             lenient().when(entry.getNameInNamespace()).thenReturn("uid=jdoe,ou=users,dc=example,dc=com");
             LdapContext searchContext = mock(LdapContext.class);
-            lenient().when(searchContext.search(anyString(), anyString(), any(SearchControls.class)))
+            lenient().when(searchContext.search(any(Name.class), anyString(), any(SearchControls.class)))
                     .thenAnswer(call -> {
                         NamingEnumeration<SearchResult> results = mock(NamingEnumeration.class);
                         when(results.hasMore()).thenReturn(true);
                         when(results.next()).thenReturn(entry);
                         return results;
                     });
-            lenient().when(searchContext.getAttributes(anyString(), any(String[].class)))
+            lenient().when(searchContext.getAttributes(any(Name.class), any(String[].class)))
                     .thenReturn(new BasicAttributes());
             LdapAuthenticationService spied = spy(service);
             lenient().doReturn(searchContext).when(spied).createContext(server);
@@ -153,12 +155,30 @@ class LdapAuthenticationServiceTest {
     }
 
     @Test
-    void verifyConnection_returnsFalse_whenConnectionFails() {
+    void verify_saysWhyTheConnectionFails() {
         LdapServerEntity server = createTestServer("test-ldap");
+        server.setHostname("ldap.invalid");
 
-        boolean result = service.verifyConnection(server);
+        LdapAuthenticationService.Verification result = service.verify(server);
 
-        assertFalse(result);
+        assertFalse(result.success());
+        assertTrue(result.message().startsWith("Cannot connect or log in: "), result.message());
+    }
+
+    @Test
+    void verify_looksForAUser() throws NamingException {
+        LdapServerEntity server = createTestServer("test-ldap");
+        server.setUserBaseDn(" ");
+        LdapContext context = mock(LdapContext.class);
+        when(context.search(eq(new LdapName("dc=example,dc=com")), eq("(&(objectClass=inetOrgPerson)(uid=*))"),
+                any(SearchControls.class))).thenAnswer(call -> results(null));
+        LdapAuthenticationService spied = spy(service);
+        lenient().doReturn(context).when(spied).createContext(server);
+
+        LdapAuthenticationService.Verification result = spied.verify(server);
+
+        assertFalse(result.success());
+        assertTrue(result.message().contains("no user in 'dc=example,dc=com'"), result.message());
     }
 
     @Test
@@ -242,7 +262,7 @@ class LdapAuthenticationServiceTest {
         attrs.put(new BasicAttribute("mail", "test@example.com"));
         attrs.put(memberOfAttr);
 
-        when(mockCtx.getAttributes(anyString(), any(String[].class))).thenReturn(attrs);
+        when(mockCtx.getAttributes(any(Name.class), any(String[].class))).thenReturn(attrs);
 
         LdapUserInfo info = service.extractUserInfo(
                 mockCtx, server, "testuser", "uid=testuser,ou=users,dc=example,dc=com");
@@ -266,7 +286,7 @@ class LdapAuthenticationServiceTest {
         LdapContext mockCtx = mock(LdapContext.class);
         NamingEnumeration<SearchResult> mockResults = mock(NamingEnumeration.class);
         when(mockResults.hasMore()).thenReturn(false);
-        when(mockCtx.search(eq("ou=users,dc=example,dc=com"), anyString(), any(SearchControls.class)))
+        when(mockCtx.search(eq(new LdapName("ou=users,dc=example,dc=com")), anyString(), any(SearchControls.class)))
                 .thenReturn(mockResults);
 
         String result = service.searchForUser(mockCtx, server, "testuser");
@@ -286,8 +306,8 @@ class LdapAuthenticationServiceTest {
         when(results.hasMore()).thenReturn(knowsTheAccount);
         lenient().when(results.next()).thenReturn(entry);
         LdapContext context = mock(LdapContext.class);
-        when(context.search(anyString(), anyString(), any(SearchControls.class))).thenReturn(results);
-        lenient().when(context.getAttributes(anyString(), any(String[].class))).thenReturn(attributes);
+        when(context.search(any(Name.class), anyString(), any(SearchControls.class))).thenReturn(results);
+        lenient().when(context.getAttributes(any(Name.class), any(String[].class))).thenReturn(attributes);
         LdapAuthenticationService spied = spy(service);
         lenient().doReturn(context).when(spied).createContext(server);
         return spied;
@@ -300,12 +320,12 @@ class LdapAuthenticationServiceTest {
 
         var entry = new LdapUserInfo("uid=jdoe,ou=users,dc=example,dc=com", List.of("jdoe"), "jdoe", "",
                 Set.of("developers"), server.getId());
-        assertEquals(new LdapAuthenticationService.Standing(entry, Set.of("developers"), server.getId()),
+        assertEquals(new LdapAuthenticationService.Standing(entry, Set.of("developers"), server.getId(), false),
                 directoryWith(server, true).lookUp("jdoe", server.getId()));
-        assertEquals(new LdapAuthenticationService.Standing(null, Set.of(), server.getId()),
+        assertEquals(new LdapAuthenticationService.Standing(null, Set.of(), server.getId(), false),
                 directoryWith(server, false).lookUp("jdoe", null));
         server.setLdapGroupsAsRoles(false);
-        assertEquals(new LdapAuthenticationService.Standing(null, null, server.getId()),
+        assertEquals(new LdapAuthenticationService.Standing(null, null, server.getId(), false),
                 directoryWith(server, false).lookUp("jdoe", server.getId()));
     }
 
@@ -333,7 +353,7 @@ class LdapAuthenticationServiceTest {
         var attributes = new BasicAttributes(true);
         attributes.put(attribute);
         LdapContext context = mock(LdapContext.class);
-        when(context.getAttributes(anyString(), any(String[].class))).thenReturn(attributes);
+        when(context.getAttributes(any(Name.class), any(String[].class))).thenReturn(attributes);
         return service.extractUserInfo(context, server, "typed", dn);
     }
 
@@ -394,7 +414,7 @@ class LdapAuthenticationServiceTest {
                 "with references", results(new PartialResultException(), JANE),
                 "references only", results(new PartialResultException())));
         LdapContext context = mock(LdapContext.class);
-        when(context.search(anyString(), anyString(), any(SearchControls.class))).thenAnswer(call ->
+        when(context.search(any(Name.class), anyString(), any(SearchControls.class))).thenAnswer(call ->
                 found.get(call.<String>getArgument(1).replaceAll(".*uid=([^)]*).*", "$1")));
         LdapAuthenticationService spied = spy(service);
         lenient().doReturn(context).when(spied).createContext(server);
@@ -419,8 +439,8 @@ class LdapAuthenticationServiceTest {
         uid.add("jane(doe)");
         attributes.put(uid);
         LdapContext context = mock(LdapContext.class);
-        when(context.getAttributes(anyString(), any(String[].class))).thenReturn(attributes);
-        when(context.search(eq("ou=groups,dc=example,dc=com"),
+        when(context.getAttributes(any(Name.class), any(String[].class))).thenReturn(attributes);
+        when(context.search(eq(new LdapName("ou=groups,dc=example,dc=com")),
                 eq("(&(objectClass=groupOfNames)(|(memberUid=jdoe)(memberUid=jane\\28doe\\29)))"), any(SearchControls.class)))
                 .thenReturn(results(null, "cn=devs,ou=groups"));
 
@@ -444,10 +464,10 @@ class LdapAuthenticationServiceTest {
             throws NamingException {
         when(ldapServerRepository.findAllByEnabledTrueOrderBySortOrder()).thenReturn(List.of(server));
         LdapContext context = mock(LdapContext.class);
-        when(context.search(eq("ou=users,dc=example,dc=com"), anyString(), any(SearchControls.class)))
+        when(context.search(eq(new LdapName("ou=users,dc=example,dc=com")), anyString(), any(SearchControls.class)))
                 .thenAnswer(call -> results(null, JANE));
-        when(context.getAttributes(anyString(), any(String[].class))).thenReturn(new BasicAttributes("uid", "jdoe"));
-        when(context.search(eq("ou=groups,dc=example,dc=com"), anyString(), any(SearchControls.class)))
+        when(context.getAttributes(any(Name.class), any(String[].class))).thenReturn(new BasicAttributes("uid", "jdoe"));
+        when(context.search(eq(new LdapName("ou=groups,dc=example,dc=com")), anyString(), any(SearchControls.class)))
                 .thenAnswer(call -> results(failure, groups));
         LdapAuthenticationService spied = spy(service);
         lenient().doReturn(context).when(spied).createContext(server);
@@ -474,17 +494,60 @@ class LdapAuthenticationServiceTest {
         }
     }
 
+    private static BasicAttributes attributes(BasicAttribute... values) {
+        var attributes = new BasicAttributes(true);
+        List.of(values).forEach(attributes::put);
+        return attributes;
+    }
+
+    private static BasicAttribute memberOf(String id, String... groups) {
+        var attribute = new BasicAttribute(id);
+        Stream.of(groups).forEach(group -> attribute.add("cn=" + group + ",ou=groups,dc=example,dc=com"));
+        return attribute;
+    }
+
+    /** As Active Directory does it with more than 1500 values. */
+    @Test
+    void moreGroupsThanTheServerListsAtOnce_areAskedForOneAfterTheOther() throws NamingException {
+        LdapServerEntity server = createTestServer("test-ldap");
+        LdapContext context = mock(LdapContext.class);
+        when(context.getAttributes(eq(new LdapName(JANE)), any(String[].class))).thenAnswer(call ->
+                switch (call.<String[]>getArgument(1)[0]) {
+                    case "uid" -> attributes(new BasicAttribute("uid", "jdoe"), memberOf("memberOf"), memberOf("memberOf;range=0-1", "a", "b"));
+                    case "memberOf;range=2-*" -> attributes(memberOf("memberOf;Range=2-3", "c", "d"));
+                    case "memberOf;range=4-*" -> attributes(memberOf("memberOf;range=4-*", "e"));
+                    default -> throw new AssertionError();
+                });
+
+        assertEquals(Set.of("a", "b", "c", "d", "e"), service.extractUserInfo(context, server, "jdoe", JANE).groups());
+    }
+
     /** Null leaves the roles as they are. An empty set would take them away. */
     @Test
-    void moreGroupsThanTheServerListsAtOnce_areNotKnown() throws NamingException {
+    void groupsThatTheServerDoesNotGoOnWith_areNotKnown() throws NamingException {
         LdapServerEntity server = createTestServer("test-ldap");
-        var attributes = new BasicAttributes(true);
-        attributes.put(new BasicAttribute("uid", "jdoe"));
-        attributes.put(new BasicAttribute("memberOf;range=0-1499", "cn=developers,ou=groups,dc=example,dc=com"));
         LdapContext context = mock(LdapContext.class);
-        when(context.getAttributes(anyString(), any(String[].class))).thenReturn(attributes);
+        for (BasicAttributes rest : List.of(new BasicAttributes(true), attributes(memberOf("memberOf;range=0-1", "a", "b")))) {
+            when(context.getAttributes(any(Name.class), any(String[].class)))
+                    .thenReturn(attributes(new BasicAttribute("uid", "jdoe"), memberOf("memberOf;range=0-1", "a", "b")), rest);
 
-        assertNull(service.extractUserInfo(context, server, "jdoe", JANE).groups());
+            assertNull(service.extractUserInfo(context, server, "jdoe", JANE).groups());
+        }
+    }
+
+    @Test
+    void groupNames_areWhatTheyAreCalledAndNotHowADnWritesIt() throws NamingException {
+        LdapServerEntity server = createTestServer("test-ldap");
+        var groups = new BasicAttribute("memberOf", "CN=Dev\\, Ops,OU=Groups,DC=example,DC=com");
+        groups.add("cn=a/b \\\"c\\\" \\+ d,ou=groups");
+        groups.add("ou=no cn here,dc=example");
+        groups.add("just a name");
+        LdapContext context = mock(LdapContext.class);
+        when(context.getAttributes(any(Name.class), any(String[].class)))
+                .thenReturn(attributes(new BasicAttribute("uid", "jdoe"), groups));
+
+        assertEquals(Set.of("Dev, Ops", "a/b \"c\" + d", "ou=no cn here,dc=example", "just a name"),
+                service.extractUserInfo(context, server, "jdoe", JANE).groups());
     }
 
     /** OpenLDAP says "no results" to somebody who may not see the groups. */
@@ -498,22 +561,22 @@ class LdapAuthenticationServiceTest {
         server.setGroupType(type);
         server.setGroupMemberFormat("${dn}");
         LdapContext context = mock(LdapContext.class);
-        when(context.getAttributes(anyString(), any(String[].class))).thenReturn(new BasicAttributes("uid", "jdoe"));
-        lenient().when(context.search(anyString(), anyString(), any(SearchControls.class))).thenAnswer(call -> results(null));
-        when(context.search(eq(base), eq(anyGroup), any(SearchControls.class)))
+        when(context.getAttributes(any(Name.class), any(String[].class))).thenReturn(new BasicAttributes("uid", "jdoe"));
+        lenient().when(context.search(any(Name.class), anyString(), any(SearchControls.class))).thenAnswer(call -> results(null));
+        when(context.search(eq(new LdapName(base)), eq(anyGroup), any(SearchControls.class)))
                 .thenAnswer(call -> results(null, "cn=somebody"));
 
         assertEquals(Set.of(), service.extractUserInfo(context, server, "jdoe", JANE).groups());
 
         for (NamingEnumeration<SearchResult> hidden : List.of(results(null), results(new TimeLimitExceededException()))) {
-            doReturn(hidden).when(context).search(eq(base), eq(anyGroup), any(SearchControls.class));
+            doReturn(hidden).when(context).search(eq(new LdapName(base)), eq(anyGroup), any(SearchControls.class));
             var fresh = new LdapAuthenticationService(ldapServerRepository, network);
             clearInvocations(context);
             for (int i = 0; i < 3; i++) {
                 assertNull(fresh.extractUserInfo(context, server, "jdoe", JANE).groups());
             }
             verify(context, times(1).description("not with every login"))
-                    .search(eq(base), eq(anyGroup), any(SearchControls.class));
+                    .search(eq(new LdapName(base)), eq(anyGroup), any(SearchControls.class));
         }
     }
 

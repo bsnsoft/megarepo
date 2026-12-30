@@ -25,6 +25,9 @@ that run fails, the finding is in a dependency of the release: publish a new ver
 - [ ] The last weekly run is green, too: `clients-weekly` has the largest layers and the
       proxies for the public registries
       ([what it tests](../test-projects/clients/README.md))
+- [ ] The job `kubernetes` is green as well (nothing waits for it), and so is the last run of the
+      workflow *Environments*: S3 servers, several instances, the rest of the Helm chart. Start it by hand
+      if it is older than the last change to one of them
 - [ ] `CHANGELOG.md` — the `Unreleased` section describes what actually changed,
       including a `Security` section if any authorization or credential handling
       changed

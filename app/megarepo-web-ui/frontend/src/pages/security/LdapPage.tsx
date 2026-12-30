@@ -6,6 +6,7 @@ import ConfirmDialog from '../../components/ConfirmDialog';
 import DataTable, { type Column } from '../../components/DataTable';
 import EmptyState from '../../components/EmptyState';
 import Loadable from '../../components/Loadable';
+import Notice from '../../components/Notice';
 import Page, { Card } from '../../components/Page';
 import { useToast } from '../../components/Toast';
 import { errorMessage } from '../../lib/format';
@@ -20,13 +21,18 @@ export default function LdapPage() {
   const servers = useLoad(() => api.get<LdapServerXO[]>('/security/ldap'), []);
   const [open, setOpen] = useState<Open | null>(null);
   const [verifying, setVerifying] = useState<string | null>(null);
+  /** Stays on the page: it takes a while to act on it. */
+  const [finding, setFinding] = useState<{ name: string; success: boolean; message: string } | null>(null);
 
   async function verify({ name }: LdapServerXO) {
     setVerifying(name);
+    setFinding(null);
     try {
-      const { success } = await api.post<{ success: boolean }>(`/security/ldap/${encodeURIComponent(name)}/verify`);
-      if (success) showToast('success', `LDAP server "${name}" answers and accepts the login`);
-      else showToast('error', `LDAP server "${name}" does not answer or refuses the login. The log of the server says why.`);
+      const { success, message } = await api.post<{ success: boolean; message?: string }>(
+        `/security/ldap/${encodeURIComponent(name)}/verify`,
+      );
+      if (message) setFinding({ name, success, message });
+      else showToast('success', `LDAP server "${name}" works: MegaRepo can log in and finds users`);
     } catch (error) {
       showToast('error', errorMessage(error, `Failed to verify "${name}"`));
     } finally {
@@ -105,6 +111,14 @@ export default function LdapPage() {
       description="Directories whose accounts can sign in. They are asked in this order."
       actions={!!servers.data?.length && addButton}
     >
+      {finding && (
+        <Notice
+          tone={finding.success ? 'warning' : 'danger'}
+          title={finding.success ? `"${finding.name}" works, with one exception` : `"${finding.name}" does not work`}
+        >
+          {finding.message}.
+        </Notice>
+      )}
       <Card padded={false}>
         <Loadable source={servers} what="the LDAP configuration">
           {(data) => (

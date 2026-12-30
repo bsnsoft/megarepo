@@ -19,6 +19,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
+import software.amazon.awssdk.awscore.AwsRequestOverrideConfiguration;
 import software.amazon.awssdk.core.ResponseInputStream;
 import software.amazon.awssdk.core.exception.SdkException;
 import software.amazon.awssdk.core.sync.RequestBody;
@@ -42,6 +43,7 @@ import java.io.InputStream;
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.HashSet;
 import java.util.Map;
@@ -52,7 +54,7 @@ import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-public class S3BlobStore implements BlobStore {
+public class S3BlobStore implements BlobStore, AutoCloseable {
 
     private static final Logger log = LoggerFactory.getLogger(S3BlobStore.class);
 
@@ -63,11 +65,27 @@ public class S3BlobStore implements BlobStore {
             "([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(\\.bytes|\\.properties)");
     private static final int BUFFER_SIZE = 64 * 1024;
 
+    /**
+     * For requests without much content, including the repetitions by the client. A server that
+     * accepts connections and does not answer would hold every request for a minute and a half
+     * otherwise, and with it the threads that serve all other repositories. Reading and writing
+     * begins with such a request.
+     */
+    private static final AwsRequestOverrideConfiguration SHORT = AwsRequestOverrideConfiguration.builder()
+            .apiCallTimeout(Duration.ofSeconds(30))
+            .build();
+
+    /** For tidying up after an upload that has failed, while the client waits for the answer. */
+    private static final AwsRequestOverrideConfiguration VERY_SHORT = AwsRequestOverrideConfiguration.builder()
+            .apiCallTimeout(Duration.ofSeconds(5))
+            .build();
+
     private final String name;
     private final OutboundNetwork network;
     private final ObjectMapper objectMapper;
 
     private S3BlobStoreConfig config;
+    private OutboundS3HttpClient httpClient;
     private S3Client s3Client;
     private MultipartUploads multipartUploads;
 
@@ -100,20 +118,38 @@ public class S3BlobStore implements BlobStore {
 
     @Override
     public void init(Map<String, Object> config) {
+        init(config, MultipartUploads.PART_SIZE);
+    }
+
+    // Visible for testing
+    void init(Map<String, Object> config, long partSize) {
         this.config = S3BlobStoreConfig.fromMap(config);
 
+        this.httpClient = new OutboundS3HttpClient(network, this.config.useOutboundProxy());
         S3ClientBuilder builder = S3Client.builder()
-                .httpClient(new OutboundS3HttpClient(network, this.config.useOutboundProxy()))
+                .httpClient(httpClient)
                 .region(Region.of(this.config.region()))
                 .credentialsProvider(StaticCredentialsProvider.create(
                         AwsBasicCredentials.create(this.config.accessKeyId(), this.config.secretAccessKey())));
 
         if (this.config.endpoint() != null && !this.config.endpoint().isBlank()) {
-            builder.endpointOverride(URI.create(this.config.endpoint())).forcePathStyle(true);
+            // Not Amazon, as a rule. The client would wrap the content in chunks with signatures of
+            // their own, with the checksum behind them, and not every server can read that: Garage
+            // refuses it. Without chunks the checksums are in the headers, where a server that does
+            // not know them ignores them. The client has to read the content twice for that.
+            builder.endpointOverride(URI.create(this.config.endpoint())).forcePathStyle(true)
+                    .serviceConfiguration(service -> service.chunkedEncodingEnabled(false));
         }
 
         this.s3Client = builder.build();
-        this.multipartUploads = new MultipartUploads(s3Client, this.config.bucket(), MultipartUploads.PART_SIZE);
+        this.multipartUploads = new MultipartUploads(s3Client, this.config.bucket(), partSize);
+    }
+
+    /** Closes its connections. Not for a blob store in use: that ends the downloads that are running. */
+    @Override
+    public void close() {
+        s3Client.close();
+        httpClient.close(); // The client only closes one that it has made itself.
     }
 
     @Override
@@ -136,7 +172,8 @@ public class S3BlobStore implements BlobStore {
             // The object with the content is the blob. It comes last, so a blob that is
             // there is complete.
             uploading = true;
-            s3Client.putObject(putRequest(propsKey, "application/json"), RequestBody.fromBytes(propsBytes));
+            s3Client.putObject(putRequest(propsKey, "application/json").toBuilder().overrideConfiguration(SHORT).build(),
+                    RequestBody.fromBytes(propsBytes));
             if (multipartUploads.isWorthIt(properties.size())) {
                 multipartUploads.upload(bytesKey, contentType, spoolFile, properties.size());
             } else {
@@ -180,8 +217,8 @@ public class S3BlobStore implements BlobStore {
     /** What failed may have arrived all the same. If this fails as well, {@link #visit} finds it. */
     private void removeRemains(String uuid) {
         try {
-            deleteObject(config.resolveKey(uuid, BYTES_SUFFIX));
-            deleteObject(config.resolveKey(uuid, PROPERTIES_SUFFIX));
+            deleteObject(config.resolveKey(uuid, BYTES_SUFFIX), VERY_SHORT);
+            deleteObject(config.resolveKey(uuid, PROPERTIES_SUFFIX), VERY_SHORT);
         } catch (SdkException e) {
             log.debug("Could not remove {} after a failed store: {}", uuid, e.getMessage());
         }
@@ -208,6 +245,7 @@ public class S3BlobStore implements BlobStore {
             GetObjectRequest propsRequest = GetObjectRequest.builder()
                     .bucket(config.bucket())
                     .key(propsKey)
+                    .overrideConfiguration(SHORT)
                     .build();
             byte[] propsBytes;
             try (InputStream propsStream = s3Client.getObject(propsRequest)) {
@@ -238,16 +276,17 @@ public class S3BlobStore implements BlobStore {
         try {
             boolean existed = exists(ref);
             // Also if the content is gone already: an earlier attempt may have ended in between.
-            deleteObject(config.resolveKey(ref.blobId(), BYTES_SUFFIX));
-            deleteObject(config.resolveKey(ref.blobId(), PROPERTIES_SUFFIX));
+            deleteObject(config.resolveKey(ref.blobId(), BYTES_SUFFIX), SHORT);
+            deleteObject(config.resolveKey(ref.blobId(), PROPERTIES_SUFFIX), SHORT);
             return existed;
         } catch (SdkException e) {
             throw new MegaRepoException("S3 error while deleting blob: " + e.getMessage(), e);
         }
     }
 
-    private void deleteObject(String key) {
-        s3Client.deleteObject(DeleteObjectRequest.builder().bucket(config.bucket()).key(key).build());
+    private void deleteObject(String key, AwsRequestOverrideConfiguration patience) {
+        s3Client.deleteObject(DeleteObjectRequest.builder()
+                .bucket(config.bucket()).key(key).overrideConfiguration(patience).build());
     }
 
     @Override
@@ -258,6 +297,7 @@ public class S3BlobStore implements BlobStore {
             s3Client.headObject(HeadObjectRequest.builder()
                     .bucket(config.bucket())
                     .key(bytesKey)
+                    .overrideConfiguration(SHORT)
                     .build());
             return true;
         } catch (NoSuchKeyException e) {
@@ -317,7 +357,7 @@ public class S3BlobStore implements BlobStore {
                 visitor.blob(uuid, object.size(), object.lastModified());
             } else if (!uuid.equals(lastBlob) && !exists(new BlobRef(name, uuid))
                     && visitor.remains(objectName, object.size(), object.lastModified())) {
-                deleteObject(object.key());
+                deleteObject(object.key(), SHORT);
             }
         }
     }

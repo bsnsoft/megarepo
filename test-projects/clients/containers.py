@@ -167,6 +167,25 @@ class Container:
         if not result.ok:
             raise RuntimeError(str(result))
 
+    def publish(self, path, archive):
+        """
+        Adds the files of a tar file to a directory that others add the same ones to, or read, at the
+        same time. So every file appears at once and complete, which tar itself does not do.
+        """
+        result = self.sh("""
+            set -e
+            mkdir -p "$1"
+            unpacked=$(mktemp -d "$1.XXXXXX")
+            tar -xf - -C "$unpacked"
+            cd "$unpacked"
+            find . -type d -exec mkdir -p "$1/{}" \\;
+            find . -type f -exec mv -f "{}" "$1/{}" \\;
+            test -z "$(find . -type f)"
+            rm -rf "$unpacked"
+            """, path, stdin=archive)
+        if not result.ok:
+            raise RuntimeError(str(result))
+
     def port(self, port):
         """The address on this machine that leads to a published port."""
         return self.containers.docker("port", self.name, str(port)).output.split("\n")[0].strip()

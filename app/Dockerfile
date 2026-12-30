@@ -9,7 +9,10 @@ LABEL version="${VERSION}"
 # Patch Alpine OS-level CVEs
 RUN apk upgrade --no-cache
 
-RUN addgroup -S megarepo && adduser -S megarepo -G megarepo
+# The numbers are those of 0.11.0 and 0.12.0, to which the volumes belong. Without them the next free ones
+# are taken, and they have changed once already: a package of Alpine brought a user of its own, and
+# what 0.10.0 had stored was no longer writable. If one is taken, the build fails here.
+RUN addgroup -S -g 102 megarepo && adduser -S -u 101 -G megarepo megarepo
 
 WORKDIR /opt/megarepo
 
@@ -17,7 +20,8 @@ COPY megarepo-app/build/libs/megarepo.jar app.jar
 
 RUN mkdir -p data/blobs/default && chown -R megarepo:megarepo /opt/megarepo
 
-USER megarepo
+# The number, not the name: Kubernetes only believes that it is not root if it can see it.
+USER 101:102
 
 EXPOSE 8080
 

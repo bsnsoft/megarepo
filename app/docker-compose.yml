@@ -1,3 +1,5 @@
+# Builds and runs what is in this directory. To run a released version, use
+# docker-compose.prod.yml in the directory above.
 services:
   megarepo:
     build: .
@@ -6,7 +8,8 @@ services:
     environment:
       SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/megarepo?stringtype=unspecified
       SPRING_DATASOURCE_USERNAME: megarepo
-      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:-megarepo}
+      # Reads the file "spring.datasource.password" of the service below.
+      SPRING_CONFIG_IMPORT: configtree:/run/database-password/
       # Both may stay empty: a random secret is kept in the database, a random
       # password for "admin" is written to /opt/megarepo/data/admin.password.
       MEGAREPO_SECURITY_JWT_SECRET: ${MEGAREPO_JWT_SECRET:-}
@@ -14,6 +17,7 @@ services:
       MEGAREPO_DATA_DIRECTORY: /opt/megarepo/data
     volumes:
       - megarepo-data:/opt/megarepo/data
+      - database-password:/run/database-password:ro
     depends_on:
       db:
         condition: service_healthy
@@ -24,18 +28,46 @@ services:
     environment:
       POSTGRES_DB: megarepo
       POSTGRES_USER: megarepo
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-megarepo}
+      POSTGRES_PASSWORD_FILE: /run/database-password/spring.datasource.password
     volumes:
       - postgres-data:/var/lib/postgresql/data
+      - database-password:/run/database-password:ro
+    depends_on:
+      database-password:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U megarepo"]
       interval: 5s
       timeout: 5s
       retries: 5
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     restart: unless-stopped
+
+  # Decides which password the database has, and keeps it on a volume.
+  database-password:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data:ro
+      - database-password:/run/database-password
+    entrypoint: ["sh", "-euc"]
+    command:
+      - |
+        file=/run/database-password/spring.datasource.password
+        if [ -n "$$POSTGRES_PASSWORD" ]; then
+          printf %s "$$POSTGRES_PASSWORD" > "$$file"
+        elif [ -s "$$file" ]; then
+          echo "The password stays as it is"
+        elif [ -s /var/lib/postgresql/data/PG_VERSION ]; then
+          # The database is older than this file. It has the password that used to be the default.
+          printf megarepo > "$$file"
+        else
+          head -c 24 /dev/urandom | base64 | tr -d '\n' > "$$file"
+        fi
 
 volumes:
   megarepo-data:
   postgres-data:
+  database-password:

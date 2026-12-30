@@ -1,3 +1,4 @@
+{{- include "megarepo.validate" . }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -6,8 +7,8 @@ metadata:
     {{- include "megarepo.labels" . | nindent 4 }}
 spec:
   replicas: {{ .Values.replicaCount }}
-  # Stop the old pod before starting the new one: the volume is ReadWriteOnce, and two
-  # running instances would both execute the scheduled tasks.
+  # Stop the old pod before starting the new one: the volume may be usable on one node only, and
+  # the new version may change the database in a way that the old one does not know.
   strategy:
     type: Recreate
     # Spelled out because Deployments created by earlier versions of this chart carry
@@ -36,8 +37,16 @@ spec:
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+      # MegaRepo does not talk to Kubernetes.
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds | default 60 }}
       {{- /* "helm upgrade --reuse-values" does not see new defaults, and without fsGroup the volume is not writable. */}}
-      {{- with (hasKey .Values "podSecurityContext" | ternary .Values.podSecurityContext (dict "fsGroup" 101)) }}
+      {{- $podSecurityContext := hasKey .Values "podSecurityContext" | ternary .Values.podSecurityContext (dict "fsGroup" 101) | default dict | deepCopy }}
+      {{- if and $podSecurityContext.fsGroup (not (hasKey $podSecurityContext "runAsUser")) }}
+      {{- /* Images before the one of this chart name their user instead of giving its number, which runAsNonRoot needs. */}}
+      {{- $podSecurityContext = merge $podSecurityContext (dict "runAsUser" 101 "runAsGroup" 102) }}
+      {{- end }}
+      {{- with $podSecurityContext }}
       securityContext:
         {{- toYaml . | nindent 8 }}
       {{- end }}
@@ -46,6 +55,16 @@ spec:
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
           {{- with .Values.image.pullPolicy }}
           imagePullPolicy: {{ . }}
+          {{- end }}
+          {{- with .Values.containerSecurityContext }}
+          securityContext:
+            {{- /* With the artifacts beside the volume, as in the first versions of this chart, they have to be writable. */}}
+            {{- $asSet := . }}
+            {{- if include "megarepo.dataIsOnVolume" $ }}
+            {{- toYaml $asSet | nindent 12 }}
+            {{- else }}
+            {{- omit $asSet "readOnlyRootFilesystem" | toYaml | nindent 12 }}
+            {{- end }}
           {{- end }}
           ports:
             - name: http
@@ -59,16 +78,13 @@ spec:
             - name: SPRING_DATASOURCE_PASSWORD
               valueFrom:
                 secretKeyRef:
-                  {{- if .Values.postgresql.enabled }}
-                  name: {{ include "megarepo.fullname" . }}-postgresql
-                  key: password
-                  {{- else if .Values.externalDatabase.password }}
-                  name: {{ include "megarepo.fullname" . }}-external-db
-                  key: password
-                  {{- else }}
-                  name: {{ include "megarepo.fullname" . }}-db-secret
-                  key: password
-                  {{- end }}
+                  {{- include "megarepo.databaseSecret" . | nindent 18 }}
+            # The database may be starting as well. Without retries the pod would fail, and Kubernetes
+            # waits longer before every new attempt.
+            - name: SPRING_FLYWAY_CONNECT_RETRIES
+              value: "30"
+            - name: SPRING_FLYWAY_CONNECT_RETRIES_INTERVAL
+              value: "5s"
             {{- if .Values.springConfig }}
             - name: SPRING_PROFILES_ACTIVE
               value: "k8s"
@@ -115,9 +131,14 @@ spec:
             - name: {{ $key }}
               value: {{ $value | quote }}
             {{- end }}
+          {{- with .Values.startupProbe }}
+          startupProbe:
+            tcpSocket:
+              port: http
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           livenessProbe:
-            httpGet:
-              path: /actuator/health
+            tcpSocket:
               port: http
             initialDelaySeconds: {{ .Values.livenessProbe.initialDelaySeconds }}
             periodSeconds: {{ .Values.livenessProbe.periodSeconds }}
@@ -134,10 +155,10 @@ spec:
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
           volumeMounts:
-            {{- if .Values.persistence.enabled }}
             - name: data
               mountPath: {{ .Values.persistence.mountPath }}
-            {{- end }}
+            - name: tmp
+              mountPath: /tmp
             {{- if .Values.springConfig }}
             # Spring Boot reads ./config/ below the working directory of the image.
             - name: spring-config
@@ -145,11 +166,20 @@ spec:
               readOnly: true
             {{- end }}
       volumes:
-        {{- if .Values.persistence.enabled }}
         - name: data
+          {{- if .Values.persistence.enabled }}
           persistentVolumeClaim:
             claimName: {{ .Values.persistence.existingClaim | default (printf "%s-data" (include "megarepo.fullname" .)) }}
-        {{- end }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+        - name: tmp
+          emptyDir:
+            {{- with (.Values.tmp).sizeLimit }}
+            sizeLimit: {{ . }}
+            {{- else }}
+            {}
+            {{- end }}
         {{- if .Values.springConfig }}
         - name: spring-config
           configMap:

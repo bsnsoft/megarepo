@@ -9,6 +9,7 @@ import java.io.IOException;
 import java.net.Socket;
 import java.security.GeneralSecurityException;
 import java.security.KeyStore;
+import java.security.cert.CertPathBuilderException;
 import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
 import java.util.Collection;
@@ -80,8 +81,12 @@ final class OutboundTrust extends X509ExtendedTrustManager {
             try {
                 check.by(added);
             } catch (CertificateException second) {
-                refusal.addSuppressed(second);
-                throw refusal;
+                // If the added ones know the authority, it is something else that is wrong, for example
+                // the name of the host. That says more than that the JVM does not know the authority.
+                boolean unknownAuthority = second.getCause() instanceof CertPathBuilderException;
+                CertificateException reason = unknownAuthority ? refusal : second;
+                reason.addSuppressed(unknownAuthority ? second : refusal);
+                throw reason;
             }
         }
     }

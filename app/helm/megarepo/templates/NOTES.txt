@@ -52,14 +52,15 @@ env.MEGAREPO_SECURITY_DEFAULT_ADMIN_PASSWORD and run "helm upgrade".
 {{- if .Values.postgresql.enabled }}
 
 PostgreSQL is running as a subchart.
-  Host: {{ include "megarepo.fullname" . }}-postgresql
+  Host: {{ include "megarepo.databaseHost" . }}
   Port: 5432
   Database: {{ .Values.postgresql.auth.database }}
   Username: {{ .Values.postgresql.auth.username }}
+  Password: kubectl get secret --namespace {{ .Release.Namespace }} {{ include "postgresql.v1.secretName" .Subcharts.postgresql }} -o jsonpath='{.data.{{ include "postgresql.v1.userPasswordKey" .Subcharts.postgresql }}}' | base64 -d
 {{- end }}
 
-{{- $dataDirectory := .Values.env.MEGAREPO_DATA_DIRECTORY | default "/opt/megarepo/data" | trimSuffix "/" }}
-{{- if and .Values.persistence.enabled (ne (.Values.persistence.mountPath | trimSuffix "/") $dataDirectory) }}
+{{- $dataDirectory := include "megarepo.dataDirectory" . }}
+{{- if and .Values.persistence.enabled (not (include "megarepo.dataIsOnVolume" .)) }}
 
 WARNING: The volume is mounted at {{ .Values.persistence.mountPath }}, but MegaRepo stores its
 artifacts in {{ $dataDirectory }}. Unless you have created all blob stores under

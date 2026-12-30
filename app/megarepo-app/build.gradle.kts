@@ -60,6 +60,12 @@ tasks.bootJar {
     archiveFileName.set("megarepo.jar")
 }
 
+tasks.test {
+    // Spring keeps the application of every test class for the next one. With the 512 MB of Gradle,
+    // the last ones spend their time collecting garbage.
+    maxHeapSize = "1536m"
+}
+
 val gitVersion = providers.exec {
     commandLine("git", "describe", "--abbrev=10", "--tags", "--always")
 }.standardOutput.asText.map { it.trim() }

@@ -18,7 +18,10 @@ public class BlacklistService {
 
     private static final Logger log = LoggerFactory.getLogger(BlacklistService.class);
 
-    private final ConcurrentHashMap<UUID, List<Pattern>> compiledPatternsCache = new ConcurrentHashMap<>();
+    /** With what it was made from: the list may have been changed with the repository, or by another instance. */
+    private record Compiled(List<String> from, List<Pattern> patterns) {}
+
+    private final ConcurrentHashMap<UUID, Compiled> cache = new ConcurrentHashMap<>();
 
     public boolean isBlacklisted(RepositoryConfig repo, String path) {
         List<String> rawPatterns = getBlacklistPatterns(repo);
@@ -26,15 +29,14 @@ public class BlacklistService {
             return false;
         }
 
-        List<Pattern> patterns = compiledPatternsCache.computeIfAbsent(repo.id(), key -> compilePatterns(rawPatterns));
+        Compiled compiled = cache.get(repo.id());
+        if (compiled == null || !compiled.from().equals(rawPatterns)) {
+            compiled = new Compiled(rawPatterns, compilePatterns(rawPatterns));
+            cache.put(repo.id(), compiled);
+        }
         String decoded = DecodedPath.of(path);
-        return patterns.stream()
+        return compiled.patterns().stream()
                 .anyMatch(pattern -> pattern.matcher(path).matches() || pattern.matcher(decoded).matches());
-    }
-
-    public void invalidateCache(UUID repoId) {
-        compiledPatternsCache.remove(repoId);
-        log.debug("Blacklist pattern cache invalidated for repo={}", repoId);
     }
 
     @SuppressWarnings("unchecked")

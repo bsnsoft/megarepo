@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Disabled;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import de.bsnsoft.megarepo.database.repository.AuditLogJpaRepository;
+import de.bsnsoft.megarepo.storage.file.BlobStoreDirectories;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -48,8 +49,35 @@ class LicenseServiceTest {
 
     @BeforeEach
     void setUp() {
-        var licensePath = tempDir.resolve("megarepo.license").toString();
-        licenseService = new LicenseService(auditLogJpaRepository, new ObjectMapper(), licensePath);
+        licenseService = service(tempDir.resolve("megarepo.license").toString());
+    }
+
+    private LicenseService service(String licensePath) {
+        var directories = new BlobStoreDirectories("data", tempDir);
+        return new LicenseService(auditLogJpaRepository, new ObjectMapper(), directories, licensePath);
+    }
+
+    /** The working directory of a container is not on a volume, and may be read-only. */
+    @Test
+    void uploadLicense_withoutASetting_savesInTheDataDirectory() throws IOException {
+        var service = service("");
+        service.uploadLicense(VALID_LICENSE.getBytes(StandardCharsets.UTF_8));
+
+        assertTrue(Files.exists(tempDir.resolve("data/megarepo.license")));
+        assertFalse(Files.exists(tempDir.resolve("megarepo.license")));
+    }
+
+    @Test
+    void loadLicense_fromWhereEarlierVersionsStoredIt() throws IOException {
+        Files.writeString(tempDir.resolve("megarepo.license"), VALID_LICENSE);
+        var service = service("");
+        service.loadLicense();
+        assertTrue(service.isLicensed());
+
+        service.removeLicense();
+        service.loadLicense();
+
+        assertFalse(service.isLicensed());
     }
 
     @Test
@@ -105,7 +133,7 @@ class LicenseServiceTest {
         var licensePath = tempDir.resolve("megarepo.license");
         Files.writeString(licensePath, VALID_LICENSE);
 
-        var service = new LicenseService(auditLogJpaRepository, new ObjectMapper(), licensePath.toString());
+        var service = service(licensePath.toString());
         service.loadLicense();
 
         assertTrue(service.isLicensed());

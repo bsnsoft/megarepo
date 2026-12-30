@@ -13,4 +13,6 @@ dependencies {
     implementation(libs.aws.sdk.apache5.client)
     implementation(libs.httpclient5)
     testImplementation(libs.spring.boot.starter.test)
+    // S3BlobStoreServersTest runs against servers that speak S3.
+    testImplementation(libs.testcontainers.junit.jupiter)
 }
