@@ -21,6 +21,10 @@
   the sessions went on for 24 hours, with all roles.
 
 ### Fixed
+- **The user MegaRepo runs as in the image has a fixed number**, 101. It was the next free one, and in the image
+  of 0.11.0 it was another one than before, so that nothing could be uploaded after an upgrade from 0.10.0-beta. The
+  log has the reason and the way out now, see the
+  [upgrade guide](docs/upgrade-guide.md#files-belong-to-another-user).
 - **An S3 bucket that cannot be used** was accepted for a new blob store, and the first upload failed. MegaRepo
   stores, reads and deletes a small object now before it creates the blob store, and says what is wrong.
 - **An S3 server that hangs** held every request for one and a half minutes, and with that the threads

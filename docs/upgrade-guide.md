@@ -919,6 +919,29 @@ The names of the LDAP accounts 'JDoe' (ACTIVE), 'jdoe' (DISABLED) differ only in
 Somebody whose account was locked may have used another one since. If a line names a locked account, the
 audit log says what was done under the other names.
 
+### Files Belong to Another User
+
+*Docker, with an upgrade from 0.10.0-beta or older to 0.11.0 or newer.* MegaRepo runs as user 101 in the images since
+December 2026, and ran as user 100 before. The files on the volume belong to the former user: downloads go on, but
+**every upload fails** with 500, `/actuator/health` is `DOWN` and Docker calls the container unhealthy. Since the release
+after 0.12.0 the log has the reason as well:
+
+```
+Nothing can be uploaded: MegaRepo runs as user 101 and must not write to 18 director(ies). [...]
+  /opt/megarepo/data/blobs/default belongs to user 100
+```
+
+Give them to the new user, once, with MegaRepo stopped:
+
+```bash
+docker compose stop megarepo
+docker compose run --rm --no-deps --user root --entrypoint chown megarepo -R 101:102 /opt/megarepo/data
+docker compose up -d megarepo
+```
+
+The number does not change any more. Installations with the Helm chart are not affected, because the chart gives the
+volume to a group that MegaRepo is in.
+
 ### Compose Files With a Known Database Password
 
 Some of our Compose files had a password for the database that everybody can read, and two of them opened port
